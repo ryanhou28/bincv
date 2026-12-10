@@ -650,6 +650,38 @@ The last row is the shape of a caller whose rows arrive in blocks and are checke
 land: each block of the frame is read once before it is pushed. In the tracker the stage went
 from 4,246,284 to 2,879,702 cycles a frame, 1.47× (section 3).
 
+### Toward two milliseconds a frame: the rule, written before measuring
+
+A camera's sensor stage at 752×480 cost 2,879,702 cycles a frame in the tracker (6.0 ms),
+and a caller binarizing two cameras on the board pays it twice inside its camera interrupts.
+The ask is about 2 ms a frame (about 1M cycles); 3 ms (1.44M) is still worth having. Three
+changes are measured, each behind its own run-time switch so one image times both sides:
+
+- the median on aligned rows, its right-hand sample funnel-shifted out of aligned words
+  instead of loaded a byte off alignment (`impl::medianAlignedRowEnabled`);
+- the edge test with its threshold in bit 7 by a saturating add and four bits gathered by
+  one multiply, four pixels a step (`impl::edgeSatGatherEnabled`, against `edgeByte8`);
+- the stream making each median row in the same pass as the edge row above it
+  (`impl::medianEdgeFusedEnabled`, against the two passes).
+
+The rule:
+
+- **Exact, or nothing ships.** The host suites, `bincv_m7_sensor`'s comparisons (every row
+  of both parts against the portable arms, the edge arm over four predicates at thirteen
+  thresholds, the stream pushed sixteen rows at a time against the portable arms over the
+  whole frame) at 0 differences, and the tracker over the full sequence bit-identical to
+  the host on every frame.
+- **Each change ships if it is faster on its own part by more than the ~1% layout band**,
+  timed against the arm it replaces in the same image, and a case its gate excludes times
+  the same with its switch on and off. Saturating edge forms measured slower than the GE
+  flags before (above); if this one does too, it is dropped.
+- **Memory does not grow:** the stream's scratch stays 3,008 bytes at 752 wide, and no
+  allocation or deep stack enters a push, which runs in a camera's interrupt. Flash and
+  stack are reported as facts.
+- **The result is judged against the ask in the tracker's cycles a frame:** at or under
+  about 1M it meets it, at or under 1.44M it is the 3 ms worth having, and above that it is
+  reported as partial, for the owner to weigh.
+
 ## 5. Sparse stereo
 
 ### What runs
