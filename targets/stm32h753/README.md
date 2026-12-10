@@ -354,8 +354,8 @@ Buffer geometry, so exact; the stack is measured by painting.
 | corner pool (8,192) and the kept corners (200) | 67,936 | D2 SRAM |
 | tracks | 4,200 | D2 SRAM |
 | **everything the pipeline holds** | **511,848** | |
-| stack, measured | 8,492 | DTCM |
-| flash, the whole image | 112,936 | |
+| stack, measured | 8,468 | DTCM |
+| flash, the whole image | 113,912 | |
 
 The first three rows are the 436,704 bytes the published footprint counts. The pool's
 size is a cost in sweeps, never in the answer: 34 of the 82 detections outran it and
@@ -368,15 +368,19 @@ frames):
 
 | stage | cycles per frame | ms at 480 MHz | share |
 |---|---|---|---|
-| sensor stage | 2,879,702 | 6.00 | 18.1% |
-| pyramid | 480,238 | 1.00 | 3.0% |
-| derivatives | 452,329 | 0.94 | 2.9% |
-| detect | 1,083,175 | 2.26 | 6.8% |
-| track | 10,971,235 | 22.86 | 69.1% |
-| **the frame** | **15,866,680** | **33.06** | |
+| sensor stage | 2,523,370 | 5.26 | 16.1% |
+| pyramid | 480,104 | 1.00 | 3.1% |
+| derivatives | 452,273 | 0.94 | 2.9% |
+| detect | 1,085,982 | 2.26 | 6.9% |
+| track | 11,085,841 | 23.10 | 70.9% |
+| **the frame** | **15,627,572** | **32.56** | |
 
 For scale only — there is nothing on this part to compare it with yet: a full-resolution
 frame through the whole tracker in 33 ms.
+
+The sensor stage was 2,879,702 cycles (6.00 ms) before the median's aligned arm (section 4);
+track moved from 10,971,235 to 11,085,841 with no change to its code, which is the layout
+band this image's other stages sit in.
 
 ### What moved it
 
@@ -621,6 +625,17 @@ row a byte off alignment, and it does not (below). GCC's scheduling pass before 
 allocation makes this loop spill, so the row is compiled with that pass off: 1.19× on the row.
 1,196 bytes of flash.
 
+### The median on aligned rows
+
+SEAL's median at a pixel takes the pixel above, the pixel itself and the one to its right,
+with zero past the row's end. When the rows are 4-byte aligned and the width is a multiple
+of 4, the right-hand word is funnel-shifted out of the row's own aligned words,
+`(s >> 8) | (n << 24)`, instead of loaded a byte off alignment; past the last word the next
+word is 0, which is the zero fill. Three `usub8`/`sel` pairs make a median of three for four
+pixels. Any other row, and any pattern other than the reference's L, takes the unaligned arm
+(`impl::medianAlignedRowEnabled`), and a row a byte off alignment times the same with the
+switch on or off. 976 bytes of flash on the tracker's image.
+
 ### The stream reads the caller's rows where they are
 
 A push no longer copies the rows it is given: the medians read them in place, and only the
@@ -633,22 +648,30 @@ does, so the edge rows it hands over take the aligned arm.
 
 `bincv_m7_sensor` runs every row of both parts, and the aligned edge arm over all four of its
 predicates at thirteen thresholds either side of 0, 128 and 255, against the portable arms
-before it times anything; 0 values differ
-([log](../../docs/reports/logs/m7-sensor-cortex-m7-launches.log)). Cycles for 480 rows of 752,
-median of 5:
+before it times anything, and the stream pushed sixteen rows at a time over the whole frame
+with the arms on and with the median's unaligned arm, each against the portable arms; 0 values
+differ ([log](../../docs/reports/logs/m7-sensor-cortex-m7-launches.log)). Cycles for 480 rows
+of 752, median of 5:
 
 | | portable | DSP arm | |
 |---|---|---|---|
-| median rows | 3,971,729 | 1,179,948 | 3.37× |
-| edge rows, the unaligned arm | 7,535,762 | 2,306,336 | 3.27× |
-| edge rows, the aligned arm | | **1,393,790** | 1.65× the unaligned |
-| edge rows a byte off alignment, aligned arm on / off | | 2,455,138 / 2,454,348 | its gate excludes them |
-| the stream, a row a push from rows in the cache | 12,700,726 | 2,872,800 | 4.42× |
-| **the stream, sixteen rows a push from a frame** | 12,374,149 | **2,694,698** | 4.59× |
+| median rows, the unaligned arm | 4,366,923 | 1,255,635 | 3.48× |
+| median rows, the aligned arm | | **879,342** | 1.43× the unaligned |
+| median rows a byte off alignment, aligned arm on / off | | 1,609,458 / 1,608,454 | its gate excludes them |
+| edge rows, the unaligned arm | 7,548,597 | 2,306,404 | 3.27× |
+| edge rows, the aligned arm | | **1,394,132** | 1.65× the unaligned |
+| edge rows a byte off alignment, aligned arm on / off | | 2,456,346 / 2,455,513 | its gate excludes them |
+| the stream, a row a push from rows in the cache | 13,456,892 | 2,547,281 | 5.28× |
+| the same, the median's unaligned arm | | 3,101,648 | |
+| **the stream, sixteen rows a push from a frame** | 12,227,882 | **2,376,697** | 5.14× |
+| the same, the median's unaligned arm | | 2,885,797 | |
 
-The last row is the shape of a caller whose rows arrive in blocks and are checked as they
-land: each block of the frame is read once before it is pushed. In the tracker the stage went
-from 4,246,284 to 2,879,702 cycles a frame, 1.47× (section 3).
+The last rows are the shape of a caller whose rows arrive in blocks and are checked as they
+land: each block of the frame is read once before it is pushed. The image before the median's
+aligned arm timed the median at 1,179,948 and the sixteen-row stream at 2,694,698; the same
+code times 1,255,635 and 2,885,797 here, so arms are compared inside one image. In the tracker
+the stage went from 4,246,284 to 2,879,702 cycles a frame with the edge arm and the in-place
+stream, and to 2,523,370 with the aligned median (section 3).
 
 ### Toward two milliseconds a frame: the rule, written before measuring
 
@@ -681,6 +704,24 @@ The rule:
 - **The result is judged against the ask in the tracker's cycles a frame:** at or under
   about 1M it meets it, at or under 1.44M it is the 3 ms worth having, and above that it is
   reported as partial, for the owner to weigh.
+
+### Toward two milliseconds a frame: the result
+
+**Partial: 2,879,702 to 2,523,370 cycles a frame in the tracker, 1.14×, 5.26 ms.** Exact on
+every check: the comparisons above at 0 differences, the tracker bit-identical to the host
+on all 1,709 frames ([log](../../docs/reports/logs/m7-track-cortex-m7.log)), the host suites
+green. The stream's scratch stays 3,008 bytes; the tracker's measured stack is 8,468.
+
+- **The median on aligned rows ships:** 1.43× on its part, 1.21× on the stream.
+- **The saturating edge test is dropped:** 0.92× against the GE-flag arm on the same rows,
+  as the saturating forms before it.
+- **The fused pass is dropped:** 0.92× to 0.96× against the two passes. Both are in the
+  history at `2dabf8a` with their switches.
+
+Why 2 ms is out of reach in C on this formulation: the median needs seven DSP instructions
+per four pixels and the edge test about twenty more with its loads and gather, near thirty
+for both; at the 1.5 instructions a cycle these loops measure, 752×480 is about 1.8M cycles
+before stores and loop overhead, where the ask is 1M.
 
 ## 5. Sparse stereo
 
