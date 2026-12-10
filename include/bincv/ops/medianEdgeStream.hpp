@@ -56,7 +56,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <type_traits>
 
 #include "../binMat.hpp"
 #include "../core/error.hpp"
@@ -65,60 +64,6 @@
 
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
-
-#if defined(BINCV_MEDIAN_DSP) && defined(BINCV_EDGE_DSP)
-#define BINCV_STREAM_FUSED 1
-namespace impl {
-
-/// @brief Force the two passes on rows the fused one could serve, so the board can
-/// time both in one image. **INTERNAL.**
-inline bool& medianEdgeFusedEnabled() {
-    static bool on = true;
-    return on;
-}
-
-// ==================================================================
-// ONE PASS FOR A MEDIAN ROW AND THE EDGE ROW ABOVE IT.
-//
-// Edge row `y` reads median rows `y - 1`, `y` and `y + 1`, and median row `y + 1` is
-// the one made just before it. Made in the same pass, its words go from the median
-// straight into the vertical difference and are stored once for the two edge rows
-// that read it later, instead of stored and loaded back. That saves a load and a
-// loop, but more than either it pairs two loops that leave each other's units idle:
-// the median is seven DSP instructions a word against three loads and shifts, which
-// issue one a cycle beside them, and the edge test is the other way round.
-
-/// @brief Median row `r` into `dn` and edge row `r - 1` into `out`. **INTERNAL.**
-/// @param a,b The median's rows as `medianRowAlignedL` takes them.
-/// @param up,mid Median rows `r - 2` and `r - 1`.
-/// @param k4,gather As `edgeNibbleSat` takes them.
-/// @pre Every row 4-byte aligned, `width` a multiple of 8 and at least 34. The two
-/// border columns of `out` are the caller's (`edgeFixBorderColumns`).
-template <EdgeCombine C, bool kAdd, bool kZeroA, typename WordType>
-BINCV_EDGE_ALIGNED_ROW void medianEdgeRowFused(const uint8_t* __restrict a,
-                                               const uint8_t* __restrict b,
-                                               const uint8_t* __restrict up,
-                                               const uint8_t* __restrict mid,
-                                               uint8_t* __restrict dn, size_t width,
-                                               WordType* __restrict out, uint32_t k4,
-                                               uint32_t gather) {
-    uint32_t s = loadBytes4(b), p = 0, c = loadBytes4(mid);
-    edgeAssembleRowNibbles(width, out, [&](size_t j, bool final) {
-        const size_t o = 4 * j;
-        const uint32_t sn = final ? 0u : loadBytes4(b + o + 4);
-        const uint32_t m = med3Word(kZeroA ? 0u : loadBytes4(a + o), s, (s >> 8) | (sn << 24));
-        std::memcpy(dn + o, &m, 4);
-        s = sn;
-        const uint32_t q = final ? 0u : loadBytes4(mid + o + 4);
-        const uint32_t r = edgeNibbleSat<C, kAdd>(p, c, q, loadBytes4(up + o), m, k4, gather);
-        p = c;
-        c = q;
-        return r;
-    });
-}
-
-}  // namespace impl
-#endif
 
 /// @brief `medianWide` then `edgeThreshold`, row by row. **API TIER 3.**
 /// @tparam K, SrcT The median's sample count and source type, as `medianWide`.
@@ -147,16 +92,6 @@ public:
         }
         held_ = inputRows(pattern) - 1;
         slot_ = slotElements(dst.width);
-#if defined(BINCV_STREAM_FUSED)
-        if constexpr (sizeof(SrcT) == 1 && sizeof(WordType) == 4 && S == EdgeSpatial::Wide) {
-            const int tp = static_cast<int>(threshold) + (R == EdgeRelation::Ge ? 0 : 1);
-            size_t kr = 0;
-            fused_ = impl::medianAlignedShape(pattern, fa_, fb_, kr) && dst.width % 8 == 0 &&
-                     dst.width >= 34 && tp <= 255 &&
-                     (reinterpret_cast<uintptr_t>(scratch) & 3u) == 0;
-            k4_ = impl::edgeSatConstant(tp, add_);
-        }
-#endif
     }
 
     /// @brief Starts a new frame; `dst` is written again from row 0.
@@ -183,17 +118,7 @@ public:
         const long long ready = pushed_ == h ? static_cast<long long>(h)
                                              : static_cast<long long>(pushed_) - dyMax_;
         while (static_cast<long long>(medians_) < ready) {
-#if defined(BINCV_STREAM_FUSED)
-            // Median row r with edge row r - 1, which it completes, in one pass.
-            if (fused_ && medians_ >= 2 && edges_ + 1 == medians_ && computeFused(medians_)) {
-                ++medians_;
-                ++edges_;
-            } else {
-                computeMedian(medians_++);
-            }
-#else
             computeMedian(medians_++);
-#endif
             // Edge row y needs median row y + 1, or y - 1 at the last row.
             while (edges_ < h && (edges_ + 1 < medians_ || medians_ == h)) {
                 computeEdge(edges_++);
@@ -260,64 +185,6 @@ private:
         impl::edgeRow<C, R, S, SrcT, WordType>(up, medianSlot(y), dn, dst_.width, dst_.row(y),
                                                threshold_);
     }
-
-#if defined(BINCV_STREAM_FUSED)
-    /// Median row `r` and edge row `r - 1` in one pass, when every row it reads is
-    /// aligned and the arms it stands for are on; false, having written nothing,
-    /// otherwise.
-    bool computeFused(size_t r) {
-        if constexpr (sizeof(SrcT) == 1 && sizeof(WordType) == 4 && S == EdgeSpatial::Wide) {
-            if (!impl::medianEdgeFusedEnabled() || !impl::hasMedianSimd() ||
-                !impl::medianAlignedRowEnabled() || !impl::hasEdgeSimd() ||
-                !impl::edgeAlignedRowEnabled() || !impl::edgeSatGatherEnabled()) {
-                return false;
-            }
-            const long long h = static_cast<long long>(dst_.height);
-            const auto row = [&](size_t k) -> const uint8_t* {
-                const long long sy = static_cast<long long>(r) + pattern_.offset[k].dy;
-                return (sy >= 0 && sy < h)
-                           ? reinterpret_cast<const uint8_t*>(inputRow(static_cast<size_t>(sy)))
-                           : nullptr;
-            };
-            const uint8_t* a = row(fa_);
-            const uint8_t* b = row(fb_);
-            if (b == nullptr ||
-                ((reinterpret_cast<uintptr_t>(a) | reinterpret_cast<uintptr_t>(b)) & 3u) != 0) {
-                return false;
-            }
-            const SrcT* up = medianSlot(r - 2);
-            const SrcT* mid = medianSlot(r - 1);
-            SrcT* dn = medianSlot(r);
-            const auto* u8 = reinterpret_cast<const uint8_t*>(up);
-            const auto* m8 = reinterpret_cast<const uint8_t*>(mid);
-            auto* d8 = reinterpret_cast<uint8_t*>(dn);
-            WordType* out = dst_.row(r - 1);
-            const size_t w = dst_.width;
-            const auto run = [&](auto add, auto zeroA) {
-                impl::medianEdgeRowFused<C, decltype(add)::value, decltype(zeroA)::value>(
-                    a, b, u8, m8, d8, w, out, k4_, impl::kEdgeGather);
-            };
-            using Yes = std::true_type;
-            using No = std::false_type;
-            if (a == nullptr) {
-                add_ ? run(Yes{}, Yes{}) : run(No{}, Yes{});
-            } else {
-                add_ ? run(Yes{}, No{}) : run(No{}, No{});
-            }
-            impl::edgeFixBorderColumns<C, R, SrcT, WordType>(
-                up, mid, dn, w, out, static_cast<impl::EdgeDiff<SrcT>>(threshold_));
-            return true;
-        } else {
-            (void)r;
-            return false;
-        }
-    }
-
-    bool fused_ = false;
-    bool add_ = true;
-    size_t fa_ = 0, fb_ = 0;
-    uint32_t k4_ = 0;
-#endif
 
     SrcT* scratch_;
     MedianPattern<K> pattern_;
