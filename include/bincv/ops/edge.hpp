@@ -410,42 +410,84 @@ inline uint32_t edgeByte8(uint32_t p, uint32_t c, uint32_t q, uint32_t n, uint32
     return __usad8(r, 0u);
 }
 
+// ==================================================================
+// THE THRESHOLD AS A SATURATING ADD, AND THE BITS GATHERED BY ONE MULTIPLY.
+//
+// `edgeByte8` spends a `usub8` and a `sel` on each axis's threshold and a `usad8` to
+// gather eight bits: nine DSP instructions of its twenty-one, which issue one a
+// cycle, where the loads, shifts and ORs beside them issue two. Moving the threshold
+// into bit 7 takes it to one each: `uqadd8(d, 128 - t)` has bit 7 set exactly when
+// `d >= t` (for `t <= 128`; the add saturates at 255, which keeps it set), and
+// `uqsub8(d, t - 128)` does the same for `t > 128`. The axes then combine with a
+// plain OR (`Or`) or AND (`And`), and one multiply gathers the four bit-7s into four
+// adjacent bits. A row takes four pixels a step and shifts each step's four bits in
+// from the top of the output word: eight pixels a step kept twice the words live,
+// and GCC spilled them.
+
+/// @brief Choose the form above (on) or `edgeByte8` (off), so the board can time the
+/// two in one image. **INTERNAL.**
+inline bool& edgeSatGatherEnabled() {
+    static bool on = true;
+    return on;
+}
+
+/// @brief Four pixels of the predicate with the threshold in bit 7. **INTERNAL.**
+/// @param p,c,q The middle row's words at `x - 4`, `x`, `x + 4`.
+/// @param u,d The rows above and below at `x`.
+/// @param k4 `128 - tp` in every lane when `kAdd`, else `tp - 128`.
+/// @param gather `kEdgeGather`.
+/// @return The four bits in bits 28..31, pixel `x` lowest; nothing else set.
+template <EdgeCombine C, bool kAdd>
+inline uint32_t edgeNibbleSat(uint32_t p, uint32_t c, uint32_t q, uint32_t u, uint32_t d,
+                              uint32_t k4, uint32_t gather) {
+    const uint32_t a = (c >> 8) | (q << 24), b = (c << 8) | (p >> 24);
+    const uint32_t h = __uqsub8(a, b) | __uqsub8(b, a);
+    const uint32_t v = __uqsub8(d, u) | __uqsub8(u, d);
+    const uint32_t gh = kAdd ? __uqadd8(h, k4) : __uqsub8(h, k4);
+    const uint32_t gv = kAdd ? __uqadd8(v, k4) : __uqsub8(v, k4);
+    const uint32_t g = (C == EdgeCombine::Or) ? (gh | gv) : (gh & gv);
+    return ((g & 0x80808080u) * gather) & 0xF0000000u;
+}
+
+/// @brief The multiplier `edgeNibbleSat` gathers with: bits 7, 15, 23 and 31 times
+/// `1 + 2^7 + 2^14 + 2^21` land on 28, 29, 30 and 31, and no two partial products
+/// overlap, so nothing carries. **INTERNAL.** The row functions take it as an
+/// argument they cannot see through (`BINCV_EDGE_ALIGNED_ROW`): as a constant GCC
+/// splits it into two shifted adds, `(1 + 2^7)(1 + 2^14)`, which on this core take
+/// two cycles in its one shifter where the multiply takes one beside the DSP
+/// instructions.
+inline constexpr uint32_t kEdgeGather = 0x00204081u;
+
 // GCC's scheduling pass before register allocation hoists the loads of this loop
 // until its row pointers and constants no longer fit the core's registers, and the
 // spills then cost more than the scheduling gains: the row measured 1.19x faster with
 // the pass off. Clang has no per-function form of the switch.
 #if defined(__GNUC__) && !defined(__clang__)
-#define BINCV_EDGE_ALIGNED_ROW __attribute__((noinline, optimize("no-schedule-insns")))
+#define BINCV_EDGE_ALIGNED_ROW __attribute__((noipa, optimize("no-schedule-insns")))
 #else
 #define BINCV_EDGE_ALIGNED_ROW __attribute__((noinline))
 #endif
 
-/// @brief One output row from 4-byte-aligned rows, eight pixels at a time. **INTERNAL.**
-/// @pre The three rows are 4-byte aligned, `width` is a multiple of 8 and at least 34,
-/// and `tp <= 255`.
-/// @note Every load is inside the three rows. The words before column 0 and after the
-/// last are taken as zero, and only the two border columns read them, which are then
-/// set from the scalar predicate as in `edgeRowVector`.
+/// @brief Sets columns 0 and `width - 1` of an aligned row from the scalar predicate.
+/// **INTERNAL.** The aligned rows take the words before column 0 and after the last
+/// as zero, and only these two columns read them.
 template <EdgeCombine C, EdgeRelation R, typename SrcT, typename WordType>
-BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, const SrcT* dn,
-                                           size_t width, WordType* out, EdgeDiff<SrcT> t,
-                                           int tp) {
-    const uint8_t* u = reinterpret_cast<const uint8_t*>(up);
-    const uint8_t* m = reinterpret_cast<const uint8_t*>(mid);
-    const uint8_t* d = reinterpret_cast<const uint8_t*>(dn);
-    const uint32_t t4 = 0x01010101u * static_cast<uint32_t>(tp);
+inline void edgeFixBorderColumns(const SrcT* up, const SrcT* mid, const SrcT* dn,
+                                 size_t width, WordType* out, EdgeDiff<SrcT> t) {
+    for (const size_t bx : {size_t{0}, width - 1}) {
+        const bool on = edgeAt<C, R, EdgeSpatial::Wide, SrcT>(up, mid, dn, width, bx, t);
+        WordType& wd = out[bx / 32];
+        const WordType bit = static_cast<WordType>(WordType{1} << (bx % 32));
+        wd = on ? static_cast<WordType>(wd | bit) : static_cast<WordType>(wd & ~bit);
+    }
+}
+
+/// @brief The aligned row's chunks, `chunk(j, final)` eight pixels each, into words.
+/// **INTERNAL.** `chunk` returns its byte in bits 0..7 with nothing above. The last
+/// word's chunks past the row are never computed, so its padding bytes are zero.
+template <typename WordType, typename Chunk>
+inline void edgeAssembleRow(size_t width, WordType* out, Chunk&& chunk) {
     const size_t last = width / 8 - 1;  // the chunk whose right neighbour is outside
-    uint32_t p = 0, c = loadBytes4(m);
-    const auto chunk = [&](size_t j, bool final) {
-        const size_t o = j * 8;
-        const uint32_t q = loadBytes4(m + o + 4);
-        const uint32_t n = final ? 0u : loadBytes4(m + o + 8);
-        const uint32_t b = edgeByte8<C>(p, c, q, n, loadBytes4(u + o), loadBytes4(u + o + 4),
-                                        loadBytes4(d + o), loadBytes4(d + o + 4), t4);
-        p = q;
-        c = n;
-        return b;
-    };
     size_t w = 0;
     for (; 4 * w + 4 <= last; ++w) {
         const uint32_t b0 = chunk(4 * w, false);
@@ -454,19 +496,110 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, cons
         const uint32_t b3 = chunk(4 * w + 3, false);
         out[w] = static_cast<WordType>(b0 | (b1 << 8) | (b2 << 16) | (b3 << 24));
     }
-    // The last word: its chunks past the row are never computed, so its padding bytes
-    // are zero.
     uint32_t acc = 0;
     for (size_t k = 0; 4 * w + k <= last; ++k) {
         acc |= chunk(4 * w + k, 4 * w + k == last) << (8 * k);
     }
     out[w] = static_cast<WordType>(acc);
-    for (const size_t bx : {size_t{0}, width - 1}) {
-        const bool on = edgeAt<C, R, EdgeSpatial::Wide, SrcT>(up, mid, dn, width, bx, t);
-        WordType& wd = out[bx / 32];
-        const WordType bit = static_cast<WordType>(WordType{1} << (bx % 32));
-        wd = on ? static_cast<WordType>(wd | bit) : static_cast<WordType>(wd & ~bit);
+}
+
+/// @brief The same for `step(j, final)`, four pixels each, returned in bits 28..31.
+/// **INTERNAL.** Each step's bits go in at the top as they are made, shifting the
+/// earlier ones down, so a word is never assembled from values held to the end.
+/// @pre `width` is a multiple of 8, so the row is an even number of steps.
+template <typename WordType, typename Step>
+inline void edgeAssembleRowNibbles(size_t width, WordType* out, Step&& step) {
+    const size_t words = width / 4;
+    size_t i = 0, w = 0;
+    for (; i + 8 < words; i += 8, ++w) {
+        uint32_t acc = step(i, false);
+        acc = (acc >> 4) | step(i + 1, false);
+        acc = (acc >> 4) | step(i + 2, false);
+        acc = (acc >> 4) | step(i + 3, false);
+        acc = (acc >> 4) | step(i + 4, false);
+        acc = (acc >> 4) | step(i + 5, false);
+        acc = (acc >> 4) | step(i + 6, false);
+        acc = (acc >> 4) | step(i + 7, false);
+        out[w] = static_cast<WordType>(acc);
     }
+    // The last word, two to eight steps; the padding bits shift in as zero.
+    uint32_t acc = 0;
+    size_t k = 0;
+    for (; i + k < words; ++k) acc = (acc >> 4) | step(i + k, i + k + 1 == words);
+    out[w] = static_cast<WordType>(acc >> (4 * (8 - k)));
+}
+
+/// @brief One output row from 4-byte-aligned rows, eight pixels at a time, through
+/// `edgeByte8`. **INTERNAL.**
+/// @pre The three rows are 4-byte aligned, `width` is a multiple of 8 and at least 34,
+/// and `tp <= 255`.
+/// @note Every load is inside the three rows. The words before column 0 and after the
+/// last are taken as zero, and only the two border columns read them, which are then
+/// set from the scalar predicate as in `edgeRowVector`.
+template <EdgeCombine C, typename WordType>
+BINCV_EDGE_ALIGNED_ROW void edgeRowAlignedGe(const uint8_t* u, const uint8_t* m,
+                                             const uint8_t* d, size_t width, WordType* out,
+                                             int tp) {
+    const uint32_t t4 = 0x01010101u * static_cast<uint32_t>(tp);
+    uint32_t p = 0, c = loadBytes4(m);
+    edgeAssembleRow(width, out, [&](size_t j, bool final) {
+        const size_t o = j * 8;
+        const uint32_t q = loadBytes4(m + o + 4);
+        const uint32_t n = final ? 0u : loadBytes4(m + o + 8);
+        const uint32_t b = edgeByte8<C>(p, c, q, n, loadBytes4(u + o), loadBytes4(u + o + 4),
+                                        loadBytes4(d + o), loadBytes4(d + o + 4), t4);
+        p = q;
+        c = n;
+        return b;
+    });
+}
+
+/// @brief The same row through `edgeNibbleSat`, four pixels a step. **INTERNAL.**
+/// @param k4,gather As `edgeNibbleSat` takes them.
+template <EdgeCombine C, bool kAdd, typename WordType>
+BINCV_EDGE_ALIGNED_ROW void edgeRowAlignedSat(const uint8_t* __restrict u,
+                                              const uint8_t* __restrict m,
+                                              const uint8_t* __restrict d, size_t width,
+                                              WordType* __restrict out, uint32_t k4,
+                                              uint32_t gather) {
+    uint32_t p = 0, c = loadBytes4(m);
+    edgeAssembleRowNibbles(width, out, [&](size_t j, bool final) {
+        const uint32_t q = final ? 0u : loadBytes4(m + 4 * j + 4);
+        const uint32_t r = edgeNibbleSat<C, kAdd>(p, c, q, loadBytes4(u + 4 * j),
+                                                  loadBytes4(d + 4 * j), k4, gather);
+        p = c;
+        c = q;
+        return r;
+    });
+}
+
+/// @brief `edgeNibbleSat`'s lane constant for a relation-adjusted threshold.
+/// **INTERNAL.** `add` says which of its two forms the constant is for.
+inline uint32_t edgeSatConstant(int tp, bool& add) {
+    add = tp <= 128;
+    return 0x01010101u * static_cast<uint32_t>(add ? 128 - tp : tp - 128);
+}
+
+/// @brief One output row from 4-byte-aligned rows. **INTERNAL.**
+/// @pre As `edgeRowAlignedGe`.
+template <EdgeCombine C, EdgeRelation R, typename SrcT, typename WordType>
+inline void edgeRowAligned(const SrcT* up, const SrcT* mid, const SrcT* dn, size_t width,
+                           WordType* out, EdgeDiff<SrcT> t, int tp) {
+    const uint8_t* u = reinterpret_cast<const uint8_t*>(up);
+    const uint8_t* m = reinterpret_cast<const uint8_t*>(mid);
+    const uint8_t* d = reinterpret_cast<const uint8_t*>(dn);
+    if (edgeSatGatherEnabled()) {
+        bool add = true;
+        const uint32_t k4 = edgeSatConstant(tp, add);
+        if (add) {
+            edgeRowAlignedSat<C, true, WordType>(u, m, d, width, out, k4, kEdgeGather);
+        } else {
+            edgeRowAlignedSat<C, false, WordType>(u, m, d, width, out, k4, kEdgeGather);
+        }
+    } else {
+        edgeRowAlignedGe<C, WordType>(u, m, d, width, out, tp);
+    }
+    edgeFixBorderColumns<C, R, SrcT, WordType>(up, mid, dn, width, out, t);
 }
 #endif
 
