@@ -39,7 +39,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 - [`ops/medianWide.hpp`](#opsmedianWidehpp) — 3 entries
 - [`ops/morphology.hpp`](#opsmorphologyhpp) — 17 entries
 - [`ops/occupancy.hpp`](#opsoccupancyhpp) — 6 entries
-- [`ops/opticalFlow.hpp`](#opsopticalFlowhpp) — 10 entries
+- [`ops/opticalFlow.hpp`](#opsopticalFlowhpp) — 11 entries
 - [`ops/opticalFlowOnDemand.hpp`](#opsopticalFlowOnDemandhpp) — 4 entries
 - [`ops/orbPattern.hpp`](#opsorbPatternhpp) — 1 entries
 - [`ops/orientation.hpp`](#opsorientationhpp) — 1 entries
@@ -409,6 +409,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 | | tier | |
 |---|---|---|
 | `LKEntryLevel` *(enum)* | 3 | Which pyramid level a keypoint ENTERS at |
+| `LKArithmetic` *(enum)* | 3 | The arithmetic of each tracking iteration: the bilinear weights, the right-hand side, the 2x2 solve and the stopping tests |
 | `LKParams` *(struct)* | 2 | The tracker's parameters, defaulted to the reference pipeline's verbatim |
 | `LKLevel` *(struct)* | 2 | One pyramid level's six planes: both frames, and the previous frame's ternary derivative |
 | `lkLevel` | 2 | Names a level's containers into an LKLevel |

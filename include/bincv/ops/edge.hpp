@@ -390,6 +390,16 @@ inline bool& edgeAlignedRowEnabled() {
     return on;
 }
 
+/// @brief The narrowest row whose partial last chunk the aligned arm takes. **INTERNAL.**
+///
+/// Below it a row whose width is not a multiple of 8 goes to the unaligned arm. The
+/// partial chunk costs a fixed amount per row that the aligned words only earn back
+/// over enough chunks. Timed on the Cortex-M7 at every even width from 90 to 186 that is
+/// not a multiple of 8, the aligned arm made the whole median-and-edge stream
+/// 1.3% to 31% faster at every width from 98 up, 3.4% faster at 92, and 3.6% and 1.7%
+/// slower at 90 and 94; 98 is where the run of widths that pay begins.
+inline constexpr size_t kEdgeAlignedPartialMinWidth = 98;
+
 /// @brief Eight pixels of the predicate from aligned words, as eight bits. **INTERNAL.**
 /// @param p,c,q,n The middle row's words at `x - 4`, `x`, `x + 4`, `x + 8`.
 /// @param u0,u1,d0,d1 The rows above and below, at `x` and `x + 4`.
@@ -592,7 +602,8 @@ inline void edgeRow(const SrcT* up, const SrcT* mid, const SrcT* dn, size_t widt
             const uintptr_t rows = reinterpret_cast<uintptr_t>(up) |
                                    reinterpret_cast<uintptr_t>(mid) |
                                    reinterpret_cast<uintptr_t>(dn);
-            if (edgeAlignedRowEnabled() && (rows & 3u) == 0) {
+            if (edgeAlignedRowEnabled() && (rows & 3u) == 0 &&
+                (width % 8 == 0 || width >= kEdgeAlignedPartialMinWidth)) {
                 if (width % 8 != 0) {
                     edgeRowAligned<true, C, R, SrcT, WordType>(up, mid, dn, width, out, t, tp);
                 } else {

@@ -13,7 +13,7 @@
 ///   SET gs <0|1>       the corner sweep's skip of groups whose response is zero off
 ///                      or on (on by default on this core), for the same reason
 ///   SET resp <0|1>     the 3x3 corner response read whole from its table (with `rt`
-///                      on), off or on, for the same reason
+///                      on), off or on (on by default on this core), for the same reason
 ///   SET lkar <0|1|2>   Lucas–Kanade's per-iteration arithmetic: Double, Float or Fixed
 ///                      (LKParams::arithmetic; Double by default)
 ///   SET topup <0|1>    bincv_m7_track_grid only: after every frame, also time a top-up

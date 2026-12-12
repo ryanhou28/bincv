@@ -431,9 +431,12 @@
 // Where the root table is compiled, the whole response can come from a second table,
 // `impl::kCornerResponse3x3` (4,000 bytes): no double arithmetic per pixel at all, which
 // matters on a core whose FPU is single precision or absent. A run-time switch
-// (`impl::cornerResponseTableEnabled`) selects it; this is the switch's default.
+// (`impl::cornerResponseTableEnabled`) selects it; this is the switch's default, on
+// wherever the root table is on by default. On the Cortex-M7 it made detection 8% faster
+// with the double FPU and 2.24x faster built for a single-precision one
+// (targets/stm32h753/README.md section 9).
 #if !defined(BINCV_CORNER_RESPONSE_TABLE_DEFAULT)
-#define BINCV_CORNER_RESPONSE_TABLE_DEFAULT 0
+#define BINCV_CORNER_RESPONSE_TABLE_DEFAULT BINCV_CORNER_ROOT_TABLE_DEFAULT
 #endif
 
 // The sweep's running maximum and suppression SKIP EIGHT-PIXEL GROUPS whose response
