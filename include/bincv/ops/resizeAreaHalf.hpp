@@ -152,10 +152,14 @@ inline void areaHalfRowSwar(const uint8_t* r0, const uint8_t* r1, size_t outW, u
 ///   joined by one plain add, so the dependent chain is three deep instead of four;
 /// - `Mixed`: the first two outputs by `uxtab16`, the next two by SWAR, so the DSP
 ///   instructions and the plain ALU ones can issue side by side.
+///
+/// `Tree` is the default. On a Cortex-M7 it is the slowest of the three over a frame
+/// alone (528,556 cycles against `Chain`'s 492,139) and the fastest inside the fused
+/// sensor stage (1,199,574 against 1,260,650), the place it runs.
 enum class AreaHalfDspForm { Chain, Tree, Mixed };
 
 inline AreaHalfDspForm& areaHalfDspForm() {
-    static AreaHalfDspForm f = AreaHalfDspForm::Chain;
+    static AreaHalfDspForm f = AreaHalfDspForm::Tree;
     return f;
 }
 

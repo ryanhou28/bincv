@@ -160,7 +160,7 @@ void restoreArms() {
 #endif
 #if defined(BINCV_AREA_DSP)
     impl::areaHalfDspEnabled() = true;
-    impl::areaHalfDspForm() = impl::AreaHalfDspForm::Chain;
+    impl::areaHalfDspForm() = impl::AreaHalfDspForm::Tree;
 #endif
     impl::areaHalfSwarEnabled() = BINCV_AREA_SWAR_DEFAULT != 0;
 }

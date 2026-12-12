@@ -287,7 +287,7 @@ void cmdAreaHalf(const char*) {
 
     enum { kBoxS, kBoxW, kBoxD, kFusedD, kFusedW, kFusedS, kStagedD, kHalfOnly, kFull,
            k188On, k188EdgeOff, k188Off, k94On, k94EdgeOff, k94Off, k184On, kFusedUnal,
-           kBoxTree, kBoxMixed, kFusedTree, kFusedMixed, kParts };
+           kBoxTree, kBoxMixed, kFusedTree, kFusedMixed, kStagedTree, kParts };
     uint32_t c[kParts][kRepeats];
     for (size_t r = 0; r < kRepeats; ++r) {
         defaults();
@@ -300,6 +300,7 @@ void cmdAreaHalf(const char*) {
         setBox(kBoxDspTree);
         c[kBoxTree][r] = timeBox(g_halfB);
         c[kFusedTree][r] = timeFused(g_bitsB);
+        c[kStagedTree][r] = timeStaged(g_bitsB);
         setBox(kBoxDspMixed);
         c[kBoxMixed][r] = timeBox(g_halfB);
         c[kFusedMixed][r] = timeFused(g_bitsB);
@@ -340,6 +341,8 @@ void cmdAreaHalf(const char*) {
     putPart("fused stream, DSP box, aligned median/edge rows off", v[kFusedUnal]);
     putPart("staged: 8 rows boxed (DSP), pushed to MedianEdgeStream", v[kStagedD]);
     putRatio("staged / fused", v[kStagedD], v[kFusedD]);
+    putPart("staged, DSP box tree", v[kStagedTree]);
+    putRatio("staged / fused, DSP box tree", v[kStagedTree], v[kFusedTree]);
     putPart("MedianEdgeStream 376x240 over a boxed frame (no box)", v[kHalfOnly]);
     putPart("MedianEdgeStream 752x480 (the stage replaced)", v[kFull]);
     putRatio("full size / fused", v[kFull], v[kFusedD]);
