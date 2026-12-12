@@ -318,7 +318,8 @@
 #define BINCV_LK_ALWAYS_INLINE inline
 #define BINCV_LK_NOINLINE
 #endif
-// The same for `floorToInteger`, except where CUDA compiles it for the device as well.
+// The same for the Double form's floors (`floorToIntegerInline`), except where CUDA
+// compiles them for the device as well.
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
 #define BINCV_LK_FLOOR_INLINE __attribute__((always_inline)) inline
 #else
@@ -1026,11 +1027,13 @@ BINCV_HOST_DEVICE inline double exactToDouble(long long v) {
 /// @brief `long long(floor(v))`, likewise. **INTERNAL.** An integral `floor` inside the
 /// 32-bit range converts to the same integer either way; anything else, a NaN included,
 /// takes the 64-bit conversion it always took.
-/// @note Inlined by request. The Double form floors the estimate twice an iteration, and
-/// with the narrow forms compiled in, the compiler kept this out of line for its extra
-/// callers: a call where there had been a few instructions, in the tracker's loop.
+/// @note Inlined by request, where the Double form's iteration loop floors the estimate
+/// and the tap offset. With the narrow forms compiled in, the compiler kept the floor out
+/// of line for its extra callers: a call where there had been a few instructions, twice
+/// an iteration. Only that loop asks: inlined everywhere, it was 4.6 KB more of an image
+/// that tracks four level types in three forms with software floating point.
 template <typename Real>
-BINCV_HOST_DEVICE BINCV_LK_FLOOR_INLINE long long floorToInteger(Real v) {
+BINCV_HOST_DEVICE BINCV_LK_FLOOR_INLINE long long floorToIntegerInline(Real v) {
     const Real f = std::floor(v);
 #if BINCV_LK_NARROW_CONVERT
     if (lkNarrowConvertEnabled() && f >= static_cast<Real>(-2147483648.0) &&
@@ -1038,6 +1041,12 @@ BINCV_HOST_DEVICE BINCV_LK_FLOOR_INLINE long long floorToInteger(Real v) {
         return static_cast<int32_t>(f);
 #endif
     return static_cast<long long>(f);
+}
+
+/// @brief `floorToIntegerInline`, inlined where the compiler chooses.
+template <typename Real>
+BINCV_HOST_DEVICE inline long long floorToInteger(Real v) {
+    return floorToIntegerInline(v);
 }
 
 /// @brief The five integer sums one gradient component's residual needs.
@@ -3269,8 +3278,8 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
                 if (tr.counts != nullptr) ++tr.counts[li * tr.pointCount + p];
             }
     #endif
-            const long long originX = floorToLL(nextX);
-            const long long originY = floorToLL(nextY);
+            const long long originX = floorToIntegerInline(nextX);
+            const long long originY = floorToIntegerInline(nextY);
 
             // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
             if (originX < -static_cast<long long>(c.winW) || originX >= levelWidth ||
@@ -3298,8 +3307,8 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
             // twice that error to the next one down.
             const double offX = static_cast<double>(nextX) - static_cast<double>(prevX);
             const double offY = static_cast<double>(nextY) - static_cast<double>(prevY);
-            const long long tapX = floorToInteger(offX);
-            const long long tapY = floorToInteger(offY);
+            const long long tapX = floorToIntegerInline(offX);
+            const long long tapY = floorToIntegerInline(offY);
             const double fx = offX - exactToDouble(tapX);
             const double fy = offY - exactToDouble(tapY);
             const double w00 = (1.0 - fx) * (1.0 - fy);
