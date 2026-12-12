@@ -26,7 +26,9 @@
 //   host time are reported and decide nothing (the host is not the target; the
 //   board times the forms, targets/stm32h753/README.md section 9).
 //
-// Usage: lk_arith_accuracy <blob.bsq> [frames] [--stride N]   (stride default 5)
+// Usage: lk_arith_accuracy <blob.bsq> [frames] [--stride N] [--eps PX]
+//   stride default 5; eps, every form's `epsilon` and the distance a different answer
+//   needs, default LKParams' (0.03 px). The rule above is judged at the default.
 // No OpenCV: frames come from a BSQ1 blob (scripts/make_sequence_blob.py).
 
 #include <algorithm>
@@ -86,13 +88,16 @@ double quantile(std::vector<float>& v, double q) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: lk_arith_accuracy <blob.bsq> [frames] [--stride N]\n");
+        std::printf("usage: lk_arith_accuracy <blob.bsq> [frames] [--stride N] [--eps PX]\n");
         return 2;
     }
     size_t maxFrames = 0, stride = 5;
+    bincv::LKParams lkDouble;
     for (int i = 2; i < argc; ++i) {
         if (std::strcmp(argv[i], "--stride") == 0 && i + 1 < argc) {
             stride = static_cast<size_t>(std::atol(argv[++i]));
+        } else if (std::strcmp(argv[i], "--eps") == 0 && i + 1 < argc) {
+            lkDouble.epsilon = static_cast<float>(std::atof(argv[++i]));
         } else {
             maxFrames = static_cast<size_t>(std::atol(argv[i]));
         }
@@ -145,7 +150,6 @@ int main(int argc, char** argv) {
     frontend::Tracker<W, NanoClock, true, false> tr(L, mem, NanoClock{}, nullptr, nullptr);
     tr.clear();
 
-    const bincv::LKParams lkDouble;
     const double eps = static_cast<double>(lkDouble.epsilon);
     Arm arms[] = {{"Float", LKArithmetic::Float, false},
                   {"Fixed", LKArithmetic::Fixed, false},
@@ -180,7 +184,7 @@ int main(int argc, char** argv) {
                         doubleNs += NanoClock{}() - t0;
                     }
                     for (Arm& a : arms) {
-                        bincv::LKParams lk;
+                        bincv::LKParams lk = lkDouble;
                         lk.arithmetic = a.arithmetic;
                         for (size_t i = 0; i < n; ++i) {
                             from[i] = pts[i];

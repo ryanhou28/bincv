@@ -1,24 +1,28 @@
 # lk_arith_accuracy -- the Lucas–Kanade Float and Fixed forms against Double, EuRoC V1_02
-# benchmark: lk_arith_accuracy <blob> (stride 5, all 1710 frames), Release core-only build
+# benchmark: lk_arith_accuracy <blob> [--eps PX] (stride 5, all 1710 frames), Release core-only build
 # host:     AMD Ryzen 5 5600X 6-Core Processor
 # compiler: g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
-# commit:   1512867 (dirty)
-# sources:  benchmark/frontend_pipeline.hpp=2916423d9610 benchmark/lk_arith_accuracy.cpp=6c16a9eae1a1 include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/parallel.hpp=36791a71f6a2 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/dsp.hpp=73c287072c7d include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/impl/lkBatch_impl.hpp=5bc9214bf036 include/bincv/io/pnm.hpp=f037716304d9 include/bincv/io/sequence.hpp=eeea1b4effbf include/bincv/ops/bitslice.hpp=218ecd55278c include/bincv/ops/corner.hpp=83557f3c9261 include/bincv/ops/covariance.hpp=1a5212230810 include/bincv/ops/derivative.hpp=ab5c81465829 include/bincv/ops/edge.hpp=51fb8b9888bd include/bincv/ops/gridCorners.hpp=9a056c0c60ac include/bincv/ops/medianEdgeStream.hpp=34f124ce2c98 include/bincv/ops/medianWide.hpp=6a7065568d79 include/bincv/ops/opticalFlow.hpp=ceb2630ad7fc include/bincv/ops/opticalFlowOnDemand.hpp=c3b46bfdeb2f include/bincv/ops/pack.hpp=6659758b8d64 include/bincv/ops/pyramid.hpp=59388d95dccc include/bincv/ops/reduce.hpp=728d865db387 include/bincv/ops/resample.hpp=d0db5aee157f include/bincv/ops/shift.hpp=ef3c19a45dad include/bincv/quantMat.hpp=9571cce97de6
-# date:     2026-12-12T08:29:48-08:00
-# The rule is in the benchmark's header. The host-time column decides nothing.
+# commit:   2b588e7 (dirty)
+# sources:  benchmark/frontend_pipeline.hpp=2916423d9610 benchmark/lk_arith_accuracy.cpp=62128db4a353 include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/parallel.hpp=36791a71f6a2 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/dsp.hpp=73c287072c7d include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/impl/lkBatch_impl.hpp=5bc9214bf036 include/bincv/io/pnm.hpp=f037716304d9 include/bincv/io/sequence.hpp=eeea1b4effbf include/bincv/ops/bitslice.hpp=218ecd55278c include/bincv/ops/corner.hpp=83557f3c9261 include/bincv/ops/covariance.hpp=1a5212230810 include/bincv/ops/derivative.hpp=ab5c81465829 include/bincv/ops/edge.hpp=51fb8b9888bd include/bincv/ops/gridCorners.hpp=9a056c0c60ac include/bincv/ops/medianEdgeStream.hpp=34f124ce2c98 include/bincv/ops/medianWide.hpp=6a7065568d79 include/bincv/ops/opticalFlow.hpp=ceb2630ad7fc include/bincv/ops/opticalFlowOnDemand.hpp=c3b46bfdeb2f include/bincv/ops/pack.hpp=6659758b8d64 include/bincv/ops/pyramid.hpp=59388d95dccc include/bincv/ops/reduce.hpp=728d865db387 include/bincv/ops/resample.hpp=d0db5aee157f include/bincv/ops/shift.hpp=ef3c19a45dad include/bincv/quantMat.hpp=9571cce97de6
+# date:     2026-12-12T09:19:29-08:00
+# The rule is in the benchmark's header and is judged at the default epsilon, 0.03 px.
+# The runs at 0.1 px (the epsilon binVIO runs) are reported and decide nothing.
+# The host-time column decides nothing.
 
+### --eps 0.03
 === LK forms against Double: 752x480, 1710 frames, every 5-th pair: 341 pairs, 31794 points ===
 different answer: status differs, or both tracked and > 0.030 px apart
 
 form                               different      lost    gained      >eps  identical  median px     p99 px   p99.9 px     max px   host x
-Float                                      0         0         0         0      30972   0.00e+00   0.00e+00   6.10e-05   3.57e-04     0.99
-Fixed                                      4         0         0         4       4883   3.05e-05   3.69e-04   6.59e-03   1.13e-01     0.99
+Float                                      0         0         0         0      30972   0.00e+00   0.00e+00   6.10e-05   3.57e-04     0.97
+Fixed                                      4         0         0         4       4883   3.05e-05   3.69e-04   6.59e-03   1.13e-01     0.96
 control: Double, input +2^-12 px           7         0         0         7          0   0.00e+00   0.00e+00   0.00e+00   3.93e+00     1.00
 
 rule: different answers no more than the control's (7)
   Float: 0 -> PASS
   Fixed: 4 -> PASS
 
+### --eps 0.03
 === LK forms against Double: 376x240, 1710 frames, every 5-th pair: 341 pairs, 15666 points ===
 different answer: status differs, or both tracked and > 0.030 px apart
 
@@ -26,6 +30,32 @@ form                               different      lost    gained      >eps  iden
 Float                                      0         0         0         0      15409   0.00e+00   9.54e-07   3.05e-05   1.26e-04     1.00
 Fixed                                      1         0         0         1        932   2.44e-05   2.14e-04   6.69e-03   1.01e+00     0.99
 control: Double, input +2^-12 px           0         0         0         0          0   0.00e+00   0.00e+00   0.00e+00   8.55e-03     1.00
+
+rule: different answers no more than the control's (0)
+  Float: 0 -> PASS
+  Fixed: 1 -> FAIL
+
+### --eps 0.1
+=== LK forms against Double: 752x480, 1710 frames, every 5-th pair: 341 pairs, 32909 points ===
+different answer: status differs, or both tracked and > 0.100 px apart
+
+form                               different      lost    gained      >eps  identical  median px     p99 px   p99.9 px     max px   host x
+Float                                      0         0         0         0      32048   0.00e+00   9.54e-07   3.05e-05   4.78e-04     1.00
+Fixed                                      5         0         0         5       4226   3.05e-05   2.87e-04   1.11e-03   1.83e+00     0.99
+control: Double, input +2^-12 px           2         0         0         2          0   0.00e+00   0.00e+00   0.00e+00   3.37e-01     1.00
+
+rule: different answers no more than the control's (2)
+  Float: 0 -> PASS
+  Fixed: 5 -> FAIL
+
+### --eps 0.1
+=== LK forms against Double: 376x240, 1710 frames, every 5-th pair: 341 pairs, 15669 points ===
+different answer: status differs, or both tracked and > 0.100 px apart
+
+form                               different      lost    gained      >eps  identical  median px     p99 px   p99.9 px     max px   host x
+Float                                      0         0         0         0      15372   0.00e+00   1.91e-06   1.71e-05   8.90e-03     1.00
+Fixed                                      1         0         0         1        761   3.05e-05   1.41e-04   5.34e-04   1.81e-01     0.99
+control: Double, input +2^-12 px           0         0         0         0          0   0.00e+00   0.00e+00   0.00e+00   2.25e-02     1.00
 
 rule: different answers no more than the control's (0)
   Float: 0 -> PASS
