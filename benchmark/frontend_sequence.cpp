@@ -26,6 +26,11 @@
 // scripts/make_sequence_blob.py writes.
 //
 //   ./frontend_sequence <blob.bsq> [frames] [--pool N] [--out FILE] [--on-demand] [--grid]
+//                       [--lk double|float|fixed] [--response-table]
+//
+// --lk picks Lucas–Kanade's per-iteration arithmetic (LKParams::arithmetic), the board's
+// `SET lkar 0|1|2`. --response-table reads the 3x3 corner response from its table where
+// the build compiles one (the board's `SET resp 1`); without the table it is refused.
 //
 // --grid detects with gridCorners over frontend::gridParams -- the reference's
 // detection gridded -- instead of goodFeaturesToTrackStreaming; --pool is then ignored.
@@ -86,7 +91,33 @@ int main(int argc, char** argv) {
     const char* outPath = nullptr;
     bool onDemand = false;  // derivatives computed where they are read, never stored
     bool grid = false;      // gridCorners instead of goodFeaturesToTrackStreaming
+    bincv::LKParams lk;
     for (int i = 2; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--lk") == 0 && i + 1 < argc) {
+            const char* a = argv[++i];
+            if (std::strcmp(a, "double") == 0) {
+                lk.arithmetic = bincv::LKArithmetic::Double;
+            } else if (std::strcmp(a, "float") == 0) {
+                lk.arithmetic = bincv::LKArithmetic::Float;
+            } else if (std::strcmp(a, "fixed") == 0) {
+                lk.arithmetic = bincv::LKArithmetic::Fixed;
+            } else {
+                std::printf("--lk takes double, float or fixed\n");
+                return 2;
+            }
+            continue;
+        }
+        if (std::strcmp(argv[i], "--response-table") == 0) {
+#if BINCV_CORNER_ROOT_TABLE
+            bincv::impl::cornerRootTableEnabled() = true;
+            bincv::impl::cornerResponseTableEnabled() = true;
+            continue;
+#else
+            std::printf("--response-table: this build compiles no corner tables "
+                        "(BINCV_CORNER_ROOT_TABLE)\n");
+            return 2;
+#endif
+        }
         if (std::strcmp(argv[i], "--on-demand") == 0) {
             onDemand = true;
         } else if (std::strcmp(argv[i], "--grid") == 0) {
@@ -166,12 +197,15 @@ int main(int argc, char** argv) {
 
         std::printf("%s\n", bincv::simdStatusString());
         std::printf("LK residual kernel: %s\n", bincv::lkPathName<bincv::LKLevelN<2, W>>());
+        std::printf("LK arithmetic: %s\n",
+                    lk.arithmetic == bincv::LKArithmetic::Double  ? "double"
+                    : lk.arithmetic == bincv::LKArithmetic::Float ? "float"
+                                                                  : "fixed");
         std::printf("=== the frontend over %zu frames, %zux%zu, %s %zu, derivatives %s ===\n\n",
                     frames, sh.width, sh.height, kGrid ? "grid slots" : "corner pool",
                     L.poolCapacity, L.derivativesOnDemand ? "on demand" : "stored");
 
         const bincv::GoodFeaturesParams gftt;
-        const bincv::LKParams lk;
         size_t truncated = 0, multiPass = 0, maxPasses = 0;
         for (size_t f = 0; f < frames; ++f) {
             if (std::fread(frame.data(), 1, frame.size(), in) != frame.size()) {

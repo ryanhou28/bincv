@@ -901,6 +901,9 @@ cudaError_t calcOpticalFlowPyrLKAsync(const DeviceLKLevel* levels, size_t levelC
     BINCV_ASSERT(tracks.dPrevXY != tracks.dNextXY,
                  "cuda::calcOpticalFlowPyrLK: dNextXY must not alias dPrevXY");
     if (params.winWidth <= 2 || params.winHeight <= 2) return cudaErrorInvalidValue;
+    // The device tracker is the Double form, bit-exact against the host's; the Float and
+    // Fixed forms are for cores without a double FPU, which a GPU is not.
+    if (params.arithmetic != LKArithmetic::Double) return cudaErrorInvalidValue;
     if (params.winWidth > lkMaxWindowWidth() || params.winHeight > lkMaxWindowHeight()) {
         return cudaErrorInvalidValue;
     }

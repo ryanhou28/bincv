@@ -291,7 +291,8 @@ struct DeviceLKTracks {
 /// size are ignored as a prefix (the host's deviation (vi)); 0 is legal and
 /// loses every point, which is a value rather than an error.
 /// @param tracks The four device arrays and the point count.
-/// @param params The host's `LKParams`, unchanged and with the same defaults.
+/// @param params The host's `LKParams`, unchanged and with the same defaults. Only
+/// `LKArithmetic::Double` runs here; another form returns `cudaErrorInvalidValue`.
 /// @param stream The stream the launch is enqueued on. **No synchronize, no
 /// allocation, no download** -- this is the per-frame device work of a
 /// resident tracker, and a synchronize in it would be the whole cost.

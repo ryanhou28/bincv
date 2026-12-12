@@ -41,7 +41,22 @@ set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 # -mfloat-abi=hard: the H7's FPU is double-precision (fpv5-d16), and binCV's geometry
 # (ops/essential.hpp, ops/ransac.hpp) is the only double-heavy code. Soft-float would
 # make that arithmetic a library call per operation.
-set(_bincv_m7_arch "-mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard")
+#
+# BINCV_M7_FPU builds the same images for the FPU another core has, to price it on this
+# one: `dp` is the H7's own (the default, and every published figure); `sp` is
+# single precision in hardware and double in libgcc's software routines, as on a
+# Cortex-M4F, M33 or Xtensa LX7; `none` is both in software (-mfloat-abi=soft).
+set(BINCV_M7_FPU "dp" CACHE STRING "FPU the images are built for: dp, sp or none")
+set_property(CACHE BINCV_M7_FPU PROPERTY STRINGS dp sp none)
+if(BINCV_M7_FPU STREQUAL "dp")
+    set(_bincv_m7_arch "-mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard")
+elseif(BINCV_M7_FPU STREQUAL "sp")
+    set(_bincv_m7_arch "-mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard")
+elseif(BINCV_M7_FPU STREQUAL "none")
+    set(_bincv_m7_arch "-mcpu=cortex-m7 -mthumb -mfloat-abi=soft")
+else()
+    message(FATAL_ERROR "BINCV_M7_FPU is dp, sp or none, not '${BINCV_M7_FPU}'")
+endif()
 
 # Section-per-symbol so --gc-sections can drop what the firmware never calls; the
 # footprint this target reports should be binCV's, not the whole library's.
