@@ -4,17 +4,17 @@
 # arch:     cortex-m7
 # host:     NUCLEO-H753ZI (STM32H753ZI)
 # compiler: arm-none-eabi-g++ (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
-# commit:   e02ad09 (dirty)
-# sources:  include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/ops/edge.hpp=2d5715739d71 include/bincv/ops/medianEdgeStream.hpp=34f124ce2c98 include/bincv/ops/medianWide.hpp=3d1bac1699d8 targets/stm32h753/bincv_m7_sensor.cpp=613426d097fc targets/stm32h753/board.c=ab5621aa2813 targets/stm32h753/board.h=3967e62ac995 targets/stm32h753/m7_harness.cpp=a308cda46d25 targets/stm32h753/m7_harness.hpp=4ae6cf7e2678 targets/stm32h753/startup.c=db5771d4d7f2 targets/stm32h753/string.c=85ca2e9bf016 targets/stm32h753/syscalls.c=cc70640148f0
-# image:    targets/stm32h753/bincv_m7_sensor.bin sha256 df0c9dea2c7a
+# commit:   4157571 (dirty)
+# sources:  include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/dsp.hpp=73c287072c7d include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/ops/edge.hpp=e761ed67f15b include/bincv/ops/medianEdgeStream.hpp=34f124ce2c98 include/bincv/ops/medianWide.hpp=0760181febce targets/stm32h753/bincv_m7_sensor.cpp=613426d097fc targets/stm32h753/board.c=ab5621aa2813 targets/stm32h753/board.h=3967e62ac995 targets/stm32h753/m7_harness.cpp=a308cda46d25 targets/stm32h753/m7_harness.hpp=4ae6cf7e2678 targets/stm32h753/startup.c=db5771d4d7f2 targets/stm32h753/string.c=85ca2e9bf016 targets/stm32h753/syscalls.c=cc70640148f0
+# image:    targets/stm32h753/bincv_m7_sensor.bin sha256 c421050df208
 # board:    HELLO bincv-m7 image=sensor proto=1 clock_hz=480000000 baud=4000000 stack_bytes=16384 caches=ID
-# clock:    CLOCK configured_hz=480000000 measured_hz=478848157
-# date:     2026-12-10T11:19:16-08:00
+# clock:    CLOCK configured_hz=480000000 measured_hz=478959305
+# date:     2026-12-12T04:14:57-08:00
 # Each launch is a system reset: caches, stack and statics start cold.
 # NO launch is discarded.
 
 ### run 1
-CLOCK configured_hz=480000000 measured_hz=478784673
+CLOCK configured_hz=480000000 measured_hz=478751381
 OK
 -- arms on against arms off, every row --
   0 values differ
@@ -23,37 +23,37 @@ OK
 -- sixteen rows a push, the whole frame: arms on, and the previous arms, each against the portable arms --
   0 words differ
 -- sensor stage parts, 752x480, cycles, median of 5 --
-  median rows, aligned DSP arm  879342 cyc
-  median rows, unaligned DSP arm  1255635 cyc
-  median rows, portable arm  4366923 cyc
+  median rows, aligned DSP arm  879435 cyc
+  median rows, unaligned DSP arm  1254125 cyc
+  median rows, portable arm  4366937 cyc
     aligned arm buys over the unaligned 1.42x
     DSP arm buys 4.96x
-  median rows, misaligned, aligned arm switched on  1609458 cyc
-  median rows, misaligned, aligned arm switched off  1608454 cyc
+  median rows, misaligned, aligned arm switched on  1608481 cyc
+  median rows, misaligned, aligned arm switched off  1607466 cyc
     switch makes (its gate excludes these rows) 0.99x
-  edge rows, aligned DSP arm  1394132 cyc
-  edge rows, unaligned DSP arm  2306404 cyc
-  edge rows, portable arm  7548597 cyc
-    aligned arm buys over the unaligned 1.65x
-    DSP arm buys 5.41x
-  edge rows, misaligned, aligned arm switched on  2456346 cyc
-  edge rows, misaligned, aligned arm switched off  2455513 cyc
+  edge rows, aligned DSP arm  1385594 cyc
+  edge rows, unaligned DSP arm  2305494 cyc
+  edge rows, portable arm  7536526 cyc
+    aligned arm buys over the unaligned 1.66x
+    DSP arm buys 5.43x
+  edge rows, misaligned, aligned arm switched on  2519118 cyc
+  edge rows, misaligned, aligned arm switched off  2518124 cyc
     switch makes (its gate excludes these rows) 0.99x
-  stream, one row a push, DSP arms  2547281 cyc
-  stream, one row a push, DSP arms, median unaligned  3101648 cyc
-  stream, one row a push, portable arms  13456892 cyc
+  stream, one row a push, DSP arms  2519035 cyc
+  stream, one row a push, DSP arms, median unaligned  3064259 cyc
+  stream, one row a push, portable arms  13432235 cyc
     aligned median buys 1.21x
-    arms buy 5.28x
-  stream, 16 rows a push from the frame, DSP arms  2376697 cyc
-  stream, 16 rows a push from the frame, DSP arms, median unaligned  2885797 cyc
-  stream, 16 rows a push from the frame, portable arms  12227882 cyc
-    aligned median buys 1.21x
-    arms buy 5.14x
+    arms buy 5.33x
+  stream, 16 rows a push from the frame, DSP arms  2340693 cyc
+  stream, 16 rows a push from the frame, DSP arms, median unaligned  2876058 cyc
+  stream, 16 rows a push from the frame, portable arms  12250160 cyc
+    aligned median buys 1.22x
+    arms buy 5.23x
 OK
 STACK used_bytes=1108 of 16384
 OK
 ### run 2
-CLOCK configured_hz=480000000 measured_hz=478855525
+CLOCK configured_hz=480000000 measured_hz=478793601
 OK
 -- arms on against arms off, every row --
   0 values differ
@@ -62,37 +62,37 @@ OK
 -- sixteen rows a push, the whole frame: arms on, and the previous arms, each against the portable arms --
   0 words differ
 -- sensor stage parts, 752x480, cycles, median of 5 --
-  median rows, aligned DSP arm  879342 cyc
-  median rows, unaligned DSP arm  1255635 cyc
-  median rows, portable arm  4366923 cyc
+  median rows, aligned DSP arm  879435 cyc
+  median rows, unaligned DSP arm  1254125 cyc
+  median rows, portable arm  4366937 cyc
     aligned arm buys over the unaligned 1.42x
     DSP arm buys 4.96x
-  median rows, misaligned, aligned arm switched on  1609458 cyc
-  median rows, misaligned, aligned arm switched off  1608454 cyc
+  median rows, misaligned, aligned arm switched on  1608481 cyc
+  median rows, misaligned, aligned arm switched off  1607466 cyc
     switch makes (its gate excludes these rows) 0.99x
-  edge rows, aligned DSP arm  1394132 cyc
-  edge rows, unaligned DSP arm  2306404 cyc
-  edge rows, portable arm  7548597 cyc
-    aligned arm buys over the unaligned 1.65x
-    DSP arm buys 5.41x
-  edge rows, misaligned, aligned arm switched on  2456346 cyc
-  edge rows, misaligned, aligned arm switched off  2455513 cyc
+  edge rows, aligned DSP arm  1385594 cyc
+  edge rows, unaligned DSP arm  2305494 cyc
+  edge rows, portable arm  7536526 cyc
+    aligned arm buys over the unaligned 1.66x
+    DSP arm buys 5.43x
+  edge rows, misaligned, aligned arm switched on  2519118 cyc
+  edge rows, misaligned, aligned arm switched off  2518124 cyc
     switch makes (its gate excludes these rows) 0.99x
-  stream, one row a push, DSP arms  2547281 cyc
-  stream, one row a push, DSP arms, median unaligned  3101648 cyc
-  stream, one row a push, portable arms  13456892 cyc
+  stream, one row a push, DSP arms  2519035 cyc
+  stream, one row a push, DSP arms, median unaligned  3064259 cyc
+  stream, one row a push, portable arms  13432235 cyc
     aligned median buys 1.21x
-    arms buy 5.28x
-  stream, 16 rows a push from the frame, DSP arms  2376697 cyc
-  stream, 16 rows a push from the frame, DSP arms, median unaligned  2885797 cyc
-  stream, 16 rows a push from the frame, portable arms  12227882 cyc
-    aligned median buys 1.21x
-    arms buy 5.14x
+    arms buy 5.33x
+  stream, 16 rows a push from the frame, DSP arms  2340693 cyc
+  stream, 16 rows a push from the frame, DSP arms, median unaligned  2876058 cyc
+  stream, 16 rows a push from the frame, portable arms  12250160 cyc
+    aligned median buys 1.22x
+    arms buy 5.23x
 OK
 STACK used_bytes=1108 of 16384
 OK
 ### run 3
-CLOCK configured_hz=480000000 measured_hz=478761969
+CLOCK configured_hz=480000000 measured_hz=478938301
 OK
 -- arms on against arms off, every row --
   0 values differ
@@ -101,35 +101,35 @@ OK
 -- sixteen rows a push, the whole frame: arms on, and the previous arms, each against the portable arms --
   0 words differ
 -- sensor stage parts, 752x480, cycles, median of 5 --
-  median rows, aligned DSP arm  879480 cyc
-  median rows, unaligned DSP arm  1255665 cyc
-  median rows, portable arm  4366877 cyc
+  median rows, aligned DSP arm  879351 cyc
+  median rows, unaligned DSP arm  1254203 cyc
+  median rows, portable arm  4366963 cyc
     aligned arm buys over the unaligned 1.42x
     DSP arm buys 4.96x
-  median rows, misaligned, aligned arm switched on  1609479 cyc
-  median rows, misaligned, aligned arm switched off  1608440 cyc
+  median rows, misaligned, aligned arm switched on  1608475 cyc
+  median rows, misaligned, aligned arm switched off  1607473 cyc
     switch makes (its gate excludes these rows) 0.99x
-  edge rows, aligned DSP arm  1394088 cyc
-  edge rows, unaligned DSP arm  2305968 cyc
-  edge rows, portable arm  7548609 cyc
-    aligned arm buys over the unaligned 1.65x
-    DSP arm buys 5.41x
-  edge rows, misaligned, aligned arm switched on  2456699 cyc
-  edge rows, misaligned, aligned arm switched off  2455416 cyc
+  edge rows, aligned DSP arm  1385600 cyc
+  edge rows, unaligned DSP arm  2305916 cyc
+  edge rows, portable arm  7536214 cyc
+    aligned arm buys over the unaligned 1.66x
+    DSP arm buys 5.43x
+  edge rows, misaligned, aligned arm switched on  2518992 cyc
+  edge rows, misaligned, aligned arm switched off  2518354 cyc
     switch makes (its gate excludes these rows) 0.99x
-  stream, one row a push, DSP arms  2547687 cyc
-  stream, one row a push, DSP arms, median unaligned  3101502 cyc
-  stream, one row a push, portable arms  13456436 cyc
+  stream, one row a push, DSP arms  2518455 cyc
+  stream, one row a push, DSP arms, median unaligned  3064755 cyc
+  stream, one row a push, portable arms  13431505 cyc
     aligned median buys 1.21x
-    arms buy 5.28x
-  stream, 16 rows a push from the frame, DSP arms  2375669 cyc
-  stream, 16 rows a push from the frame, DSP arms, median unaligned  2885798 cyc
-  stream, 16 rows a push from the frame, portable arms  12227084 cyc
-    aligned median buys 1.21x
-    arms buy 5.14x
+    arms buy 5.33x
+  stream, 16 rows a push from the frame, DSP arms  2338351 cyc
+  stream, 16 rows a push from the frame, DSP arms, median unaligned  2877049 cyc
+  stream, 16 rows a push from the frame, portable arms  12248458 cyc
+    aligned median buys 1.23x
+    arms buy 5.23x
 OK
 STACK used_bytes=1108 of 16384
 OK
 
-# date:     2026-12-10T11:19:21-08:00
+# date:     2026-12-12T04:15:02-08:00
 # done
