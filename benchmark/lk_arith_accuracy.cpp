@@ -31,6 +31,12 @@
 //   needs, default LKParams' (0.03 px). The rule above is judged at the default.
 // No OpenCV: frames come from a BSQ1 blob (scripts/make_sequence_blob.py).
 
+// The Float and Fixed forms are compiled by default only where there is no double FPU;
+// this program runs them wherever it is built.
+#ifndef BINCV_LK_NARROW_FORMS
+#define BINCV_LK_NARROW_FORMS 1
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>

@@ -35,6 +35,12 @@
 /// bytes at 752x480); the corner pool, tracks, sensor rows and the receive buffer in
 /// the D2 SRAM. Nothing here allocates.
 
+// The Float and Fixed forms are compiled by default only where there is no double FPU;
+// the tracking images carry them on every FPU so `SET lkar` can time them in one image.
+#ifndef BINCV_LK_NARROW_FORMS
+#define BINCV_LK_NARROW_FORMS 1
+#endif
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
