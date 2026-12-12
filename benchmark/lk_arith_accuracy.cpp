@@ -26,9 +26,11 @@
 //   host time are reported and decide nothing (the host is not the target; the
 //   board times the forms, targets/stm32h753/README.md section 9).
 //
-// Usage: lk_arith_accuracy <blob.bsq> [frames] [--stride N] [--eps PX]
+// Usage: lk_arith_accuracy <blob.bsq> [frames] [--stride N] [--eps PX] [--list]
 //   stride default 5; eps, every form's `epsilon` and the distance a different answer
 //   needs, default LKParams' (0.03 px). The rule above is judged at the default.
+//   --list prints every different answer -- its frame, its index among the frame's
+//   points, where it started and where each form put it -- so one can be traced.
 // No OpenCV: frames come from a BSQ1 blob (scripts/make_sequence_blob.py).
 
 // The Float and Fixed forms are compiled by default only where there is no double FPU;
@@ -94,14 +96,17 @@ double quantile(std::vector<float>& v, double q) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: lk_arith_accuracy <blob.bsq> [frames] [--stride N] [--eps PX]\n");
+        std::printf("usage: lk_arith_accuracy <blob.bsq> [frames] [--stride N] [--eps PX] [--list]\n");
         return 2;
     }
     size_t maxFrames = 0, stride = 5;
+    bool list = false;
     bincv::LKParams lkDouble;
     for (int i = 2; i < argc; ++i) {
         if (std::strcmp(argv[i], "--stride") == 0 && i + 1 < argc) {
             stride = static_cast<size_t>(std::atol(argv[++i]));
+        } else if (std::strcmp(argv[i], "--list") == 0) {
+            list = true;
         } else if (std::strcmp(argv[i], "--eps") == 0 && i + 1 < argc) {
             lkDouble.epsilon = static_cast<float>(std::atof(argv[++i]));
         } else {
@@ -208,6 +213,18 @@ int main(int argc, char** argv) {
                             const bool d = dblStatus[i] != 0, h = st[i] != 0;
                             if (d && !h) ++a.lostOnlyHere;
                             if (!d && h) ++a.trackedOnlyHere;
+                            const auto show = [&](double e) {
+                                if (!list) return;
+                                std::printf("different: %s frame %zu point %zu from (%.9g, %.9g) "
+                                            "Double %d (%.9g, %.9g) here %d (%.9g, %.9g) %.4g px\n",
+                                            a.name, f, i, static_cast<double>(pts[i].x),
+                                            static_cast<double>(pts[i].y), d ? 1 : 0,
+                                            static_cast<double>(dbl[i].x),
+                                            static_cast<double>(dbl[i].y), h ? 1 : 0,
+                                            static_cast<double>(out[i].x),
+                                            static_cast<double>(out[i].y), e);
+                            };
+                            if (d != h) show(0.0);
                             if (!(d && h)) continue;
                             const double x = static_cast<double>(out[i].x) - (a.shifted ? kShift : 0.0);
                             const double y = static_cast<double>(out[i].y) - (a.shifted ? kShift : 0.0);
@@ -215,7 +232,10 @@ int main(int argc, char** argv) {
                             const double ey = y - static_cast<double>(dbl[i].y);
                             const double e = std::sqrt(ex * ex + ey * ey);
                             a.dist.push_back(static_cast<float>(e));
-                            if (e > eps) ++a.beyondEps;
+                            if (e > eps) {
+                                ++a.beyondEps;
+                                show(e);
+                            }
                             if (!a.shifted && std::memcmp(&out[i], &dbl[i], sizeof(Point2f)) == 0)
                                 ++a.bitIdentical;
                         }

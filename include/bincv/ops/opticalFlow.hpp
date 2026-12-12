@@ -2320,101 +2320,19 @@ BINCV_LK_OUT_OF_LINE inline void alignedResidualSumsWindowCount(const LKLevelN<N
     sumsY.self += sum[1][4];
 }
 
-/// @brief `b = sum(diff * grad)` at **N bits per pixel**, as ten exact integers.
-/// **INTERNAL, and the generic-N form of the function above.**
-///
-/// **THE RESIDUAL IDENTITY SURVIVES AN N-BIT ALPHABET UNCHANGED, AND THAT IS THE
-/// WHOLE REASON AN N-BIT TRACKER IS AFFORDABLE AT ALL.** Item 3 of THE BOUNDARY
-/// rests on bilinear interpolation being LINEAR in the four taps -- not on the
-/// taps being bits. A linear functional of a bit-sliced value is the weighted sum
-/// of its planes' popcounts, so widening the alphabet moves `sum(T * Ix)` from two
-/// popcounts to `2N^2` and changes nothing else: the four weights still leave the
-/// per-pixel loop, still combine five exact integers ONCE per window per
-/// iteration, and still round nothing before they are applied.
-///
-/// @note **`20 N^2` popcounts per word**, against 20 at N = 1, which this reduces
-/// to exactly: five plane sums (four taps and the previous frame) for each
-/// of two gradient components, `2N^2` popcounts each. That quadratic is the
-/// cost side of going to N bits and it is the same `3N^2 + N`-shaped growth
-/// ops/covariance.hpp pays -- both come from the SAME source, a product of
-/// two bit-sliced values needing every plane pair.
-/// @note The per-row partial sums are the same ten `long long`s at every N, for
-/// the reason the 1-bit form has them: a single accumulator
-/// across every row is one serialized dependency chain through the popcount
-/// latency. The count does not grow with N because `slicedSignedSum` folds
-/// its `N^2` terms internally.
-/// @note `4N` displaced row readers per row, not `4`. They are built once per row
-/// and are word-aligned reads of the same two next-frame rows per plane, so
-/// item 5 of THE BOUNDARY also survives: still no gather, still no per-pixel
-/// address arithmetic.
-template <size_t N, typename WordType, bool UseNeon = true>
-BINCV_LK_ALWAYS_INLINE void residualSums(const LKLevelN<N, WordType>& lv,
-                                         const RegionWords<WordType>& r,
-                         long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
-                         const StagedWindow<N, WordType>* staged = nullptr,
-                         TapCache<N, WordType>* taps = nullptr, unsigned skipTerms = 0) {
-    (void)skipTerms;  // only the window-count arm skips; every other path counts all ten
-    // ===================================================================
-    // THE ALIGNED FAST PATH. A 31-pixel window at an arbitrary offset
-    // spans 1.94 `uint32_t` words on average -- it fits in one only when
-    // `x0 % 32 <= 1`, two cases in thirty-two -- so the general path below issues
-    // TWICE THE POPCOUNTS IT NEEDS, each covering 15.5 useful pixels instead of
-    // 31. Extracting the region into bits [0, width) of a single word makes every
-    // popcount cover the whole window, and removes the per-word loop and its
-    // head/tail masking with it.
-    //
-    // THE TAPS COST NOTHING EXTRA: `ReplicatedShiftedRow` already shifts, so
-    // asking it for `word(0)` with `off = x0 + tapX` returns exactly the source
-    // bits at the window's left edge, aligned. Only the previous-frame planes need
-    // an explicit extraction, and the region is already clipped, so every bit that
-    // survives the mask is inside the frame and no border handling arises.
-    //
-    // Measured on the reference device: **2.13x**, bit-exact.
-    //
-    // Guarded on the window fitting a word -- `LKParams` allows any `winWidth`,
-    // and at 31x31 (the reference pipeline's window) it fits at every word type binCV supports.
-    // ===================================================================
-    if (r.x1 - r.x0 <= bitsPerWord<WordType>()) {
-#if BINCV_LK_WINDOW_COUNT
-        if constexpr (sizeof(WordType) == 4) {
-            // Staged windows only. One is unstaged only past kStagedMaxRows rows, which
-            // no window here comes near, and a path for it cost 14 KB of flash.
-            if (lkWindowCountEnabled() && r.x1 > r.x0 && staged != nullptr) {
-                alignedResidualSumsWindowCount<N, WordType>(lv, r, tapX, tapY, sumsX, sumsY,
-                                                            staged, taps, skipTerms);
-                return;
-            }
-        }
-#endif
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-        // N == 1 is level 0 of every ladder and got NOTHING from the plane-pair
-        // batching, because at N == 1 there is one pair. Batching across the four
-        // TAPS is what applies here.
-        if constexpr (UseNeon && N == 1 && sizeof(WordType) == 4) {
-            alignedResidualSumsNeon1<WordType>(lv, r, tapX, tapY, sumsX, sumsY, staged,
-                                              taps);
-            return;
-        }
-        // N == 2 is levels 1-3 of the shipped ladder. Batching the plane pairs into
-        // lanes but reducing once per call still crosses the register domain per
-        // call; this kernel folds the pairs into a window-carried accumulator instead.
-        if constexpr (UseNeon && N == 2 && sizeof(WordType) == 4) {
-            if (r.x1 > r.x0) {
-                alignedResidualSumsNeon2<WordType>(lv, r, tapX, tapY, sumsX, sumsY, staged,
-                                                   taps);
-                return;
-            }
-        }
-#endif
-        alignedResidualSums<N, WordType, UseNeon>(lv, r, tapX, tapY, sumsX, sumsY, staged,
-                                                  taps);
-        return;
-    }
-    // The general path reads `ReplicatedShiftedRow` SPANS, not single words, so a
-    // staged buffer cannot serve it. `stageWindow` already declines for these
-    // windows; the pointers are ignored here rather than silently half-used.
-    (void)staged;
-    (void)taps;
+/// @brief `residualSums` for a window wider than a word: `ReplicatedShiftedRow` spans,
+/// a word loop per row. **INTERNAL.**
+/// @note OUT OF LINE, ONE COPY PER DEPTH. Every caller of `residualSums` inlines its
+/// aligned dispatch, and every one of them carried this loop too while it was written
+/// there, although no window binCV's own configurations track reaches it: 31 pixels fit
+/// a 32-bit word. On a Cortex-M7 tracking image that was a copy in each form of
+/// `trackOnePoint` and in the narrow forms' shared window sums. A window this wide pays
+/// one call per iteration beside a word loop over every row.
+template <size_t N, typename WordType, bool UseNeon>
+BINCV_LK_OUT_OF_LINE inline void residualSumsSpans(const LKLevelN<N, WordType>& lv,
+                                                   const RegionWords<WordType>& r,
+                                                   long long tapX, long long tapY,
+                                                   TapSums& sumsX, TapSums& sumsY) {
     for (size_t y = r.y0; y < r.y1; ++y) {
         const WordType* mx[N];
         const WordType* my[N];
@@ -2474,6 +2392,119 @@ BINCV_LK_ALWAYS_INLINE void residualSums(const LKLevelN<N, WordType>& lv,
         sumsX.t11 += rowX.t11; sumsX.self += rowX.self;
         sumsY.t00 += rowY.t00; sumsY.t01 += rowY.t01; sumsY.t10 += rowY.t10;
         sumsY.t11 += rowY.t11; sumsY.self += rowY.self;
+    }
+}
+
+/// @brief `b = sum(diff * grad)` at **N bits per pixel**, as ten exact integers.
+/// **INTERNAL, and the generic-N form of the function above.**
+///
+/// **THE RESIDUAL IDENTITY SURVIVES AN N-BIT ALPHABET UNCHANGED, AND THAT IS THE
+/// WHOLE REASON AN N-BIT TRACKER IS AFFORDABLE AT ALL.** Item 3 of THE BOUNDARY
+/// rests on bilinear interpolation being LINEAR in the four taps -- not on the
+/// taps being bits. A linear functional of a bit-sliced value is the weighted sum
+/// of its planes' popcounts, so widening the alphabet moves `sum(T * Ix)` from two
+/// popcounts to `2N^2` and changes nothing else: the four weights still leave the
+/// per-pixel loop, still combine five exact integers ONCE per window per
+/// iteration, and still round nothing before they are applied.
+///
+/// @note **`20 N^2` popcounts per word**, against 20 at N = 1, which this reduces
+/// to exactly: five plane sums (four taps and the previous frame) for each
+/// of two gradient components, `2N^2` popcounts each. That quadratic is the
+/// cost side of going to N bits and it is the same `3N^2 + N`-shaped growth
+/// ops/covariance.hpp pays -- both come from the SAME source, a product of
+/// two bit-sliced values needing every plane pair.
+/// @note The per-row partial sums are the same ten `long long`s at every N, for
+/// the reason the 1-bit form has them: a single accumulator
+/// across every row is one serialized dependency chain through the popcount
+/// latency. The count does not grow with N because `slicedSignedSum` folds
+/// its `N^2` terms internally.
+/// @note `4N` displaced row readers per row, not `4`. They are built once per row
+/// and are word-aligned reads of the same two next-frame rows per plane, so
+/// item 5 of THE BOUNDARY also survives: still no gather, still no per-pixel
+/// address arithmetic.
+/// @tparam AlwaysStaged Every window this level type tracks has been staged (an
+/// on-demand level's, `LkLevelAlwaysStages`): only the staged arms are compiled, and
+/// `staged` and `taps` must be the window's.
+template <size_t N, typename WordType, bool UseNeon = true, bool AlwaysStaged = false>
+BINCV_LK_ALWAYS_INLINE void residualSums(const LKLevelN<N, WordType>& lv,
+                                         const RegionWords<WordType>& r,
+                         long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
+                         const StagedWindow<N, WordType>* staged = nullptr,
+                         TapCache<N, WordType>* taps = nullptr, unsigned skipTerms = 0) {
+    (void)skipTerms;  // only the window-count arm skips; every other path counts all ten
+    if constexpr (AlwaysStaged) {
+        BINCV_ASSERT(staged != nullptr && taps != nullptr &&
+                         r.x1 - r.x0 <= bitsPerWord<WordType>(),
+                     "opticalFlow: a level whose windows always stage was given one that did not");
+    }
+    // ===================================================================
+    // THE ALIGNED FAST PATH. A 31-pixel window at an arbitrary offset
+    // spans 1.94 `uint32_t` words on average -- it fits in one only when
+    // `x0 % 32 <= 1`, two cases in thirty-two -- so the general path below issues
+    // TWICE THE POPCOUNTS IT NEEDS, each covering 15.5 useful pixels instead of
+    // 31. Extracting the region into bits [0, width) of a single word makes every
+    // popcount cover the whole window, and removes the per-word loop and its
+    // head/tail masking with it.
+    //
+    // THE TAPS COST NOTHING EXTRA: `ReplicatedShiftedRow` already shifts, so
+    // asking it for `word(0)` with `off = x0 + tapX` returns exactly the source
+    // bits at the window's left edge, aligned. Only the previous-frame planes need
+    // an explicit extraction, and the region is already clipped, so every bit that
+    // survives the mask is inside the frame and no border handling arises.
+    //
+    // Measured on the reference device: **2.13x**, bit-exact.
+    //
+    // Guarded on the window fitting a word -- `LKParams` allows any `winWidth`,
+    // and at 31x31 (the reference pipeline's window) it fits at every word type binCV supports.
+    // ===================================================================
+    if (AlwaysStaged || r.x1 - r.x0 <= bitsPerWord<WordType>()) {
+#if BINCV_LK_WINDOW_COUNT
+        if constexpr (sizeof(WordType) == 4) {
+            // Staged windows only. One is unstaged only past kStagedMaxRows rows, which
+            // no window here comes near, and a path for it cost 14 KB of flash.
+            if (lkWindowCountEnabled() && r.x1 > r.x0 && staged != nullptr) {
+                alignedResidualSumsWindowCount<N, WordType>(lv, r, tapX, tapY, sumsX, sumsY,
+                                                            staged, taps, skipTerms);
+                return;
+            }
+        }
+#endif
+#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+        // N == 1 is level 0 of every ladder and got NOTHING from the plane-pair
+        // batching, because at N == 1 there is one pair. Batching across the four
+        // TAPS is what applies here.
+        if constexpr (UseNeon && N == 1 && sizeof(WordType) == 4) {
+            alignedResidualSumsNeon1<WordType>(lv, r, tapX, tapY, sumsX, sumsY, staged,
+                                              taps);
+            return;
+        }
+        // N == 2 is levels 1-3 of the shipped ladder. Batching the plane pairs into
+        // lanes but reducing once per call still crosses the register domain per
+        // call; this kernel folds the pairs into a window-carried accumulator instead.
+        if constexpr (UseNeon && N == 2 && sizeof(WordType) == 4) {
+            if (r.x1 > r.x0) {
+                alignedResidualSumsNeon2<WordType>(lv, r, tapX, tapY, sumsX, sumsY, staged,
+                                                   taps);
+                return;
+            }
+        }
+#endif
+        if constexpr (AlwaysStaged) {
+            alignedResidualSumsImpl<N, WordType, UseNeon, true>(lv, r, tapX, tapY, sumsX, sumsY,
+                                                                staged, taps);
+        } else {
+            alignedResidualSums<N, WordType, UseNeon>(lv, r, tapX, tapY, sumsX, sumsY, staged,
+                                                      taps);
+        }
+        return;
+    }
+    if constexpr (!AlwaysStaged) {
+        // The general path reads `ReplicatedShiftedRow` SPANS, not single words, so a
+        // staged buffer cannot serve it. `stageWindow` already declines for these
+        // windows; the pointers are ignored here rather than silently half-used.
+        (void)staged;
+        (void)taps;
+        residualSumsSpans<N, WordType, UseNeon>(lv, r, tapX, tapY, sumsX, sumsY);
     }
 }
 
@@ -2810,6 +2841,13 @@ inline GradientCovariance levelCovariance(const LKLevelN<N, WordType>& lv, Rect 
 #define BINCV_LK_NO_CONTRACT
 #endif
 
+/// @brief Whether every window a level type tracks is staged. **INTERNAL.**
+/// True for an on-demand level (ops/opticalFlowOnDemand.hpp), whose entry points admit
+/// only windows that stage, so the tracker compiles none of the paths an unstaged window
+/// takes for it: they could only read derivative planes such a level does not have.
+template <typename LevelT>
+struct LkLevelAlwaysStages : std::false_type {};
+
 /// @brief The ten window sums at an integer displacement, counted or reused.
 /// **INTERNAL.** One copy of the reuse logic for every `LKArithmetic` form.
 /// @note THE SUMS ARE COUNTED AT AN INTEGER DISPLACEMENT, AND MOST ITERATIONS DO NOT
@@ -2869,7 +2907,12 @@ struct LkWindowSums {
                 }
             }
         }
-        residualSums(lv, region, tapX, tapY, sumsX, sumsY, staged, tapCache, known);
+        if constexpr (LkLevelAlwaysStages<LevelT>::value) {
+            residualSums<LevelT::Bits, WordType, true, true>(lv, region, tapX, tapY, sumsX,
+                                                             sumsY, staged, tapCache, known);
+        } else {
+            residualSums(lv, region, tapX, tapY, sumsX, sumsY, staged, tapCache, known);
+        }
         if (have) {
             const long long dx = tapX - lastTapX;
             const long long dy = tapY - lastTapY;
@@ -3169,7 +3212,12 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
                   "is the exact figure.");
     StagedWindow<LevelT::Bits, WordType> stagedWindow;
     TapCache<LevelT::Bits, WordType> tapCache;   // invalid until first use
-    const bool staged = stageWindow(lv, region, stagedWindow);
+    // A level whose every window stages compiles no unstaged path (LkLevelAlwaysStages).
+    constexpr bool kAlwaysStaged = LkLevelAlwaysStages<LevelT>::value;
+    const bool stagedHere = stageWindow(lv, region, stagedWindow);
+    BINCV_ASSERT(stagedHere || !kAlwaysStaged,
+                 "opticalFlow: a level whose windows always stage was given one that did not");
+    const bool staged = stagedHere || kAlwaysStaged;
     BINCV_STAGE_LAP(staging);
 
     // BIT-PARALLEL: the 2x2 matrix, from the STAGED window when there is one,

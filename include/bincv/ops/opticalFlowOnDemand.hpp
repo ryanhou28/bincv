@@ -36,6 +36,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #include "../core/error.hpp"
 #include "../core/types.hpp"
@@ -93,6 +94,10 @@ struct LKLevelOnDemandImpl : LKLevelN<N, WordType> {
     BorderType border = BORDER_REFLECT_101;
     bool borderValue = false;
 };
+
+/// Every window an on-demand level tracks stages: `onDemandWindowFits` admits no other.
+template <size_t N, typename WordType>
+struct LkLevelAlwaysStages<LKLevelOnDemandImpl<N, WordType>> : std::true_type {};
 
 template <size_t N, typename WordType>
 inline LKLevelOnDemandImpl<N, WordType> onDemandImpl(const LKLevelOnDemand<N, WordType>& lv) {
