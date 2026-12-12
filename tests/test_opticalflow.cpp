@@ -2521,6 +2521,129 @@ BINCV_TEST(Flow, KeypointBatchIsBitExact_uint32_t) {
     BINCV_CHECK_EQ(errDiff, size_t{0});
 }
 
+// ---------------------------------------------------------------------------
+// THE BATCH KERNEL AGAINST ITS OWN ORACLE, WORD FOR WORD.
+//
+// `impl::lkBatchResidualScalar` is the scalar spelling `lkBatchResidual` is held to,
+// and the end-to-end comparison above never reaches the inputs that stress the
+// kernel's byte-domain folding: dense words in every plane, the tallest batch the
+// kernel takes, lanes of unrelated content. Here both read the same random
+// `[row][plane][lane]` arrays at every density, and the oracle is in turn held to a
+// third spelling that shares nothing with either -- the window sum `V * G`
+// accumulated pixel by pixel from the bits -- so the oracle is checked where the
+// batch is not compiled too. Where AVX2 is absent the batch's column repeats the
+// oracle's, so every machine executes the same checks.
+// ---------------------------------------------------------------------------
+namespace {
+
+/// `sum over the window of V * G` for one lane, one pixel at a time: V and |G| are the
+/// planes' binary weights, G negative where the sign bit is set.
+template <size_t N>
+int32_t batchLaneByPixels(const uint32_t* val, const uint32_t* mag, const uint32_t* sgn,
+                          size_t rows, size_t lane) {
+    constexpr size_t L = bincv::impl::kLkBatchLanes;
+    int32_t acc = 0;
+    for (size_t i = 0; i < rows; ++i) {
+        for (size_t b = 0; b < 32; ++b) {
+            int32_t v = 0, g = 0;
+            for (size_t k = 0; k < N; ++k) {
+                v += static_cast<int32_t>((val[(i * N + k) * L + lane] >> b) & 1u) << k;
+                g += static_cast<int32_t>((mag[(i * N + k) * L + lane] >> b) & 1u) << k;
+            }
+            if ((sgn[i * L + lane] >> b) & 1u) g = -g;
+            acc += v * g;
+        }
+    }
+    return acc;
+}
+
+uint64_t batchRand(uint64_t& s) {  // xorshift64
+    s ^= s << 13;
+    s ^= s >> 7;
+    s ^= s << 17;
+    return s;
+}
+
+template <size_t N>
+void batchMatchesOracle(const char* label) {
+    constexpr size_t L = bincv::impl::kLkBatchLanes;
+    constexpr size_t kMaxRows = bincv::impl::kLkBatchMaxRows;
+    // A density per value set: each word is the AND of `d` random words, so d = 0 is
+    // all ones -- every byte count at its largest -- and d = 3 is one bit in eight.
+    const auto fill = [](std::vector<uint32_t>& v, uint64_t& s, unsigned d) {
+        for (uint32_t& w : v) {
+            uint32_t x = ~0u;
+            for (unsigned k = 0; k < d; ++k) x &= static_cast<uint32_t>(batchRand(s));
+            w = x;
+        }
+    };
+    uint64_t state = 0x1B47C3ULL + N;
+    size_t cases = 0, oracleWrong = 0, batchWrong = 0;
+    for (const size_t rows : {size_t{1}, size_t{2}, size_t{7}, size_t{31}, kMaxRows}) {
+        for (unsigned density = 0; density <= 3; ++density) {
+            const size_t planeWords = kMaxRows * N * L;
+            std::vector<uint32_t> self(planeWords), t00(planeWords), t01(planeWords),
+                t10(planeWords), t11(planeWords), magX(planeWords), magY(planeWords),
+                signX(kMaxRows * L), signY(kMaxRows * L);
+            for (std::vector<uint32_t>* v : {&self, &t00, &t01, &t10, &t11})
+                fill(*v, state, density);
+            fill(magX, state, density);
+            fill(magY, state, (density + 1) % 4);
+            fill(signX, state, 1);
+            fill(signY, state, 2);
+
+            int32_t oX[5 * L], oY[5 * L];
+            bincv::impl::lkBatchResidualScalar<N>(self.data(), t00.data(), t01.data(),
+                                                  t10.data(), t11.data(), magX.data(),
+                                                  signX.data(), magY.data(), signY.data(), rows,
+                                                  oX, oY);
+            int32_t bX[5 * L], bY[5 * L];
+            std::memcpy(bX, oX, sizeof bX);
+            std::memcpy(bY, oY, sizeof bY);
+#if defined(BINCV_X86_LK_BATCH)
+            if (bincv::impl::hasLkBatch()) {
+                std::vector<uint32_t> splitP(planeWords), splitN(planeWords);
+                bincv::impl::lkBatchResidual<N>(self.data(), t00.data(), t01.data(), t10.data(),
+                                                t11.data(), magX.data(), signX.data(),
+                                                magY.data(), signY.data(), rows, splitP.data(),
+                                                splitN.data(), bX, bY);
+            }
+#endif
+            const uint32_t* const values[5] = {t00.data(), t01.data(), t10.data(), t11.data(),
+                                               self.data()};
+            for (size_t v = 0; v < 5; ++v) {
+                for (size_t lane = 0; lane < L; ++lane) {
+                    const int32_t px =
+                        batchLaneByPixels<N>(values[v], magX.data(), signX.data(), rows, lane);
+                    const int32_t py =
+                        batchLaneByPixels<N>(values[v], magY.data(), signY.data(), rows, lane);
+                    oracleWrong += size_t{oX[v * L + lane] != px} + size_t{oY[v * L + lane] != py};
+                    batchWrong += size_t{bX[v * L + lane] != oX[v * L + lane]} +
+                                  size_t{bY[v * L + lane] != oY[v * L + lane]};
+                }
+            }
+            ++cases;
+        }
+    }
+    std::printf("\n %s: %zu batches; oracle vs pixel sums %zu wrong, batch vs oracle %zu wrong "
+                "(batch %s)\n",
+                label, cases, oracleWrong, batchWrong,
+#if defined(BINCV_X86_LK_BATCH)
+                bincv::impl::hasLkBatch() ? "EXERCISED" : "not available on this machine"
+#else
+                "not compiled on this architecture"
+#endif
+    );
+    BINCV_CHECK_EQ(cases, size_t{20});
+    BINCV_CHECK_EQ(oracleWrong, size_t{0});
+    BINCV_CHECK_EQ(batchWrong, size_t{0});
+}
+
+}  // namespace
+
+BINCV_TEST(Flow, KeypointBatchMatchesItsOracle_N1) { batchMatchesOracle<1>("N=1"); }
+BINCV_TEST(Flow, KeypointBatchMatchesItsOracle_N2) { batchMatchesOracle<2>("N=2"); }
+
 BINCV_TEST(Flow, X24_LadderSweep_Synthetic_uint32_t) {
     // The synthetic half. It PASSED at four 1-bit levels;
     // the miss was on the reference pipeline's own edge maps. So this half is not
