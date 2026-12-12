@@ -1269,6 +1269,11 @@ for both sizes, so `Fixed` fails it. Its typical point is as close as `Float`'s 
 3e-5 px); what it fails on is one point in 15,666 that settles somewhere else, which `Double`
 itself does for 7 points in 31,794 when its input moves by 2^-12 px.
 
+The same benchmark at `epsilon` 0.1 px (`--eps 0.1`, every form and the tracker, with a
+different answer then needing 0.1 px), reported and deciding nothing: `Float` 0 different
+answers at both sizes; `Fixed` 5 at 752x480 against the control's 2, and 1 at 376x240
+against 0. A coarser stopping step does not rescue `Fixed`.
+
 **4. The forms' speed: `Float` is the choice without a double FPU.** `track`, cycles per
 point handed to the tracker (28,942 points over the 199 frame pairs in every run: the forms
 kept the same tracks):
