@@ -305,6 +305,20 @@
 #define BINCV_LK_UNROLL
 #endif
 
+// THE PER-ITERATION WINDOW SUMS ARE INLINED WHERE THE DOUBLE FORM CALLS THEM. They were
+// written into the Double form's loop, and the compiler inlined them there because that
+// was their only caller. With the Float and Fixed forms calling them too, it kept them
+// out of line, and the Double form's tracking measured 3.9% slower on the Cortex-M7 for
+// it. So the Double form inlines them by request, and the narrow forms share one
+// out-of-line copy (`LkWindowSums::getShared`) rather than taking two more.
+#if defined(__GNUC__) || defined(__clang__)
+#define BINCV_LK_ALWAYS_INLINE __attribute__((always_inline)) inline
+#define BINCV_LK_NOINLINE __attribute__((noinline))
+#else
+#define BINCV_LK_ALWAYS_INLINE inline
+#define BINCV_LK_NOINLINE
+#endif
+
 // The window-count arms: selected by default where a population count is software,
 // which the compiler knows -- M-profile Arm, and RISC-V without Zbb.
 #if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
@@ -349,6 +363,23 @@
 #endif
 #if BINCV_LK_NARROW_CONVERT_DEFAULT && !BINCV_LK_NARROW_CONVERT
 #error "BINCV_LK_NARROW_CONVERT=0 on a target whose default selects the narrowed conversions"
+#endif
+
+// The Float and Fixed forms (`LKParams::arithmetic`) are compiled where the compiler
+// reports no double-precision FPU -- Arm without bit 3 of `__ARM_FP` or with no FPU, and
+// RISC-V without the D extension -- the cores they are for. Elsewhere they are left out
+// unless a translation unit asks (the tests, the accuracy benchmark and the board's
+// tracking images do), because the form is chosen at run time and a program would
+// otherwise carry both forms it never selects: 19.7 KB of a Cortex-M7 tracking image
+// built with the double FPU. Without them, selecting either loses every point.
+#if (defined(__ARM_ARCH) && (!defined(__ARM_FP) || !(__ARM_FP & 8))) || \
+    (defined(__riscv) && (!defined(__riscv_flen) || __riscv_flen < 64))
+#define BINCV_LK_NARROW_FORMS_DEFAULT 1
+#else
+#define BINCV_LK_NARROW_FORMS_DEFAULT 0
+#endif
+#if !defined(BINCV_LK_NARROW_FORMS)
+#define BINCV_LK_NARROW_FORMS BINCV_LK_NARROW_FORMS_DEFAULT
 #endif
 
 #include "../core/error.hpp"
@@ -408,6 +439,10 @@ enum class LKEntryLevel {
 /// hardware: there each `Double` iteration is about 50 calls into the compiler's
 /// software floating point. They give different points, so they are a caller's
 /// choice, never a silent default.
+/// @note `Float` and `Fixed` are compiled where the compiler reports no double FPU
+/// (`BINCV_LK_NARROW_FORMS`); elsewhere a translation unit defines it to 1 to have
+/// them. Without them, selecting either loses every point (and asserts in a debug
+/// build).
 enum class LKArithmetic {
     /// IEEE `double` throughout. **What ships**: bit-identical across targets, and
     /// what every published tracker figure measures.
@@ -1056,8 +1091,9 @@ constexpr unsigned kSelfTerm = 1u << 4;
 /// @note One traversal, four tap words and one previous-frame word per word index,
 /// twenty popcounts per word. Nothing float is touched inside the loop.
 template <typename WordType>
-inline void residualSums(const LKLevel<WordType>& lv, const RegionWords<WordType>& r,
-                         long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
+BINCV_LK_ALWAYS_INLINE void residualSums(const LKLevel<WordType>& lv,
+                                         const RegionWords<WordType>& r,
+                                         long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
                          const StagedWindow<1, WordType>* = nullptr,
                          TapCache<1, WordType>* = nullptr, bool = false) {
     for (size_t y = r.y0; y < r.y1; ++y) {
@@ -2312,7 +2348,8 @@ BINCV_LK_OUT_OF_LINE inline void alignedResidualSumsWindowCount(const LKLevelN<N
 /// item 5 of THE BOUNDARY also survives: still no gather, still no per-pixel
 /// address arithmetic.
 template <size_t N, typename WordType, bool UseNeon = true>
-inline void residualSums(const LKLevelN<N, WordType>& lv, const RegionWords<WordType>& r,
+BINCV_LK_ALWAYS_INLINE void residualSums(const LKLevelN<N, WordType>& lv,
+                                         const RegionWords<WordType>& r,
                          long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
                          const StagedWindow<N, WordType>* staged = nullptr,
                          TapCache<N, WordType>* taps = nullptr, unsigned skipTerms = 0) {
@@ -2794,7 +2831,14 @@ struct LkWindowSums {
     long long lastTapY = 0;
     bool have = false;
 
-    void get(long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY) {
+    /// The narrow forms' entry: one out-of-line copy for both.
+    BINCV_LK_NOINLINE void getShared(long long tapX, long long tapY, TapSums& sumsX,
+                                     TapSums& sumsY) {
+        get(tapX, tapY, sumsX, sumsY);
+    }
+
+    BINCV_LK_ALWAYS_INLINE void get(long long tapX, long long tapY, TapSums& sumsX,
+                                    TapSums& sumsY) {
         if (have && tapX == lastTapX && tapY == lastTapY) {
             sumsX = lastX;
             sumsY = lastY;
@@ -2950,7 +2994,7 @@ BINCV_LK_NO_CONTRACT inline bool trackIterationsNarrow(const GradientCovariance&
 
             TapSums sumsX;
             TapSums sumsY;
-            sums.get(tapX, tapY, sumsX, sumsY);
+            sums.getShared(tapX, tapY, sumsX, sumsY);
             // A window's sums fit 32 bits at every depth the tracker takes, and a
             // 32-bit conversion is one instruction where a 64-bit one is a call.
             // Spelled out rather than through a lambda: a lambda is a function of its
@@ -3017,7 +3061,7 @@ BINCV_LK_NO_CONTRACT inline bool trackIterationsNarrow(const GradientCovariance&
 
             TapSums sumsX;
             TapSums sumsY;
-            sums.get(tapX, tapY, sumsX, sumsY);
+            sums.getShared(tapX, tapY, sumsX, sumsY);
             // `b` in units of 2^-14, exact.
             const auto combine = [&](const TapSums& t) {
                 return static_cast<long long>(w00) * t.t00 + static_cast<long long>(w01) * t.t01 +
@@ -3882,6 +3926,7 @@ inline void trackOneLevel(const LevelT& lv, size_t li, const LKContext& c) {
         }
     }
 #endif
+#if BINCV_LK_NARROW_FORMS
     if (c.arithmetic != LKArithmetic::Double) {
         // The gate's threshold in this level's raw units, `minEig` before the scale
         // and the window area, worked out once here rather than per point.
@@ -3902,6 +3947,7 @@ inline void trackOneLevel(const LevelT& lv, size_t li, const LKContext& c) {
         }
         return;
     }
+#endif
     parallelFor(c.pointCount, [&](size_t p) {
         trackOnePoint<LevelT, WordType>(lv, li, c, p, finest, scale, levelWidth,
                                         levelHeight, kLevelMinEigScale);
@@ -3927,6 +3973,20 @@ inline bool lkPrologue(size_t levelCount, const Point2f* prevPts, Point2f* nextP
                  "opticalFlow: nextPts must not overlap prevPts");
     BINCV_ASSERT(params.winWidth > 2 && params.winHeight > 2,
                  "opticalFlow: the window must be more than 2 pixels on a side");
+#if !BINCV_LK_NARROW_FORMS
+    // A form that is not compiled in loses every point rather than quietly running
+    // another: the points would differ from the ones asked for.
+    BINCV_ASSERT(params.arithmetic == LKArithmetic::Double,
+                 "opticalFlow: the Float and Fixed forms are not compiled in "
+                 "(BINCV_LK_NARROW_FORMS)");
+    if (params.arithmetic != LKArithmetic::Double) {
+        for (size_t i = 0; i < pointCount; ++i) {
+            status[i] = 0;
+            if (err != nullptr) err[i] = 0.0f;
+        }
+        return false;
+    }
+#endif
 
     c.prevPts = prevPts;
     c.nextPts = nextPts;

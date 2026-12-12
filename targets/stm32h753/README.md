@@ -1293,12 +1293,17 @@ still select it. `Double` stays the
 default everywhere. In the `dp` image both narrow forms are about 6% faster, and since they
 change points, that is for a caller's own rule. Stack: 7,932 to 8,116 bytes in every run.
 
-Flash: the `bincv_m7_track_ondemand` image is 135,080 bytes for `dp`, 143,016 for `sp` and
-145,224 for `none` (the software `double` and `float` routines). Against the image built from
-the code before this section (117,332 bytes of text), the `dp` image carries 17.6 KB more:
-the 4,000-byte table, the `Float` and `Fixed` forms, and the window sums all three forms now
-share out of line. The narrow forms are compiled into every image, because the form is
-chosen at run time.
+Flash: the `bincv_m7_track_ondemand` image measured here is 135,080 bytes for `dp`, 143,016
+for `sp` and 145,224 for `none` (the software `double` and `float` routines). Against the
+image built from the code before this section (117,332 bytes of text), the `dp` one carried
+17.6 KB more: the 4,000-byte table and the `Float` and `Fixed` forms, which a program
+carries whether it selects them or not, because the form is chosen at run time. That is
+paid on a core that has no use for them, so after this sitting the narrow forms became a
+compile-time choice as well (`BINCV_LK_NARROW_FORMS`): compiled by default only where the
+compiler reports no double FPU (`__ARM_FP` without bit 3, or no FPU; RISC-V without D), and
+on request anywhere else; the tracking images request them so one image times all three.
+Built for `dp` without them, the image's text is 121,624 bytes, the 4,000-byte table and
+292 bytes over the earlier code; with them (and the inlining fix below), 141,284.
 
 **5. The five-point solver and the cheaper model.** `ESSENTIAL` and `KNOWNROT`, cycles for
 each scene's whole RANSAC ([dp](../../docs/reports/logs/m7-essential-dp-fpu-cortex-m7-launches.log),
@@ -1338,3 +1343,12 @@ of 8 takes the aligned arm from 98 wide; below it, the unaligned one. 92 pays on
 is given up; the rule asks for a run of widths, and a cut-off that skipped 94 would rest on
 one measured point. For the 94-wide eighth frame of section 8, this is the 3% the table
 there reported lost.
+
+The image with the cut-off, swept again in the second sitting
+([log](../../docs/reports/logs/m7-tailsweep-cutoff-cortex-m7-launches.log)): 90, 92 and 94
+now time 0.998, 0.996 and 0.998, the aligned arm declining them as intended (the
+check that the gate is where it is said to be), and 98 to 186 are each within 2.5% of the
+first sweep. One of them, 122, came in at 1.008, inside the band where the first sweep had
+1.013; the rule run on this sweep alone would have put the cut-off at 124. The cut-off stays
+at 98, as the sweep it was decided on gave it, and the closeness of 122 is reported here for
+the owner: widths whose gain is near the band move across it with code layout.

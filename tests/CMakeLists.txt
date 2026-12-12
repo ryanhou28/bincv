@@ -277,8 +277,11 @@ endforeach()
 # Flow.WindowCountArmIsBitExact holds it to the other arm on whatever runs the tests.
 # The same for its narrowed conversions, M-profile's: Flow.NarrowConvertIsBitExact.
 # Switched off by default here as anywhere else, so every other case is unchanged.
+# And the Float and Fixed forms, compiled by default only where there is no double FPU:
+# Flow.NarrowArithmetic* hold them to their tolerances against the Double form.
 target_compile_definitions(test_opticalflow PRIVATE BINCV_LK_WINDOW_COUNT=1
-                                                    BINCV_LK_NARROW_CONVERT=1)
+                                                    BINCV_LK_NARROW_CONVERT=1
+                                                    BINCV_LK_NARROW_FORMS=1)
 # The same for goodFeaturesToTrack's square-root table, compiled by default only on
 # M-profile: Corner.RootTable_EveryWindowCount holds it to the root everywhere. And for
 # the sweep's skip of groups with a zero response: Corner.GroupSkipIsTheSweepThatReadsEveryPixel,

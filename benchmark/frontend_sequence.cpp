@@ -35,6 +35,12 @@
 // --grid detects with gridCorners over frontend::gridParams -- the reference's
 // detection gridded -- instead of goodFeaturesToTrackStreaming; --pool is then ignored.
 
+// The Float and Fixed forms are compiled by default only where there is no double FPU;
+// this program runs them wherever it is built.
+#ifndef BINCV_LK_NARROW_FORMS
+#define BINCV_LK_NARROW_FORMS 1
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>

@@ -1,0 +1,60 @@
+# launch sweep -- 1 system resets of one firmware image
+# benchmark: bincv_m7_areahalf TAILSWEEP
+# launches: 1
+# arch:     cortex-m7
+# host:     NUCLEO-H753ZI (STM32H753ZI)
+# compiler: arm-none-eabi-g++ (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
+# commit:   250c076
+# sources:  include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/dsp.hpp=73c287072c7d include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/ops/areaHalfMedianEdgeStream.hpp=431c30308f20 include/bincv/ops/edge.hpp=51fb8b9888bd include/bincv/ops/medianEdgeStream.hpp=34f124ce2c98 include/bincv/ops/medianWide.hpp=6a7065568d79 include/bincv/ops/resizeAreaHalf.hpp=5cca2efc4f8b targets/stm32h753/bincv_m7_areahalf.cpp=f998dd2d0a22 targets/stm32h753/board.c=ab5621aa2813 targets/stm32h753/board.h=3967e62ac995 targets/stm32h753/m7_harness.cpp=a308cda46d25 targets/stm32h753/m7_harness.hpp=4ae6cf7e2678 targets/stm32h753/startup.c=db5771d4d7f2 targets/stm32h753/string.c=85ca2e9bf016 targets/stm32h753/syscalls.c=cc70640148f0
+# image:    targets/stm32h753/bincv_m7_areahalf.bin sha256 5bcb9173404f
+# board:    HELLO bincv-m7 image=areahalf proto=1 clock_hz=480000000 baud=4000000 stack_bytes=16384 caches=ID
+# clock:    CLOCK configured_hz=480000000 measured_hz=479299509
+# date:     2026-12-12T09:37:19-08:00
+# Each launch is a system reset: caches, stack and statics start cold.
+# NO launch is discarded.
+
+### run 1
+CLOCK configured_hz=480000000 measured_hz=479315125
+OK
+-- width, edge aligned rows on, off (cycles, median of 5), off/on x1000 --
+  90 197012 196658 998
+  92 165698 165043 996
+  94 202544 202111 998
+  98 207730 216393 1042
+  100 149659 186760 1248
+  102 196840 222314 1129
+  106 211371 228657 1082
+  108 163820 193431 1181
+  110 218143 234153 1073
+  114 217217 224756 1035
+  116 170309 191698 1126
+  118 220435 230704 1047
+  122 234879 236848 1008
+  124 179318 198054 1104
+  126 237356 242416 1021
+  130 237505 256388 1080
+  132 172088 219821 1277
+  134 226596 262521 1159
+  138 241055 268909 1116
+  140 186245 226349 1215
+  142 247676 274429 1108
+  146 246625 264923 1074
+  148 192803 224721 1166
+  150 249912 270828 1084
+  154 264547 277097 1047
+  156 201714 230982 1145
+  158 266825 282796 1060
+  162 267362 296954 1111
+  164 194650 253361 1302
+  166 256351 302884 1182
+  170 271093 309121 1140
+  172 208827 259698 1244
+  174 277536 314851 1134
+  178 276283 305333 1105
+  180 215209 257579 1197
+  182 279701 311090 1112
+  186 293973 317366 1080
+OK
+
+# date:     2026-12-12T09:37:20-08:00
+# done
