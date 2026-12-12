@@ -32,11 +32,11 @@ changes, and one image compiling every kernel would age every figure on every ed
 |---|---|---|
 | `bincv_m7_reduce` | `REDUCE` | population count without an instruction (section 1) |
 | `bincv_m7_dense` | `DENSE` | dense disparity at both word types (section 2) |
-| `bincv_m7_track` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs` | the assembled feature tracker over a sequence (section 3) |
-| `bincv_m7_track_ondemand` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs` | the same tracker, its derivatives made where they are read (section 3) |
+| `bincv_m7_track` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs`, `SET resp`, `SET lkar` | the assembled feature tracker over a sequence (section 3) |
+| `bincv_m7_track_ondemand` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs`, `SET resp`, `SET lkar` | the same tracker, its derivatives made where they are read (section 3) |
 | `bincv_m7_track_grid` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs`, `SET topup` | the on-demand tracker detecting on a grid (section 3) |
 | `bincv_m7_sensor` | `SENSOR` | the sensor stage by part, DSP arms on and off (section 4) |
-| `bincv_m7_areahalf` | `AREAHALF` | the sensor stage at half size, fed full-size rows; the stage at 188 and 94 wide (section 8) |
+| `bincv_m7_areahalf` | `AREAHALF`, `TAILSWEEP` | the sensor stage at half size, fed full-size rows; the stage at 188 and 94 wide (section 8) |
 | `bincv_m7_cycles` | `CYCLES` | what single instructions cost on this core: the model the DSP arms are written against (section 4) |
 | `bincv_m7_stereo` | `STEREO` | sparse stereo by stage, its arms off and on (section 5) |
 | `bincv_m7_essential` | `ESSENTIAL`, `ESSENTIALDUMP` | the five-point RANSAC, scoring both ways; the models and masks in full (section 6) |
@@ -125,6 +125,9 @@ its sensitivity to the bus.)
 8. **The sensor stage at half size**, fed full-size rows: a 2x2 area downsample fused
    ahead of the median and the edge test, and the stage at widths that are not a multiple
    of 8.
+9. **Cores without a double FPU**, priced on this one: the images built for a
+   single-precision FPU or none, the corner response read whole from a table, and
+   Lucas–Kanade's iterations in `float` and in integers.
 
 All at 480 MHz, from the logs named under each table. Every launch returned the same cycle
 count to within 0.02%: this core has no frequency scaling, no other process and no OS, so
@@ -1137,3 +1140,81 @@ identical except the edge row's dispatch, which tests one more condition on the
 partial-chunk path only. `bincv_m7_sensor`'s sixteen-row stream times **2,360,486** against
 2,376,697 before the tails, 0.7% faster, and its aligned median and edge rows are within
 0.4% of their figures then (879,342 and 1,394,132; section 4 has the rest).
+
+## 9. Cores without a double FPU
+
+Many cores a small drone or camera carries have a single-precision FPU (Cortex-M4F, M33,
+Xtensa LX7) or none (RISC-V cores such as the GAP8's). There, every `double` operation is a
+call into libgcc's software routines, tens of cycles each. This section prices binCV's
+`double` on such cores by building the same images for them and running them here.
+
+**`BINCV_M7_FPU`** (cmake/toolchain-cortex-m7.cmake) selects the FPU the images are built
+for: `dp`, the H7's own and every figure above; `sp`, `-mfpu=fpv5-sp-d16`, so `float` is in
+hardware and `double` in software; `none`, `-mfloat-abi=soft`. An `sp` or `none` image runs
+on this part at the same clock and memory, so its time less the `dp` image's is the price of
+the missing FPU and nothing else. Those images also link [board_dadd.c](board_dadd.c): the
+toolchain's software double add is a unit in the last place off in one case (opposite signs,
+exponents exactly 33 apart, a sum that falls a binade), which would part an image from the
+host reference it is held to.
+
+Two changes come with the section, each switchable:
+
+- **The corner response from one table.** With the root table on, the 3x3 response still did
+  `float(0.5 * (double(xx + yy) - root))` per pixel with a gradient: a conversion, a subtract,
+  a multiply and a narrowing, all software without a double FPU. That value depends only on
+  `xx`, `yy` and `|xy|`, each 0..9, so `impl::kCornerResponse3x3` holds all 1,000 floats
+  (4,000 bytes), filled by the compiler from the same expression. `SET resp 1` selects it.
+- **Lucas–Kanade in `float` or in integers** (`LKParams::arithmetic`, `SET lkar 0|1|2`). Each
+  `Double` iteration forms four bilinear weights, two right-hand sides from five integer sums
+  each, a 2x2 solve and two stopping tests: about 50 software operations without a double
+  FPU. `Float` does the same in single precision, with the eigenvalue gate formed as
+  `2 det / (S + sqrt(D))` from the exact integer determinant. `Fixed` uses OpenCV's 14-bit
+  bilinear weights, an exact 64-bit right-hand side, the displacement in 16-bit fixed point
+  and one rounded integer division per component; only the gate and the point's final write
+  are `float`, once per point and level. Neither is bit-exact against `Double`, so neither is
+  ever a default: a caller chooses one.
+
+### The rules, written before measuring
+
+Every board run below must match its host reference: for `TRACK`, `frontend_sequence --out`
+with the same `--lk` and `--response-table`, every frame's digest equal and every point
+bit-identical; for `ESSENTIAL` and `KNOWNROT`, the digests `m7_reference essential` prints.
+A run that does not match is reported as a failure and decides nothing. Runs are of
+`bincv_m7_track_ondemand` (derivatives made where they are read, the 1/2/2/2 ladder: the
+configuration binVIO runs) over the first 200 frames of EuRoC V1_02 at 752x480. The band is
+this section's 1%: a single run here repeats to within 0.02%, and figures that moved by less
+than about 1% between images of the same code have come from code layout (section 8).
+
+1. **The response table is exact or nothing.** `Corner.ResponseTable_EveryWindowCount` holds
+   all 1,900 window counts and whole response rows to `minEigenValue`; on the board, `resp`
+   on matches the host reference in `dp` and `sp` images.
+2. **Its default.** `detect`, mean cycles a frame, `resp` off and on, in the `dp` and `sp`
+   images. If the table is no slower in `dp` (within the band) and faster in `sp` by more than
+   the band, it becomes the M-profile default. If it is slower in `dp` by more than the band
+   and faster in `sp` by more than the band, it becomes the default only where the compiler
+   reports no double FPU (`__ARM_FP` without bit 3). Otherwise it stays off. Its 4,000 bytes
+   of flash are reported beside the cycles.
+3. **The LK forms' accuracy** is `benchmark/lk_arith_accuracy.cpp`'s rule, at 752x480 and
+   376x240: a form passes if its count of answers different from `Double`'s (a status that
+   differs, or both tracked and more than `epsilon`, 0.03 px, apart) is no larger than a
+   control's, the `Double` form on the same points moved 2^-12 px.
+4. **The LK forms' speed.** `track` in the `dp`, `sp` and `none` images, `lkar` 0, 1 and 2,
+   as cycles per point handed to the tracker (the forms keep slightly different tracks, so
+   frames carry slightly different counts). A form is documented as the choice for a core
+   without a double FPU if it passes rule 3 and its `sp` cycles per point are below
+   `Double`'s by more than the band; for a core with no FPU, the same against `Double` in
+   the `none` image. `Double` stays the default everywhere. The `dp` figures are reported:
+   whether a narrow form also pays on this part is a question for a caller's own accuracy
+   rule, since the points change.
+5. **The five-point solver and the cheaper model**, reported as facts: `ESSENTIAL` and
+   `KNOWNROT` in the `dp` and `sp` images, per scene, so the known-rotation estimator's
+   price without a double FPU stands beside the five-point solver's.
+6. **The edge's partial last chunk, a width cut-off.** `TAILSWEEP` (bincv_m7_areahalf) times
+   the stream at every even width from 90 to 186 that is not a multiple of 8, the edge's
+   aligned rows on and off, after holding both to the portable arms. The cut-off is the
+   smallest width W such that at every measured width from W up, the aligned rows are faster
+   by more than the band; below W the edge row declines the partial chunk and takes the
+   unaligned arm. If the widths that pay do not form such a run from 186 down (a width above
+   W that does not pay), no cut-off is set, the tail stays on at every width, and the sweep is
+   reported for the owner.
+

@@ -270,6 +270,17 @@ public:
     /// One frame, once every row of it has been pushed. Order and contents as the
     /// benchmark's loop.
     FrameResult step(const bincv::GoodFeaturesParams& gftt, const bincv::LKParams& lk) {
+        return step(gftt, lk, [](const auto&, const bincv::Point2f*, const bincv::Point2f*,
+                                 const uint8_t*, size_t) {});
+    }
+
+    /// `step`, calling `probe(levels, points, tracked, status, count)` right after
+    /// Lucas–Kanade, before the cull, with the ladder it tracked on: so a harness can
+    /// track the same points on the same levels some other way. Untimed only if the
+    /// probe is empty; a probe that does work adds to `track`.
+    template <typename Probe>
+    FrameResult step(const bincv::GoodFeaturesParams& gftt, const bincv::LKParams& lk,
+                     Probe&& probe) {
         FrameResult r;
         buildPyramid(next_, times_);
         if constexpr (!OnDemand) derivatives(prev_, times_);
@@ -328,6 +339,7 @@ public:
                 levels.template get<3>() = levelOnDemand<2>(3);
                 bincv::calcOpticalFlowPyrLK(levels, m_.points, m_.tracked, m_.status, nullptr,
                                             count_, lk);
+                probe(levels, m_.points, m_.tracked, m_.status, count_);
             } else {
                 bincv::LKLevels<W, 1, 2, 2, 2> levels;
                 levels.template get<0>() = level<1>(0);
@@ -336,6 +348,7 @@ public:
                 levels.template get<3>() = level<2>(3);
                 bincv::calcOpticalFlowPyrLK(levels, m_.points, m_.tracked, m_.status, nullptr,
                                             count_, lk);
+                probe(levels, m_.points, m_.tracked, m_.status, count_);
             }
         }
         times_.track += clock_() - t0;
