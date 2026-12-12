@@ -226,6 +226,12 @@ BINCV_TEST(MedianEdgeStream, ReferenceFrameSize) {
                                       40)) == 0);
     BINCV_CHECK((sweepOne<3, uint8_t>(376, 240, kMedianReferenceL, uint8_t{17}, 0xB0BULL, 40)) ==
                 0);
+    // Its half and quarter: 188 is not a multiple of 8, so on the M7 the edge test's
+    // aligned arm turns it down, and 94 is not a multiple of 32 either.
+    BINCV_CHECK((sweepOne<3, uint8_t>(188, 120, kMedianReferenceL, uint8_t{17}, 0xC0DEULL, 40)) ==
+                0);
+    BINCV_CHECK((sweepOne<3, uint8_t>(94, 60, kMedianReferenceL, uint8_t{17}, 0xD1CEULL, 40)) ==
+                0);
 }
 
 BINCV_TEST(MedianEdgeStream, PatternsThatReachBelow) {
