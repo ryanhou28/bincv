@@ -2318,17 +2318,16 @@ BINCV_LK_OUT_OF_LINE inline void alignedResidualSumsWindowCount(const LKLevelN<N
 
 /// @brief `residualSums` for a window wider than a word: `ReplicatedShiftedRow` spans,
 /// a word loop per row. **INTERNAL.**
-/// @note OUT OF LINE, ONE COPY PER DEPTH. Every caller of `residualSums` inlines its
-/// aligned dispatch, and every one of them carried this loop too while it was written
-/// there, although no window binCV's own configurations track reaches it: 31 pixels fit
-/// a 32-bit word. On a Cortex-M7 tracking image that was a copy in each form of
-/// `trackOnePoint` and in the narrow forms' shared window sums. A window this wide pays
-/// one call per iteration beside a word loop over every row.
+/// @note A function of its own so that a level whose windows always stage (an on-demand
+/// one) compiles none of it: no window binCV's own configurations track reaches it (31
+/// pixels fit a 32-bit word), yet written inside `residualSums` it was a copy in each
+/// form of `trackOnePoint` and in the narrow forms' shared window sums. Left to the
+/// compiler's inlining: kept out of line by request, it measured 6.7 KB larger on a
+/// Cortex-M7 image that tracks stored levels, as a separately optimized copy per depth.
 template <size_t N, typename WordType, bool UseNeon>
-BINCV_LK_OUT_OF_LINE inline void residualSumsSpans(const LKLevelN<N, WordType>& lv,
-                                                   const RegionWords<WordType>& r,
-                                                   long long tapX, long long tapY,
-                                                   TapSums& sumsX, TapSums& sumsY) {
+inline void residualSumsSpans(const LKLevelN<N, WordType>& lv, const RegionWords<WordType>& r,
+                              long long tapX, long long tapY, TapSums& sumsX,
+                              TapSums& sumsY) {
     for (size_t y = r.y0; y < r.y1; ++y) {
         const WordType* mx[N];
         const WordType* my[N];
