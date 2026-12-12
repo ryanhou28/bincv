@@ -1,7 +1,8 @@
 /// @file bincv_m7_areahalf.cpp
 /// @brief The sensor stage at half size on the M7: `resizeAreaHalf`'s arms, the fused
 /// `AreaHalfMedianEdgeStream` against the two ways a caller would otherwise get there,
-/// and the stage at the widths the aligned DSP rows once declined (188 and 94).
+/// and the stage at the widths the aligned DSP edge rows once declined (188 and 94; the
+/// median's aligned rows still decline a width that is not a multiple of 4).
 ///
 ///   AREAHALF   every comparison first, 0 must differ:
 ///              - the box's SWAR arm and its DSP arm in all three forms against its
@@ -351,10 +352,10 @@ void cmdAreaHalf(const char*) {
     putPart("stream 188x120, aligned rows off", v[k188Off]);
     putRatio("tail buys at 188", v[k188EdgeOff], v[k188On]);
     putPart("stream 184x120, aligned rows (a multiple of 8)", v[k184On]);
-    putPart("stream 94x60, aligned rows (both tails handled)", v[k94On]);
+    putPart("stream 94x60, aligned rows (edge tail; the median's declines)", v[k94On]);
     putPart("stream 94x60, edge aligned off", v[k94EdgeOff]);
     putPart("stream 94x60, aligned rows off (as before)", v[k94Off]);
-    putRatio("tails buy at 94", v[k94Off], v[k94On]);
+    putRatio("edge tail buys at 94", v[k94Off], v[k94On]);
     boardPuts("OK\n");
 }
 
