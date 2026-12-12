@@ -901,6 +901,7 @@
 # on-demand equality suite run again under each narrow form, window count on and
 # off.
 
+opencv	test_lk_forms_gate	11	0
 opencv	test_parallel	14	0
 opencv	test_binMat	845	0
 opencv	test_quantMat	443	0
@@ -941,6 +942,7 @@ opencv	test_stereo	155722	0
 opencv	test_census	102	0
 opencv	test_dense_disparity	27	0
 opencv	test_grid_corners	74697	0
+opencv	test_lk_forms_off	61	0
 opencv	test_edge_dsp	31	0
 opencv	test_median_wide_dsp	6	0
 opencv	test_median_edge_stream_dsp	629	0
@@ -950,6 +952,7 @@ opencv	test_harness	8	0
 opencv	test_opencv_interop	169	0
 opencv	test_equivalence	16403	0
 
+core	test_lk_forms_gate	11	0
 core	test_parallel	14	0
 core	test_binMat	845	0
 core	test_quantMat	443	0
@@ -990,6 +993,7 @@ core	test_stereo	155598	0
 core	test_census	102	0
 core	test_dense_disparity	24	0
 core	test_grid_corners	74697	0
+core	test_lk_forms_off	61	0
 core	test_edge_dsp	30	0
 core	test_median_wide_dsp	5	0
 core	test_median_edge_stream_dsp	629	0
@@ -997,6 +1001,7 @@ core	test_resize_area_half_dsp	802	0
 core	test_area_half_median_edge_stream_dsp	464	0
 core	test_harness	8	0
 
+noexcept	test_lk_forms_gate	11	0
 noexcept	test_parallel	14	0
 noexcept	test_binMat	801	44
 noexcept	test_quantMat	427	16
@@ -1037,6 +1042,7 @@ noexcept	test_stereo	155598	0
 noexcept	test_census	102	0
 noexcept	test_dense_disparity	24	0
 noexcept	test_grid_corners	74697	0
+noexcept	test_lk_forms_off	61	0
 noexcept	test_edge_dsp	30	0
 noexcept	test_median_wide_dsp	5	0
 noexcept	test_median_edge_stream_dsp	629	0
@@ -1044,6 +1050,7 @@ noexcept	test_resize_area_half_dsp	802	0
 noexcept	test_area_half_median_edge_stream_dsp	464	0
 noexcept	test_harness	8	0
 
+debug	test_lk_forms_gate	11	0
 debug	test_parallel	14	0
 debug	test_binMat	845	0
 debug	test_quantMat	443	0
@@ -1084,6 +1091,7 @@ debug	test_stereo	155598	0
 debug	test_census	102	0
 debug	test_dense_disparity	24	0
 debug	test_grid_corners	74697	0
+debug	test_lk_forms_off	13	0
 debug	test_edge_dsp	30	0
 debug	test_median_wide_dsp	5	0
 debug	test_median_edge_stream_dsp	629	0
