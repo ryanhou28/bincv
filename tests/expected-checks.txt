@@ -890,6 +890,16 @@
 # expectBitExact's own failure path through VerdictCapture -- so deleting the
 # WILL_FAIL targets no longer deletes the proof, and the in-process version does
 # have a floor: the row below.
+#
+# test_corner rose 3920 -> 3925 and test_opticalflow by 74 in every configuration
+# (431 -> 505 opencv, 339 -> 413 core and noexcept, 338 -> 412 debug) with the
+# forms for cores without a double FPU. Corner.ResponseTable_EveryWindowCount holds
+# the 1,000-entry response table to minEigenValue at all 1,900 window counts and
+# over whole rows. The optical-flow checks are the narrow forms' exact helpers
+# (floor shifts, rounded divisions, the Q16 conversion, at their edges), their
+# tolerances against the Double form on synthetic and on-demand sequences, and the
+# on-demand equality suite run again under each narrow form, window count on and
+# off.
 
 opencv	test_parallel	14	0
 opencv	test_binMat	845	0
@@ -908,8 +918,8 @@ opencv	test_resample	245312	0
 opencv	test_pyramid	262480	0
 opencv	test_derivative	48526	0
 opencv	test_covariance	17704	0
-opencv	test_corner	3920	0
-opencv	test_opticalflow	431	0
+opencv	test_corner	3925	0
+opencv	test_opticalflow	505	0
 opencv	test_pack	72	0
 opencv	test_sequence	73	0
 opencv	test_edge	31	0
@@ -957,8 +967,8 @@ core	test_resample	245312	0
 core	test_pyramid	236587	0
 core	test_derivative	47675	0
 core	test_covariance	17704	0
-core	test_corner	3920	0
-core	test_opticalflow	339	0
+core	test_corner	3925	0
+core	test_opticalflow	413	0
 core	test_pack	72	0
 core	test_sequence	73	0
 core	test_edge	30	0
@@ -1004,8 +1014,8 @@ noexcept	test_resample	245312	0
 noexcept	test_pyramid	236587	0
 noexcept	test_derivative	47675	0
 noexcept	test_covariance	17704	0
-noexcept	test_corner	3920	0
-noexcept	test_opticalflow	339	0
+noexcept	test_corner	3925	0
+noexcept	test_opticalflow	413	0
 noexcept	test_pack	72	0
 noexcept	test_sequence	73	0
 noexcept	test_edge	30	0
@@ -1051,8 +1061,8 @@ debug	test_resample	245312	0
 debug	test_pyramid	236587	0
 debug	test_derivative	47675	0
 debug	test_covariance	17704	0
-debug	test_corner	3920	0
-debug	test_opticalflow	338	0
+debug	test_corner	3925	0
+debug	test_opticalflow	412	0
 debug	test_pack	72	0
 debug	test_sequence	73	0
 debug	test_edge	30	0

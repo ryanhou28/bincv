@@ -1218,3 +1218,129 @@ than about 1% between images of the same code have come from code layout (sectio
    W that does not pay), no cut-off is set, the tail stays on at every width, and the sweep is
    reported for the owner.
 
+
+### What it measured
+
+Two sittings. The first ran every rule's measurement on the code the rules were written
+against; the second checked what the decisions changed (below, under rule 6 and "What the
+changes cost the `Double` form"). The host was busy with other work throughout (load 11 to
+25), which no figure here can see: each is a cycle count taken on the board. **Every
+`TRACK` run matched its host reference**: in all eleven, 199 of 199 frames' integer digests
+equal and every point bit-identical
+([logs](../../docs/reports/logs/m7-track-ondemand-fpu-dp-lkar0-resp0-cortex-m7.log), one per
+image and setting, named `m7-track-ondemand-fpu-<image>-lkar<n>-resp<n>`).
+
+**1. The response table is exact: passes.** `Corner.ResponseTable_EveryWindowCount`: 0 of
+1,900 window counts and 0 response rows differ. On the board, `resp 1` matched the host
+reference in the `dp` and the `sp` image.
+
+**2. Its default: on, wherever the root table is.** `detect`, mean cycles a frame:
+
+| image | `resp 0` | `resp 1` | |
+|---|---|---|---|
+| `dp` | 911,037 | **838,277** | 8.0% fewer cycles |
+| `sp` | 1,967,090 | **878,552** | 2.24x faster |
+
+The table is no slower with the double FPU and faster without it, both by more than the
+band, so it is the M-profile default: `BINCV_CORNER_RESPONSE_TABLE_DEFAULT` now follows
+`BINCV_CORNER_ROOT_TABLE_DEFAULT`. Its 4,000 bytes of flash were already in every image that
+compiles the switch, on or off. With it, detection built for a single-precision FPU costs
+within 5% of what it costs with the double FPU.
+
+**3. The forms' accuracy: `Float` passes, `Fixed` fails.** `lk_arith_accuracy`, EuRoC V1_02,
+every fifth frame pair of 1,710 frames
+([log](../../docs/reports/logs/lk-arith-accuracy-x86_64.log)):
+
+| | points | different answers | status flips | median distance | p99.9 | largest |
+|---|---|---|---|---|---|---|
+| **752x480** | 31,794 | | | | | |
+| `Float` | | **0** | 0 | 0 px | 6.1e-5 px | 3.6e-4 px |
+| `Fixed` | | **4** | 0 | 3.1e-5 px | 6.6e-3 px | 0.11 px |
+| control, `Double` moved 2^-12 px | | 7 | 0 | 0 px | 0 px | 3.93 px |
+| **376x240** | 15,666 | | | | | |
+| `Float` | | **0** | 0 | 0 px | 3.1e-5 px | 1.3e-4 px |
+| `Fixed` | | **1** | 0 | 2.4e-5 px | 6.7e-3 px | 1.01 px |
+| control | | 0 | 0 | 0 px | 0 px | 8.6e-3 px |
+
+`Float` agrees with `Double` on every point at both sizes, 97% or more of them to the bit. `Fixed`
+has fewer different answers than the control at 752x480 and one more at 376x240, a point
+both forms tracked and left 1.01 px apart, where the control changed nothing. The rule asks
+for both sizes, so `Fixed` fails it. Its typical point is as close as `Float`'s (a median of
+3e-5 px); what it fails on is one point in 15,666 that settles somewhere else, which `Double`
+itself does for 7 points in 31,794 when its input moves by 2^-12 px.
+
+**4. The forms' speed: `Float` is the choice without a double FPU.** `track`, cycles per
+point handed to the tracker (28,942 points over the 199 frame pairs in every run: the forms
+kept the same tracks):
+
+| image | `Double` | `Float` | `Fixed` |
+|---|---|---|---|
+| `dp` | 105,565 | 98,877 (6.3% fewer) | 99,874 (5.4% fewer) |
+| `sp` | 183,855 | **97,842 (46.8% fewer)** | 102,766 (44.1% fewer) |
+| `none` | 195,355 | **144,814 (25.9% fewer)** | 115,428 (40.9% fewer) |
+
+and the whole frame, mean cycles (ms at 480 MHz), `resp 0`:
+
+| image | `Double` | `Float` | `Fixed` |
+|---|---|---|---|
+| `dp` | 19,299,743 (40.2) | 18,326,376 (38.2) | 18,472,073 (38.5) |
+| `sp` | 31,740,296 (66.1) | 19,230,575 (40.1) | 19,946,988 (41.6) |
+| `none` | 33,406,814 (69.6) | 26,055,709 (54.3) | 21,781,795 (45.4) |
+
+`Float` passes rule 3 and is faster than `Double` by far more than the band in the `sp` and
+the `none` image, so it is **the documented choice for a core without a double FPU, with or
+without a single-precision one**. Without a double FPU, `Double` adds 64% to 73% to the
+frame; `Float` and the response table together bring it under the `dp` image's own default
+(the two savings were measured apart, not in one run: 31.7 M cycles less 12.5 M for `Float`
+and 1.1 M for the table is 18.1 M, 37.8 ms, against 19.2 M, 40.1 ms). `Fixed` is the
+fastest form with no FPU at all, 20% fewer cycles a point than `Float` there, but it failed
+rule 3 and is not documented as a choice: a caller whose own accuracy rule admits it may
+still select it. `Double` stays the
+default everywhere. In the `dp` image both narrow forms are about 6% faster, and since they
+change points, that is for a caller's own rule. Stack: 7,932 to 8,116 bytes in every run.
+
+Flash: the `bincv_m7_track_ondemand` image is 135,080 bytes for `dp`, 143,016 for `sp` and
+145,224 for `none` (the software `double` and `float` routines). Against the image built from
+the code before this section (117,332 bytes of text), the `dp` image carries 17.6 KB more:
+the 4,000-byte table, the `Float` and `Fixed` forms, and the window sums all three forms now
+share out of line. The narrow forms are compiled into every image, because the form is
+chosen at run time.
+
+**5. The five-point solver and the cheaper model.** `ESSENTIAL` and `KNOWNROT`, cycles for
+each scene's whole RANSAC ([dp](../../docs/reports/logs/m7-essential-dp-fpu-cortex-m7-launches.log),
+[sp](../../docs/reports/logs/m7-essential-sp-fpu-cortex-m7-launches.log)):
+
+| scene | five-point, real-root, `dp` | `sp` | known rotation, `dp` | `sp` |
+|---|---|---|---|---|
+| 200 points, 30% outliers | 14,414,118 (30.0 ms) | 88,723,435 (184.8 ms) | 239,945 (0.50 ms) | 651,178 (1.36 ms) |
+| 500 points, 30% outliers | 19,635,614 (40.9 ms) | 94,949,069 (197.8 ms) | 575,837 (1.20 ms) | 1,367,360 (2.85 ms) |
+| 1,000 points, 50% outliers | 147,038,130 (306.3 ms) | 534,597,441 (1,113.7 ms) | 2,550,006 (5.31 ms) | 3,560,623 (7.42 ms) |
+
+One solve: five-point real-root 419,629 cycles in `dp`, 3,276,261 in `sp` (7.8x); the
+two-point known-rotation solve 335 and 4,780. Without a double FPU the five-point RANSAC
+costs 3.6 to 6.2 times more and the known-rotation one 1.4 to 2.7 times more, so the gap
+between them widens from 34–60x to 69–150x. The `sp` image's models, masks and iteration
+counts are the host's to the bit in every scene (software `double` contracts nothing). The
+`dp` image's masks and iteration counts are the host's and its models are the ones section 6
+publishes, which differ from the host's by the multiply-adds GCC fuses (section 6).
+
+Two readings to leave alone: the published five-point solver's whole-scene figures at 1,000
+points in `sp` passed 2^32 cycles and wrapped the 32-bit cycle counter, so they are not
+given; and its single solve timed faster in `sp` (2,595,974 cycles) than in `dp` (3,385,486),
+which nothing here explains.
+
+**6. The edge's partial last chunk: a cut-off at 98.** `TAILSWEEP`, 3 launches, every width's
+median the same to within 0.1% between launches, every width exact against the portable arms
+([log](../../docs/reports/logs/m7-tailsweep-cortex-m7-launches.log)). The aligned rows'
+speed-up of the whole median-and-edge stream (off cycles / on cycles):
+
+| width | 90 | 92 | 94 | 98 | 100 | 102 | 106 to 186 |
+|---|---|---|---|---|---|---|---|
+| speed-up | **0.965** | 1.034 | **0.983** | 1.045 | 1.266 | 1.139 | 1.013 to 1.311 |
+
+Every width from 98 up pays by more than the band (the least, 1.013 at 122), and 94 does
+not, so **W = 98**: `impl::kEdgeAlignedPartialMinWidth`. A row whose width is not a multiple
+of 8 takes the aligned arm from 98 wide; below it, the unaligned one. 92 pays on its own and
+is given up; the rule asks for a run of widths, and a cut-off that skipped 94 would rest on
+one measured point. For the 94-wide eighth frame of section 8, this is the 3% the table
+there reported lost.

@@ -390,7 +390,7 @@ inline bool& edgeAlignedRowEnabled() {
 /// partial-chunk arm than without it, and over a 94x60 frame 0.97x, so the arm runs
 /// from 188, the width it was measured to win at; widths between are unmeasured. 0
 /// takes every width, for the board's comparison and the tests.
-inline constexpr size_t kEdgeAlignedTailMinWidth = 188;
+inline constexpr size_t kEdgeAlignedTailMinWidth = 98;
 
 inline size_t& edgeAlignedTailMinWidth() {
     static size_t w = kEdgeAlignedTailMinWidth;
