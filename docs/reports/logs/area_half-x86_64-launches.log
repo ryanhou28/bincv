@@ -5,13 +5,13 @@
 # host:     AMD Ryzen 5 5600X 6-Core Processor
 # kernel:   7.0.0-44-generic
 # compiler: g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
-# commit:   084cfdf (dirty)
-# sources:  benchmark/area_half_benchmark.cpp=8f220bd0dd8e benchmark/measure_util.hpp=7b35f7a51f9b include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/dsp.hpp=73c287072c7d include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/ops/areaHalfMedianEdgeStream.hpp=431c30308f20 include/bincv/ops/edge.hpp=e0a22d74ed14 include/bincv/ops/medianEdgeStream.hpp=34f124ce2c98 include/bincv/ops/medianWide.hpp=1d2215cf8ed2 include/bincv/ops/resizeAreaHalf.hpp=b9169fa088e5
+# commit:   c251783 (dirty)
+# sources:  benchmark/area_half_benchmark.cpp=8f220bd0dd8e benchmark/measure_util.hpp=7b35f7a51f9b include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/dsp.hpp=73c287072c7d include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/ops/areaHalfMedianEdgeStream.hpp=431c30308f20 include/bincv/ops/edge.hpp=e761ed67f15b include/bincv/ops/medianEdgeStream.hpp=34f124ce2c98 include/bincv/ops/medianWide.hpp=6a7065568d79 include/bincv/ops/resizeAreaHalf.hpp=5cca2efc4f8b
 # governor: powersave
 # pinning:  taskset -c 5
 # sleep between launches: 0s
-# date:     2026-12-12T02:48:46-08:00
-# loadavg at start: 5.15 7.86 9.45 5/1950 3830503
+# date:     2026-12-12T04:26:11-08:00
+# loadavg at start: 2.12 2.20 2.44 1/1908 3944488
 # NO launch is discarded -- a cold start is part of what varies between
 # launches, and trimming it would trim the tail this sweep measures.
 
@@ -19,123 +19,123 @@
 === resizeAreaHalf and the half-size sensor stage, 752x480 in ===
  SWAR arm default on this build: off
 
- resizeAreaHalf 8-bit, scalar body                              14.1 us  spread 5%
- resizeAreaHalf 8-bit, 32-bit SWAR arm                          14.1 us  spread 4%
- resizeAreaHalf 8-bit, the host's vector arm                     6.8 us  spread 8%
- cv::resize INTER_AREA 8-bit, one thread                        10.7 us  spread 6%
- resizeAreaHalf 16-bit, SWAR switch off                         40.2 us  spread 2%
- resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)      40.2 us  spread 1%
+ resizeAreaHalf 8-bit, scalar body                              13.4 us  spread 1%
+ resizeAreaHalf 8-bit, 32-bit SWAR arm                          13.8 us  spread 1%
+ resizeAreaHalf 8-bit, the host's vector arm                     6.5 us  spread 1%
+ cv::resize INTER_AREA 8-bit, one thread                        10.5 us  spread 1%
+ resizeAreaHalf 16-bit, SWAR switch off                         40.1 us  spread 1%
+ resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)      39.9 us  spread 1%
    vector arm compiled: yes
-   SWAR / scalar            1.00x (below 1 by more than the spread: SWAR faster)
-   vector / scalar          0.48x
-   vector / OpenCV          0.63x
+   SWAR / scalar            1.03x (below 1 by more than the spread: SWAR faster)
+   vector / scalar          0.49x
+   vector / OpenCV          0.62x
    16-bit on / off          1.00x (~1.00x: the gate excludes it)
 
- fused stream, 16 rows a push                                   23.1 us  spread 2%
- resizeAreaHalf frame, then MedianEdgeStream, 8 rows a push     28.1 us  spread 1%
- 8 rows boxed to staging, then MedianEdgeStream                 25.3 us  spread 2%
- 752x480 MedianEdgeStream, 16 rows a push (full size)           50.3 us  spread 4%
+ fused stream, 16 rows a push                                   22.1 us  spread 0%
+ resizeAreaHalf frame, then MedianEdgeStream, 8 rows a push     25.4 us  spread 1%
+ 8 rows boxed to staging, then MedianEdgeStream                 22.9 us  spread 0%
+ 752x480 MedianEdgeStream, 16 rows a push (full size)           48.9 us  spread 1%
    held besides the output: fused 1880 B; frame then stream 91744 B; staged 4512 B; full size 3008 B
-   fused / staged 0.91x, fused / full size 0.46x
+   fused / staged 0.97x, fused / full size 0.45x
 
- sink 261296977517823
+ sink 278352143676436
 ### run 2
 === resizeAreaHalf and the half-size sensor stage, 752x480 in ===
  SWAR arm default on this build: off
 
- resizeAreaHalf 8-bit, scalar body                              14.1 us  spread 5%
- resizeAreaHalf 8-bit, 32-bit SWAR arm                          14.3 us  spread 4%
- resizeAreaHalf 8-bit, the host's vector arm                     6.9 us  spread 8%
- cv::resize INTER_AREA 8-bit, one thread                        10.7 us  spread 1%
- resizeAreaHalf 16-bit, SWAR switch off                         41.1 us  spread 4%
- resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)      41.1 us  spread 3%
+ resizeAreaHalf 8-bit, scalar body                              13.5 us  spread 1%
+ resizeAreaHalf 8-bit, 32-bit SWAR arm                          14.0 us  spread 8%
+ resizeAreaHalf 8-bit, the host's vector arm                     6.9 us  spread 1%
+ cv::resize INTER_AREA 8-bit, one thread                        10.5 us  spread 0%
+ resizeAreaHalf 16-bit, SWAR switch off                         40.0 us  spread 1%
+ resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)      39.9 us  spread 1%
    vector arm compiled: yes
-   SWAR / scalar            1.01x (below 1 by more than the spread: SWAR faster)
-   vector / scalar          0.49x
-   vector / OpenCV          0.65x
+   SWAR / scalar            1.03x (below 1 by more than the spread: SWAR faster)
+   vector / scalar          0.51x
+   vector / OpenCV          0.66x
    16-bit on / off          1.00x (~1.00x: the gate excludes it)
 
- fused stream, 16 rows a push                                   23.0 us  spread 2%
- resizeAreaHalf frame, then MedianEdgeStream, 8 rows a push     26.7 us  spread 2%
+ fused stream, 16 rows a push                                   22.7 us  spread 0%
+ resizeAreaHalf frame, then MedianEdgeStream, 8 rows a push     26.3 us  spread 0%
  8 rows boxed to staging, then MedianEdgeStream                 24.1 us  spread 1%
- 752x480 MedianEdgeStream, 16 rows a push (full size)           50.1 us  spread 1%
+ 752x480 MedianEdgeStream, 16 rows a push (full size)           48.8 us  spread 0%
    held besides the output: fused 1880 B; frame then stream 91744 B; staged 4512 B; full size 3008 B
-   fused / staged 0.95x, fused / full size 0.46x
+   fused / staged 0.94x, fused / full size 0.46x
 
- sink 268761592593887
+ sink 271690631418607
 ### run 3
 === resizeAreaHalf and the half-size sensor stage, 752x480 in ===
  SWAR arm default on this build: off
 
- resizeAreaHalf 8-bit, scalar body                              14.4 us  spread 6%
- resizeAreaHalf 8-bit, 32-bit SWAR arm                          14.7 us  spread 5%
- resizeAreaHalf 8-bit, the host's vector arm                     7.3 us  spread 8%
- cv::resize INTER_AREA 8-bit, one thread                        11.5 us  spread 7%
- resizeAreaHalf 16-bit, SWAR switch off                         41.9 us  spread 2%
- resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)      41.7 us  spread 1%
+ resizeAreaHalf 8-bit, scalar body                              13.6 us  spread 1%
+ resizeAreaHalf 8-bit, 32-bit SWAR arm                          13.8 us  spread 1%
+ resizeAreaHalf 8-bit, the host's vector arm                     6.6 us  spread 2%
+ cv::resize INTER_AREA 8-bit, one thread                        10.4 us  spread 1%
+ resizeAreaHalf 16-bit, SWAR switch off                         40.1 us  spread 1%
+ resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)      39.7 us  spread 1%
    vector arm compiled: yes
    SWAR / scalar            1.02x (below 1 by more than the spread: SWAR faster)
-   vector / scalar          0.51x
-   vector / OpenCV          0.64x
+   vector / scalar          0.49x
+   vector / OpenCV          0.63x
    16-bit on / off          0.99x (~1.00x: the gate excludes it)
 
  fused stream, 16 rows a push                                   22.5 us  spread 1%
- resizeAreaHalf frame, then MedianEdgeStream, 8 rows a push     26.2 us  spread 3%
- 8 rows boxed to staging, then MedianEdgeStream                 23.5 us  spread 1%
- 752x480 MedianEdgeStream, 16 rows a push (full size)           50.6 us  spread 1%
+ resizeAreaHalf frame, then MedianEdgeStream, 8 rows a push     25.8 us  spread 1%
+ 8 rows boxed to staging, then MedianEdgeStream                 23.1 us  spread 1%
+ 752x480 MedianEdgeStream, 16 rows a push (full size)           49.4 us  spread 0%
    held besides the output: fused 1880 B; frame then stream 91744 B; staged 4512 B; full size 3008 B
-   fused / staged 0.96x, fused / full size 0.44x
+   fused / staged 0.97x, fused / full size 0.45x
 
- sink 270840375481970
+ sink 276604137578873
 ### run 4
 === resizeAreaHalf and the half-size sensor stage, 752x480 in ===
  SWAR arm default on this build: off
 
- resizeAreaHalf 8-bit, scalar body                              14.6 us  spread 6%
- resizeAreaHalf 8-bit, 32-bit SWAR arm                          14.8 us  spread 5%
- resizeAreaHalf 8-bit, the host's vector arm                     7.7 us  spread 12%
- cv::resize INTER_AREA 8-bit, one thread                        11.4 us  spread 6%
- resizeAreaHalf 16-bit, SWAR switch off                         41.7 us  spread 2%
- resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)      41.5 us  spread 3%
+ resizeAreaHalf 8-bit, scalar body                              13.5 us  spread 1%
+ resizeAreaHalf 8-bit, 32-bit SWAR arm                          13.9 us  spread 1%
+ resizeAreaHalf 8-bit, the host's vector arm                     6.6 us  spread 1%
+ cv::resize INTER_AREA 8-bit, one thread                        10.5 us  spread 1%
+ resizeAreaHalf 16-bit, SWAR switch off                         39.4 us  spread 1%
+ resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)      39.1 us  spread 0%
    vector arm compiled: yes
-   SWAR / scalar            1.02x (below 1 by more than the spread: SWAR faster)
-   vector / scalar          0.53x
-   vector / OpenCV          0.67x
-   16-bit on / off          1.00x (~1.00x: the gate excludes it)
+   SWAR / scalar            1.03x (below 1 by more than the spread: SWAR faster)
+   vector / scalar          0.49x
+   vector / OpenCV          0.63x
+   16-bit on / off          0.99x (~1.00x: the gate excludes it)
 
- fused stream, 16 rows a push                                   23.0 us  spread 1%
- resizeAreaHalf frame, then MedianEdgeStream, 8 rows a push     26.5 us  spread 4%
- 8 rows boxed to staging, then MedianEdgeStream                 24.3 us  spread 1%
- 752x480 MedianEdgeStream, 16 rows a push (full size)           50.4 us  spread 1%
+ fused stream, 16 rows a push                                   23.0 us  spread 0%
+ resizeAreaHalf frame, then MedianEdgeStream, 8 rows a push     25.6 us  spread 1%
+ 8 rows boxed to staging, then MedianEdgeStream                 23.1 us  spread 13%
+ 752x480 MedianEdgeStream, 16 rows a push (full size)           55.0 us  spread 0%
    held besides the output: fused 1880 B; frame then stream 91744 B; staged 4512 B; full size 3008 B
-   fused / staged 0.95x, fused / full size 0.46x
+   fused / staged 0.99x, fused / full size 0.42x
 
- sink 266352161670680
+ sink 272210836487826
 ### run 5
 === resizeAreaHalf and the half-size sensor stage, 752x480 in ===
  SWAR arm default on this build: off
 
- resizeAreaHalf 8-bit, scalar body                              14.6 us  spread 1%
- resizeAreaHalf 8-bit, 32-bit SWAR arm                          14.8 us  spread 1%
- resizeAreaHalf 8-bit, the host's vector arm                     7.3 us  spread 1%
- cv::resize INTER_AREA 8-bit, one thread                        11.5 us  spread 1%
- resizeAreaHalf 16-bit, SWAR switch off                         41.8 us  spread 1%
- resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)      41.7 us  spread 1%
+ resizeAreaHalf 8-bit, scalar body                              13.6 us  spread 1%
+ resizeAreaHalf 8-bit, 32-bit SWAR arm                          14.1 us  spread 9%
+ resizeAreaHalf 8-bit, the host's vector arm                     7.1 us  spread 2%
+ cv::resize INTER_AREA 8-bit, one thread                        10.7 us  spread 1%
+ resizeAreaHalf 16-bit, SWAR switch off                         40.2 us  spread 1%
+ resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)      39.9 us  spread 1%
    vector arm compiled: yes
-   SWAR / scalar            1.01x (below 1 by more than the spread: SWAR faster)
-   vector / scalar          0.50x
-   vector / OpenCV          0.63x
-   16-bit on / off          1.00x (~1.00x: the gate excludes it)
+   SWAR / scalar            1.03x (below 1 by more than the spread: SWAR faster)
+   vector / scalar          0.52x
+   vector / OpenCV          0.66x
+   16-bit on / off          0.99x (~1.00x: the gate excludes it)
 
- fused stream, 16 rows a push                                   22.8 us  spread 2%
- resizeAreaHalf frame, then MedianEdgeStream, 8 rows a push     26.2 us  spread 4%
- 8 rows boxed to staging, then MedianEdgeStream                 23.4 us  spread 4%
- 752x480 MedianEdgeStream, 16 rows a push (full size)           50.1 us  spread 1%
+ fused stream, 16 rows a push                                   24.1 us  spread 1%
+ resizeAreaHalf frame, then MedianEdgeStream, 8 rows a push     25.9 us  spread 0%
+ 8 rows boxed to staging, then MedianEdgeStream                 23.3 us  spread 1%
+ 752x480 MedianEdgeStream, 16 rows a push (full size)           49.3 us  spread 1%
    held besides the output: fused 1880 B; frame then stream 91744 B; staged 4512 B; full size 3008 B
-   fused / staged 0.97x, fused / full size 0.45x
+   fused / staged 1.03x, fused / full size 0.49x
 
- sink 265501692286352
+ sink 269611910738167
 
-# loadavg at end: 5.11 7.67 9.35 5/1970 3830911
-# date:     2026-12-12T02:49:08-08:00
+# loadavg at end: 1.80 2.13 2.41 1/1930 3944771
+# date:     2026-12-12T04:26:33-08:00
 # done

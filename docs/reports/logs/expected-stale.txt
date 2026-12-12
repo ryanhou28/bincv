@@ -161,9 +161,11 @@
 #
 # 13. The sensor stage toward 2 ms (the aligned median) added an arm to ops/medianWide.hpp, inside the DSP-extension block (BINCV_MEDIAN_DSP, from __ARM_FEATURE_SIMD32), with its dispatch behind the same #if, so every other target preprocesses the code it did. Checked on x86-64 by disassembling sensor_ops_benchmark, frontend_sequence, untimed_ops_benchmark and grid_corners_benchmark built at a2b5d0a and after: identical. The two aarch64 logs (feature-tracking, grid_corners) take the NEON arm of the same #if chain, which the change does not reach; not compiled there. On the board m7-sensor and m7-track were re-taken; the other twelve tracker logs time the same sensor stage as m7-track inside A/B pairs whose other stages it does not touch, and are listed rather than re-taken (each is a 28-minute run of the link): their sensor-stage rows are stale, roughly 0.36M cycles a frame high, and every other row stands.
 #
+# box-stage (#126 #127 #128): impl/dsp.hpp is a new include of ops/edge.hpp and ops/medianWide.hpp, which routes the DSP intrinsics through one header so the host can emulate them, and edge.hpp's aligned DSP row gained a partial-chunk instantiation. Every change is inside a DSP-only region, so the host logs are accepted rather than re-taken: feature_tracking_sequence, grid_corners_benchmark and wordtype_narrow built at 8116c91 and at this branch disassemble IDENTICALLY on x86-64 (addresses normalised; aarch64 and CUDA not built here, the regions are compiled out there by the same gates). The m7-track logs are accepted on the SENSOR re-take in the same branch: edgeRowAligned's and medianRow's M7 disassembly for whole-word rows is identical to 8116c91's, and bincv_m7_sensor's sixteen-row stream timed 2,359,860 against 2,376,697 (0.7% faster), its row parts within 0.04%. A full tracker re-take is about 26 minutes of board link time on a shared board.
+#
 bitwidth_crossover-x86_64-launches.log	80ff0a8	benchmark/crossover_sweep.sh,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/ops/pyramid.hpp
-cuda_role-x86_64-cuda-launches.log	7c8055f	backends/cuda/benchmark/cuda_bench_util.hpp,backends/cuda/benchmark/cuda_role_benchmark.cpp,backends/cuda/include/bincv/cuda/orientation.hpp,backends/cuda/src/census.cu,backends/cuda/src/corner.cu,backends/cuda/src/covariance.cu,backends/cuda/src/denseDisparity.cu,backends/cuda/src/descriptor.cu,backends/cuda/src/fast.cu,backends/cuda/src/opticalFlow.cu,backends/cuda/src/orientation.cu,backends/cuda/src/pack.cu,include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/denseDisparity.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pack.hpp,include/bincv/ops/pyramid.hpp,include/bincv/ops/stereo.hpp
-cuda_role_lk-x86_64-cuda-launches.log	06246c2	backends/cuda/benchmark/cuda_bench_util.hpp,backends/cuda/benchmark/cuda_role_benchmark.cpp,backends/cuda/include/bincv/cuda/orientation.hpp,backends/cuda/src/census.cu,backends/cuda/src/corner.cu,backends/cuda/src/covariance.cu,backends/cuda/src/denseDisparity.cu,backends/cuda/src/descriptor.cu,backends/cuda/src/fast.cu,backends/cuda/src/opticalFlow.cu,backends/cuda/src/orientation.cu,backends/cuda/src/pack.cu,include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/denseDisparity.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pack.hpp,include/bincv/ops/pyramid.hpp,include/bincv/ops/stereo.hpp
+cuda_role-x86_64-cuda-launches.log	7c8055f	backends/cuda/benchmark/cuda_bench_util.hpp,backends/cuda/benchmark/cuda_role_benchmark.cpp,backends/cuda/include/bincv/cuda/orientation.hpp,backends/cuda/src/census.cu,backends/cuda/src/corner.cu,backends/cuda/src/covariance.cu,backends/cuda/src/denseDisparity.cu,backends/cuda/src/descriptor.cu,backends/cuda/src/fast.cu,backends/cuda/src/opticalFlow.cu,backends/cuda/src/orientation.cu,backends/cuda/src/pack.cu,include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/dsp.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/denseDisparity.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pack.hpp,include/bincv/ops/pyramid.hpp,include/bincv/ops/stereo.hpp
+cuda_role_lk-x86_64-cuda-launches.log	06246c2	backends/cuda/benchmark/cuda_bench_util.hpp,backends/cuda/benchmark/cuda_role_benchmark.cpp,backends/cuda/include/bincv/cuda/orientation.hpp,backends/cuda/src/census.cu,backends/cuda/src/corner.cu,backends/cuda/src/covariance.cu,backends/cuda/src/denseDisparity.cu,backends/cuda/src/descriptor.cu,backends/cuda/src/fast.cu,backends/cuda/src/opticalFlow.cu,backends/cuda/src/orientation.cu,backends/cuda/src/pack.cu,include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/dsp.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/denseDisparity.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pack.hpp,include/bincv/ops/pyramid.hpp,include/bincv/ops/stereo.hpp
 cuda_sparse-x86_64-cuda-launches.log	a608102	backends/cuda/benchmark/cuda_bench_util.hpp,backends/cuda/benchmark/cuda_sparse_benchmark.cpp,include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/bitslice.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/derivative.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pack.hpp,include/bincv/ops/shift.hpp,include/bincv/ops/stereo.hpp
 denoise-aarch64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
 denoise-x86_64-launches.log	aa8d4bb	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
@@ -176,15 +178,15 @@ derivative-x86_64-launches.log	ac33cf1	include/bincv/core/view.hpp,include/bincv
 fast_bitplane-aarch64-launches.log	550d45a	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
 fast_bitplane-x86_64-launches.log	550d45a	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
 feature-aarch64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/ops/fast.hpp
-feature-tracking-aarch64-launches.log	(dirty)	include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
-feature-tracking-spotcheck-aarch64-launches.log	80ff0a8	include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pyramid.hpp,include/bincv/threads/pool.hpp
-feature-tracking-x86_64-launches.log	880704b	include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pyramid.hpp,include/bincv/threads/pool.hpp
+feature-tracking-aarch64-launches.log	(dirty)	include/bincv/impl/dsp.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+feature-tracking-spotcheck-aarch64-launches.log	80ff0a8	include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/dsp.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pyramid.hpp,include/bincv/threads/pool.hpp
+feature-tracking-x86_64-launches.log	880704b	include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/dsp.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pyramid.hpp,include/bincv/threads/pool.hpp
 features-x86_64-launches.log	05ab53c	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/ops/fast.hpp
 goodfeatures-aarch64-launches.log	(dirty)	include/bincv/ops/corner.hpp
 goodfeatures-x86_64-launches.log	6d74d57	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/ops/corner.hpp
-grid_corners-aarch64-launches.log	(dirty)	include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/gridCorners.hpp,include/bincv/ops/medianWide.hpp
-lk_batch_off-x86_64-launches.log	5c6a47d	include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pyramid.hpp,include/bincv/threads/pool.hpp
-lk_batch_on-x86_64-launches.log	5c6a47d	include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pyramid.hpp,include/bincv/threads/pool.hpp
+grid_corners-aarch64-launches.log	(dirty)	include/bincv/impl/dsp.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/gridCorners.hpp,include/bincv/ops/medianWide.hpp
+lk_batch_off-x86_64-launches.log	5c6a47d	include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/dsp.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pyramid.hpp,include/bincv/threads/pool.hpp
+lk_batch_on-x86_64-launches.log	5c6a47d	include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/dsp.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pyramid.hpp,include/bincv/threads/pool.hpp
 lk_headtohead-aarch64-launches.log	(dirty)	include/bincv/ops/corner.hpp
 lk_headtohead-x86_64-launches.log	05ab53c	include/bincv/core/parallel.hpp,include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/lkBatch_impl.hpp,include/bincv/ops/corner.hpp,include/bincv/ops/opticalFlow.hpp,include/bincv/ops/pyramid.hpp
 lk_memorybound-aarch64-launches.log	(dirty)	include/bincv/ops/corner.hpp
@@ -192,18 +194,19 @@ lk_memorybound-x86_64-launches.log	80ff0a8	include/bincv/core/parallel.hpp,inclu
 logic-aarch64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
 logic-x86_64-launches-repeat.log	0b9b73c	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
 logic-x86_64-launches.log	ac33cf1	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
-m7-track-grid-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-grid-topup-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-grid-topup-gs0-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-lkwc0-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-lkwc1-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-nc0-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-nc1-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-ondemand-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-ondemand-nc0-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-ondemand-nc1-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-rt0-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
-m7-track-rt1-cortex-m7.log	a478569	include/bincv/ops/medianWide.hpp
+m7-track-cortex-m7.log	e02ad09	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-grid-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-grid-topup-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-grid-topup-gs0-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-lkwc0-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-lkwc1-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-nc0-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-nc1-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-ondemand-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-ondemand-nc0-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-ondemand-nc1-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-rt0-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
+m7-track-rt1-cortex-m7.log	a478569	include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp,include/bincv/ops/medianWide.hpp
 morphology-aarch64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
 morphology-x86_64-launches-repeat.log	a152536	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
 morphology-x86_64-launches.log	ac33cf1	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
@@ -214,6 +217,6 @@ pyrfilter-x86_64-launches.log	ac33cf1	include/bincv/core/view.hpp,include/bincv/
 reduce-aarch64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
 reduce-x86_64-launches.log	ac33cf1	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
 spacing-x86_64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
-wordtype_narrow-aarch64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/ops/edge.hpp
-wordtype_narrow-x86_64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/ops/edge.hpp
+wordtype_narrow-aarch64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp
+wordtype_narrow-x86_64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp,include/bincv/impl/dsp.hpp,include/bincv/ops/edge.hpp
 wordwidth-aarch64-launches.log	80ff0a8	include/bincv/core/view.hpp,include/bincv/impl/binMat_impl.hpp
