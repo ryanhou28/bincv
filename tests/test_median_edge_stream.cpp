@@ -127,6 +127,26 @@ void setVectorArms(bool on) {
     (void)on;
 }
 
+/// The DSP arms' aligned-row forms, where they exist: off leaves the unaligned DSP
+/// arms to serve the same rows, so both are held to the oracle.
+void setAlignedArms(bool on) {
+#if defined(BINCV_EDGE_DSP)
+    impl::edgeAlignedRowEnabled() = on;
+#endif
+#if defined(BINCV_MEDIAN_DSP)
+    impl::medianAlignedRowEnabled() = on;
+#endif
+    (void)on;
+}
+
+/// How many arm settings sweepOne runs: all on, the aligned DSP rows off (DSP builds
+/// only), all off.
+#if defined(BINCV_EDGE_DSP) || defined(BINCV_MEDIAN_DSP)
+constexpr int kArmSettings = 3;
+#else
+constexpr int kArmSettings = 2;
+#endif
+
 /// The irregular chunking: 1, 4, 2, 7, 3, ... rows per push.
 std::vector<size_t> chunks(size_t h, size_t mode) {
     std::vector<size_t> c;
@@ -153,8 +173,9 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
     const size_t stride = (w + 31) / 32;
     size_t wrong = 0;
 
-    for (int arms = 1; arms >= 0; --arms) {
+    for (int arms = kArmSettings - 1; arms >= 0; --arms) {
         setVectorArms(arms != 0);
+        setAlignedArms(arms == kArmSettings - 1);
         std::vector<T> med(w * h);
         std::vector<W> bits(stride * h, ~W{0});   // padding must be CLEARED, not left
         medianWide<K, T>(img.data(), w, h, w, med.data(), w, pat);
@@ -195,14 +216,17 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
         }
     }
     setVectorArms(true);
+    setAlignedArms(true);
     return wrong;
 }
 
 } // namespace
 
 BINCV_TEST(MedianEdgeStream, ReferenceShapeEveryWidthAndHeight) {
-    static const size_t kWidths[] = {1,  2,  3,  15, 16, 17, 31, 32, 33, 34, 35,
-                                     47, 63, 64, 65, 66, 95, 96, 97, 100, 129};
+    // 34 to 42 and 89 to 97 put every residue mod 8 where the aligned DSP rows serve.
+    static const size_t kWidths[] = {1,  2,  3,  15, 16, 17, 31, 32, 33, 34, 35, 36, 37,
+                                     38, 39, 40, 41, 42, 47, 63, 64, 65, 66, 89, 90, 91,
+                                     92, 93, 94, 95, 96, 97, 100, 129};
     size_t cases = 0;
     for (size_t w : kWidths) {
         for (size_t h = 1; h <= 5; ++h) {
@@ -225,6 +249,11 @@ BINCV_TEST(MedianEdgeStream, ReferenceFrameSize) {
     BINCV_CHECK((sweepOne<3, uint8_t>(752, 480, kMedianReferenceL, uint8_t{17}, 0xA11CEULL,
                                       40)) == 0);
     BINCV_CHECK((sweepOne<3, uint8_t>(376, 240, kMedianReferenceL, uint8_t{17}, 0xB0BULL, 40)) ==
+                0);
+    // The half and quarter frames: 188 is not a multiple of 8, 94 not of 4.
+    BINCV_CHECK((sweepOne<3, uint8_t>(188, 120, kMedianReferenceL, uint8_t{17}, 0xC0DEULL, 40)) ==
+                0);
+    BINCV_CHECK((sweepOne<3, uint8_t>(94, 60, kMedianReferenceL, uint8_t{17}, 0xD0D0ULL, 40)) ==
                 0);
 }
 

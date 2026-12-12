@@ -51,17 +51,23 @@
 
 // !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
 // other x86 arm's gate (impl/binMat_impl.hpp has the full note).
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
+#include "../impl/dsp.hpp"
+
+// BINCV_DSP_EMULATED first: a test build that asks for the DSP arm on a host gets
+// it there instead of the host's own vector arm (impl/dsp.hpp).
+#if defined(BINCV_DSP_EMULATED)
+#define BINCV_MEDIAN_DSP 1
+#include <cstring>
+#elif (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
 #define BINCV_MEDIAN_AVX2 1
 #include <immintrin.h>
 #elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
 #define BINCV_MEDIAN_NEON 1
 #include <arm_neon.h>
-#elif defined(__ARM_FEATURE_SIMD32) && !defined(__CUDACC__)
+#elif defined(BINCV_DSP_NATIVE)
 // The ARMv7E-M / ARMv8-M DSP extension: four byte lanes in a general register, which
 // on a core with no vector unit is the widest arithmetic there is.
 #define BINCV_MEDIAN_DSP 1
-#include <arm_acle.h>
 #include <cstring>
 #endif
 
@@ -152,13 +158,13 @@ inline void med3Store(const uint8_t* a, const uint8_t* b, const uint8_t* c, uint
         std::memcpy(&va, a + o, 4);
         std::memcpy(&vb, b + o, 4);
         std::memcpy(&vc, c + o, 4);
-        (void)__usub8(va, vb);  // GE[i]: a_i >= b_i
-        const uint32_t lo = __sel(vb, va);
-        const uint32_t hi = __sel(va, vb);
-        (void)__usub8(hi, vc);  // GE[i]: hi_i >= c_i
-        const uint32_t m = __sel(vc, hi);
-        (void)__usub8(lo, m);   // GE[i]: lo_i >= m_i
-        const uint32_t med = __sel(lo, m);
+        (void)dsp::usub8(va, vb);  // GE[i]: a_i >= b_i
+        const uint32_t lo = dsp::sel(vb, va);
+        const uint32_t hi = dsp::sel(va, vb);
+        (void)dsp::usub8(hi, vc);  // GE[i]: hi_i >= c_i
+        const uint32_t m = dsp::sel(vc, hi);
+        (void)dsp::usub8(lo, m);   // GE[i]: lo_i >= m_i
+        const uint32_t med = dsp::sel(lo, m);
         std::memcpy(out + o, &med, 4);
     }
 }
@@ -179,13 +185,13 @@ inline uint32_t medianLoad4(const uint8_t* p) {
 /// @brief Four medians of three: `max(min(a, b), min(max(a, b), c))`, seven DSP
 /// instructions sharing three compares. **INTERNAL.**
 inline uint32_t med3Word(uint32_t a, uint32_t b, uint32_t c) {
-    (void)__usub8(a, b);  // GE[i]: a_i >= b_i
-    const uint32_t lo = __sel(b, a);
-    const uint32_t hi = __sel(a, b);
-    (void)__usub8(hi, c);
-    const uint32_t m = __sel(c, hi);
-    (void)__usub8(lo, m);
-    return __sel(lo, m);
+    (void)dsp::usub8(a, b);  // GE[i]: a_i >= b_i
+    const uint32_t lo = dsp::sel(b, a);
+    const uint32_t hi = dsp::sel(a, b);
+    (void)dsp::usub8(hi, c);
+    const uint32_t m = dsp::sel(c, hi);
+    (void)dsp::usub8(lo, m);
+    return dsp::sel(lo, m);
 }
 
 // ==================================================================
@@ -233,12 +239,16 @@ inline bool medianAlignedShape(const MedianPattern<K>& pattern, size_t& a, size_
 /// @brief One row of medians from aligned rows, sixteen pixels a step. **INTERNAL.**
 /// @param a The row of the second column-0 sample, or null (reads as zero).
 /// @param b The row holding both the column-0 and the column-+1 sample.
-/// @pre `b` and `out` 4-byte aligned, `a` too when not null; `width % 4 == 0`.
+/// @pre `b` and `out` 4-byte aligned, `a` too when not null; `width > 0`.
+/// @note A width that is not a multiple of 4 ends in a partial word, read through
+/// `dsp::loadWordTail` -- its bytes past the row are zero, which is also the border
+/// rule for the last pixel's right-hand sample -- and stored byte by byte, so nothing
+/// past `width` is read or written.
 template <bool kZeroA>
 inline void medianRowAlignedL(const uint8_t* __restrict a, const uint8_t* __restrict b,
                               size_t width, uint8_t* __restrict out) {
-    const size_t words = width / 4;
-    uint32_t s = medianLoad4(b);
+    const size_t whole = width / 4;
+    uint32_t s = dsp::loadWordTail(b, 0, width);
     size_t i = 0;
     const auto word = [&](size_t j, uint32_t n) {
         const uint32_t va = kZeroA ? 0u : medianLoad4(a + 4 * j);
@@ -246,14 +256,22 @@ inline void medianRowAlignedL(const uint8_t* __restrict a, const uint8_t* __rest
         std::memcpy(out + 4 * j, &m, 4);
         s = n;
     };
-    for (; i + 4 < words; i += 4) {
+    for (; i + 4 < whole; i += 4) {
         word(i, medianLoad4(b + 4 * i + 4));
         word(i + 1, medianLoad4(b + 4 * i + 8));
         word(i + 2, medianLoad4(b + 4 * i + 12));
         word(i + 3, medianLoad4(b + 4 * i + 16));
     }
-    for (; i + 1 < words; ++i) word(i, medianLoad4(b + 4 * i + 4));
-    word(i, 0u);
+    for (; i + 1 < whole; ++i) word(i, medianLoad4(b + 4 * i + 4));
+    const size_t rest = width % 4;
+    if (rest == 0) {
+        word(i, 0u);
+        return;
+    }
+    if (whole > 0) word(i++, dsp::loadWordTail(b, 4 * whole, width));
+    const uint32_t va = kZeroA ? 0u : dsp::loadWordTail(a, 4 * i, width);
+    const uint32_t m = med3Word(va, s, s >> 8);
+    for (size_t k = 0; k < rest; ++k) out[4 * i + k] = static_cast<uint8_t>(m >> (8 * k));
 }
 #endif
 
@@ -319,7 +337,7 @@ inline void medianRow(const SrcT* const (&rows)[K], size_t width, SrcT* out,
 #if defined(BINCV_MEDIAN_DSP)
     if constexpr (K == 3 && sizeof(SrcT) == 1) {
         size_t ka = 0, kb = 0, kr = 0;
-        if (hasMedianSimd() && medianAlignedRowEnabled() && width % 4 == 0 && width > 0 &&
+        if (hasMedianSimd() && medianAlignedRowEnabled() && width > 0 &&
             medianAlignedShape(pattern, ka, kb, kr) && rows[kb] != nullptr &&
             rows[kr] == rows[kb] &&
             ((reinterpret_cast<uintptr_t>(rows[ka]) | reinterpret_cast<uintptr_t>(rows[kb]) |

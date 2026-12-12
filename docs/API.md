@@ -19,6 +19,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 - [`binMat.hpp`](#binMathpp) — 29 entries
 - [`quantMat.hpp`](#quantMathpp) — 28 entries
 - [`util.hpp`](#utilhpp) — 1 entries
+- [`ops/areaHalfMedianEdgeStream.hpp`](#opsareaHalfMedianEdgeStreamhpp) — 5 entries
 - [`ops/bitslice.hpp`](#opsbitslicehpp) — 5 entries
 - [`ops/blockMatch.hpp`](#opsblockMatchhpp) — 4 entries
 - [`ops/census.hpp`](#opscensushpp) — 5 entries
@@ -47,6 +48,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 - [`ops/ransac.hpp`](#opsransachpp) — 12 entries
 - [`ops/reduce.hpp`](#opsreducehpp) — 12 entries
 - [`ops/resample.hpp`](#opsresamplehpp) — 3 entries
+- [`ops/resizeAreaHalf.hpp`](#opsresizeAreaHalfhpp) — 1 entries
 - [`ops/shift.hpp`](#opsshifthpp) — 5 entries
 - [`ops/stereo.hpp`](#opsstereohpp) — 5 entries
 - [`ops/subpix.hpp`](#opssubpixhpp) — 3 entries
@@ -138,6 +140,18 @@ Anything marked INTERNAL in its docstring is omitted here.
 | | tier | |
 |---|---|---|
 | `save_test_image` | 3 | Writes an 8-bit image to `tests/output/<imageName>` through `cv::imwrite` |
+
+## `ops/areaHalfMedianEdgeStream.hpp`
+
+[`include/bincv/ops/areaHalfMedianEdgeStream.hpp`](../include/bincv/ops/areaHalfMedianEdgeStream.hpp)
+
+| | tier | |
+|---|---|---|
+| `AreaHalfMedianEdgeStream` *(class)* | 3 | `resizeAreaHalf`, then `medianWide`, then `edgeThreshold`, two input rows at a time |
+| `scratchElements` | — | Scratch elements (of `SrcT`) for an OUTPUT `width` (half the input's) |
+| `reset` | — | Starts a new frame; `dst` is written again from row 0 |
+| `push` | — | Feeds the next `count` full-size rows, `2 * dst.width` pixels each and `srcStride` elements apart, and writes every edge row they complete |
+| `rowsDone` | — | Edge rows of `dst` written so far, from row 0 |
 
 ## `ops/bitslice.hpp`
 
@@ -518,6 +532,14 @@ Anything marked INTERNAL in its docstring is omitted here.
 | `decimatedWidth` | 3 | Destination width for a horizontal decimation by two |
 | `rowsDecimatedBy2` | 3 | The FREE half of a 2x2 subsample: every other row, as a view |
 | `decimateColumnsBy2` | 3 | Horizontal decimation by two: `dst(y, j) = src(y, 2j)` |
+
+## `ops/resizeAreaHalf.hpp`
+
+[`include/bincv/ops/resizeAreaHalf.hpp`](../include/bincv/ops/resizeAreaHalf.hpp)
+
+| | tier | |
+|---|---|---|
+| `resizeAreaHalf` | 1 | Half size in each axis by the rounded mean of each 2x2 block |
 
 ## `ops/shift.hpp`
 

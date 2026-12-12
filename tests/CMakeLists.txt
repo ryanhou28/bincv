@@ -236,7 +236,8 @@ set(BINCV_CORE_TESTS test_binMat test_quantMat test_storage test_error test_erro
                      test_denoise test_threshold test_morphology test_resample
                      test_pyramid test_derivative test_covariance test_corner
                      test_opticalflow test_pack test_sequence test_edge test_median_wide
-                     test_median_edge_stream test_descriptor test_fast
+                     test_median_edge_stream test_resize_area_half
+                     test_area_half_median_edge_stream test_descriptor test_fast
                      test_subpix test_view_narrow test_occupancy test_simd test_ransac test_essential
                      test_essential_known_rotation
                      test_orientation test_stereo test_census test_dense_disparity
@@ -258,6 +259,19 @@ foreach(TEST_NAME ${BINCV_CORE_TESTS})
     bincv_add_test_target(${TEST_NAME} ${TEST_NAME}.cpp)
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 endforeach()
+# The DSP arms, on the host. They compile only where __ARM_FEATURE_SIMD32 is defined,
+# which no test host is, so these suites build the same sources a second time with
+# BINCV_EMULATE_DSP: impl/dsp.hpp then models the instructions in portable C++ and the
+# DSP arms, aligned rows included, are held to the same oracles as every other arm, on
+# x86-64 and aarch64 alike. A test-only define, never a build to ship.
+set(BINCV_DSP_TESTS test_edge test_median_wide test_median_edge_stream test_resize_area_half
+                     test_area_half_median_edge_stream)
+foreach(TEST_NAME ${BINCV_DSP_TESTS})
+    bincv_add_test_target(${TEST_NAME}_dsp ${TEST_NAME}.cpp)
+    target_compile_definitions(${TEST_NAME}_dsp PRIVATE BINCV_EMULATE_DSP=1)
+    add_test(NAME ${TEST_NAME}_dsp COMMAND ${TEST_NAME}_dsp)
+endforeach()
+
 # Lucas-Kanade's window-count arm is compiled only where it is the default -- a core
 # whose population count is software -- so this suite compiles it everywhere, and
 # Flow.WindowCountArmIsBitExact holds it to the other arm on whatever runs the tests.

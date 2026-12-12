@@ -76,17 +76,23 @@
 
 // !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
 // other x86 arm's gate (impl/binMat_impl.hpp has the full note).
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
+#include "../impl/dsp.hpp"
+
+// BINCV_DSP_EMULATED first: a test build that asks for the DSP arm on a host gets
+// it there instead of the host's own vector arm (impl/dsp.hpp).
+#if defined(BINCV_DSP_EMULATED)
+#define BINCV_EDGE_DSP 1
+#include <cstring>
+#elif (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
 #define BINCV_EDGE_AVX2 1
 #include <immintrin.h>
 #elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
 #define BINCV_EDGE_NEON 1
 #include <arm_neon.h>
-#elif defined(__ARM_FEATURE_SIMD32) && !defined(__CUDACC__)
+#elif defined(BINCV_DSP_NATIVE)
 // The ARMv7E-M / ARMv8-M DSP extension: four byte lanes in a general register, which
 // on a core with no vector unit is the widest arithmetic there is.
 #define BINCV_EDGE_DSP 1
-#include <arm_acle.h>
 #include <cstring>
 #endif
 
@@ -350,12 +356,12 @@ inline uint32_t edgeMask32(const uint8_t* rowUp, const uint8_t* row, const uint8
         const size_t o = g * 4;
         const uint32_t a = loadBytes4(colA + o), b = loadBytes4(colB + o);
         const uint32_t u = loadBytes4(rowUp + o), d = loadBytes4(rowDn + o);
-        const uint32_t dh = __uqsub8(a, b) | __uqsub8(b, a);
-        const uint32_t dv = __uqsub8(d, u) | __uqsub8(u, d);
-        (void)__usub8(dh, dv);  // GE[i]: dh_i >= dv_i
-        const uint32_t m = (C == EdgeCombine::Or) ? __sel(dh, dv) : __sel(dv, dh);
-        (void)__usub8(m, t4);   // GE[i]: m_i >= t
-        const uint32_t mask = __sel(0x01010101u, 0u);
+        const uint32_t dh = dsp::uqsub8(a, b) | dsp::uqsub8(b, a);
+        const uint32_t dv = dsp::uqsub8(d, u) | dsp::uqsub8(u, d);
+        (void)dsp::usub8(dh, dv);  // GE[i]: dh_i >= dv_i
+        const uint32_t m = (C == EdgeCombine::Or) ? dsp::sel(dh, dv) : dsp::sel(dv, dh);
+        (void)dsp::usub8(m, t4);   // GE[i]: m_i >= t
+        const uint32_t mask = dsp::sel(0x01010101u, 0u);
         out |= ((mask * 0x01020408u) >> 24) << o;
     }
     return out;
@@ -393,21 +399,21 @@ inline uint32_t edgeByte8(uint32_t p, uint32_t c, uint32_t q, uint32_t n, uint32
                           uint32_t u1, uint32_t d0, uint32_t d1, uint32_t t4) {
     const uint32_t a0 = (c >> 8) | (q << 24), b0 = (c << 8) | (p >> 24);
     const uint32_t a1 = (q >> 8) | (n << 24), b1 = (q << 8) | (c >> 24);
-    const uint32_t h0 = __uqsub8(a0, b0) | __uqsub8(b0, a0);
-    const uint32_t v0 = __uqsub8(d0, u0) | __uqsub8(u0, d0);
-    const uint32_t h1 = __uqsub8(a1, b1) | __uqsub8(b1, a1);
-    const uint32_t v1 = __uqsub8(d1, u1) | __uqsub8(u1, d1);
+    const uint32_t h0 = dsp::uqsub8(a0, b0) | dsp::uqsub8(b0, a0);
+    const uint32_t v0 = dsp::uqsub8(d0, u0) | dsp::uqsub8(u0, d0);
+    const uint32_t h1 = dsp::uqsub8(a1, b1) | dsp::uqsub8(b1, a1);
+    const uint32_t v1 = dsp::uqsub8(d1, u1) | dsp::uqsub8(u1, d1);
     constexpr uint32_t kLo = 0x08040201u, kHi = 0x80402010u;
-    (void)__usub8(h0, t4);  // GE[i]: h0_i >= t
-    uint32_t s = __sel(kLo, 0u);
-    (void)__usub8(v0, t4);
-    s = (C == EdgeCombine::Or) ? __sel(kLo, s) : __sel(s, 0u);
+    (void)dsp::usub8(h0, t4);  // GE[i]: h0_i >= t
+    uint32_t s = dsp::sel(kLo, 0u);
+    (void)dsp::usub8(v0, t4);
+    s = (C == EdgeCombine::Or) ? dsp::sel(kLo, s) : dsp::sel(s, 0u);
     const uint32_t sHi = s | kHi;
-    (void)__usub8(h1, t4);
-    uint32_t r = __sel(sHi, s);
-    (void)__usub8(v1, t4);
-    r = (C == EdgeCombine::Or) ? __sel(sHi, r) : __sel(r, s);
-    return __usad8(r, 0u);
+    (void)dsp::usub8(h1, t4);
+    uint32_t r = dsp::sel(sHi, s);
+    (void)dsp::usub8(v1, t4);
+    r = (C == EdgeCombine::Or) ? dsp::sel(sHi, r) : dsp::sel(r, s);
+    return dsp::usad8(r, 0u);
 }
 
 // GCC's scheduling pass before register allocation hoists the loads of this loop
@@ -421,11 +427,16 @@ inline uint32_t edgeByte8(uint32_t p, uint32_t c, uint32_t q, uint32_t n, uint32
 #endif
 
 /// @brief One output row from 4-byte-aligned rows, eight pixels at a time. **INTERNAL.**
-/// @pre The three rows are 4-byte aligned, `width` is a multiple of 8 and at least 34,
-/// and `tp <= 255`.
+/// @pre The three rows are 4-byte aligned, `width` is at least 34, and `tp <= 255`.
 /// @note Every load is inside the three rows. The words before column 0 and after the
 /// last are taken as zero, and only the two border columns read them, which are then
 /// set from the scalar predicate as in `edgeRowVector`.
+/// @note A width that is not a multiple of 8 ends in a partial chunk. The chunks
+/// before it read only whole words inside the row and run the loop unchanged; the last
+/// one or two (two when the row ends one to three bytes into a word, where the chunk
+/// before the last reads that word as its right neighbour) take their words through
+/// `dsp::loadWordTail`, which reads the bytes past the row as zero without loading
+/// them, and the bits past `width` are cleared from the last byte.
 template <EdgeCombine C, EdgeRelation R, typename SrcT, typename WordType>
 BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, const SrcT* dn,
                                            size_t width, WordType* out, EdgeDiff<SrcT> t,
@@ -434,33 +445,57 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, cons
     const uint8_t* m = reinterpret_cast<const uint8_t*>(mid);
     const uint8_t* d = reinterpret_cast<const uint8_t*>(dn);
     const uint32_t t4 = 0x01010101u * static_cast<uint32_t>(tp);
-    const size_t last = width / 8 - 1;  // the chunk whose right neighbour is outside
+    const size_t last = (width - 1) / 8;  // the last chunk, whole or partial
+    // Chunk j reads the middle row up to byte 8j + 11, so the chunks before `tail` read
+    // whole words inside the row; at a width that is a multiple of 8, `tail == last`.
+    const size_t safe = (width - 12) / 8 + 1;
+    const size_t tail = safe < last ? safe : last;
     uint32_t p = 0, c = loadBytes4(m);
-    const auto chunk = [&](size_t j, bool final) {
+    const auto chunk = [&](size_t j, bool atTail) {
         const size_t o = j * 8;
-        const uint32_t q = loadBytes4(m + o + 4);
-        const uint32_t n = final ? 0u : loadBytes4(m + o + 8);
-        const uint32_t b = edgeByte8<C>(p, c, q, n, loadBytes4(u + o), loadBytes4(u + o + 4),
-                                        loadBytes4(d + o), loadBytes4(d + o + 4), t4);
+        uint32_t q, n, u0, u1, d0, d1;
+        if (atTail) {
+            q = dsp::loadWordTail(m, o + 4, width);
+            n = dsp::loadWordTail(m, o + 8, width);
+            u0 = dsp::loadWordTail(u, o, width);
+            u1 = dsp::loadWordTail(u, o + 4, width);
+            d0 = dsp::loadWordTail(d, o, width);
+            d1 = dsp::loadWordTail(d, o + 4, width);
+        } else {
+            q = loadBytes4(m + o + 4);
+            n = loadBytes4(m + o + 8);
+            u0 = loadBytes4(u + o);
+            u1 = loadBytes4(u + o + 4);
+            d0 = loadBytes4(d + o);
+            d1 = loadBytes4(d + o + 4);
+        }
+        const uint32_t b = edgeByte8<C>(p, c, q, n, u0, u1, d0, d1, t4);
         p = q;
         c = n;
         return b;
     };
     size_t w = 0;
-    for (; 4 * w + 4 <= last; ++w) {
+    for (; 4 * w + 4 <= tail; ++w) {
         const uint32_t b0 = chunk(4 * w, false);
         const uint32_t b1 = chunk(4 * w + 1, false);
         const uint32_t b2 = chunk(4 * w + 2, false);
         const uint32_t b3 = chunk(4 * w + 3, false);
         out[w] = static_cast<WordType>(b0 | (b1 << 8) | (b2 << 16) | (b3 << 24));
     }
-    // The last word: its chunks past the row are never computed, so its padding bytes
-    // are zero.
+    // The rest, up to two words: chunks past the row are never computed, and the bits
+    // of the last chunk past `width` are cleared, so the padding is zero.
+    const size_t lastBits = width - 8 * last;  // 1..8
+    const uint32_t lastMask = lastBits >= 8 ? 0xFFu : (1u << lastBits) - 1u;
     uint32_t acc = 0;
-    for (size_t k = 0; 4 * w + k <= last; ++k) {
-        acc |= chunk(4 * w + k, 4 * w + k == last) << (8 * k);
+    for (size_t j = 4 * w; j <= last; ++j) {
+        uint32_t b = chunk(j, j >= tail);
+        if (j == last) b &= lastMask;
+        acc |= b << (8 * (j % 4));
+        if (j % 4 == 3 || j == last) {
+            out[j / 4] = static_cast<WordType>(acc);
+            acc = 0;
+        }
     }
-    out[w] = static_cast<WordType>(acc);
     for (const size_t bx : {size_t{0}, width - 1}) {
         const bool on = edgeAt<C, R, EdgeSpatial::Wide, SrcT>(up, mid, dn, width, bx, t);
         WordType& wd = out[bx / 32];
@@ -541,7 +576,7 @@ inline void edgeRow(const SrcT* up, const SrcT* mid, const SrcT* dn, size_t widt
             const uintptr_t rows = reinterpret_cast<uintptr_t>(up) |
                                    reinterpret_cast<uintptr_t>(mid) |
                                    reinterpret_cast<uintptr_t>(dn);
-            if (edgeAlignedRowEnabled() && (rows & 3u) == 0 && width % 8 == 0) {
+            if (edgeAlignedRowEnabled() && (rows & 3u) == 0) {
                 edgeRowAligned<C, R, SrcT, WordType>(up, mid, dn, width, out, t, tp);
                 return;
             }

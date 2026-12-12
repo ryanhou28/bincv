@@ -36,6 +36,7 @@ changes, and one image compiling every kernel would age every figure on every ed
 | `bincv_m7_track_ondemand` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs` | the same tracker, its derivatives made where they are read (section 3) |
 | `bincv_m7_track_grid` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs`, `SET topup` | the on-demand tracker detecting on a grid (section 3) |
 | `bincv_m7_sensor` | `SENSOR` | the sensor stage by part, DSP arms on and off (section 4) |
+| `bincv_m7_areahalf` | `AREAHALF` | the sensor stage at half size, fed full-size rows; the stage at 188 and 94 wide (section 8) |
 | `bincv_m7_cycles` | `CYCLES` | what single instructions cost on this core: the model the DSP arms are written against (section 4) |
 | `bincv_m7_stereo` | `STEREO` | sparse stereo by stage, its arms off and on (section 5) |
 | `bincv_m7_essential` | `ESSENTIAL`, `ESSENTIALDUMP` | the five-point RANSAC, scoring both ways; the models and masks in full (section 6) |
@@ -121,6 +122,9 @@ its sensitivity to the bus.)
 5. **Sparse stereo**: BRIEF, the descriptor stage and the window refinement.
 6. **The five-point essential matrix under RANSAC.**
 7. **Sub-pixel corner refinement.**
+8. **The sensor stage at half size**, fed full-size rows: a 2x2 area downsample fused
+   ahead of the median and the edge test, and the stage at widths that are not a multiple
+   of 8.
 
 All at 480 MHz, from the logs named under each table. Every launch returned the same cycle
 count to within 0.02%: this core has no frequency scaling, no other process and no OS, so
@@ -987,3 +991,54 @@ which is what lets its output be held to the host's. They price kernels, not a p
 keypoint counts, windows and thresholds, and the descriptor stage's cost in particular grows
 with the product of the two sides' keypoint counts. **No comparison** against another library
 on this part ([#108](https://github.com/ryanhou28/bincv/issues/108)).
+
+## 8. The sensor stage at half size
+
+A frontend running at 376×240 behind a 752×480 camera needs half-size edge bits from
+full-size rows. `resizeAreaHalf` (ops/resizeAreaHalf.hpp) averages each 2×2 block,
+`(a + b + c + d + 2) >> 2`, which is `cv::resize` with `INTER_AREA` at an exact factor of two
+and is held to it bit for bit on the host. `AreaHalfMedianEdgeStream`
+(ops/areaHalfMedianEdgeStream.hpp) takes full-size rows two at a time, boxes each pair into a
+ring of half-width rows and runs the sensor stage's median and edge rows on them in place:
+5 rows of 376, 1,880 bytes of scratch, and no row copied.
+
+Two other ways reach the same bits, and the stream is judged against the better of them:
+boxing the frame and then streaming it, which holds a 90,240-byte half frame, and boxing a
+block of rows into a staging buffer and pushing that to `MedianEdgeStream`, which holds the
+staged rows (8 × 376) beside that stream's own 4 rows (4,512 bytes) and copies one row a push.
+
+The same image times the stage at 188×120 and 94×60, the widths a quarter- and
+eighth-size frame has. There the DSP arms' aligned rows used to decline the row: the edge
+test's needed a width that is a multiple of 8, the median's a multiple of 4, and 188 and 94
+fell back to the unaligned arms. Both now take the row's last, partial chunk through a load
+that reads the bytes past the row as zero without loading them.
+
+### The rule, written before measuring
+
+- **Exact, or nothing ships.** On the board: the box's SWAR and DSP arms against its scalar
+  body over the whole frame; the fused stream and the staged one, with every box arm and the
+  sensor arms with and without their aligned rows, against the portable chain over the whole
+  frame; the stream at 376, 188 and 94 wide with the aligned rows on, the edge's off and all
+  off, against the portable arms; all at 0 differences. On the host: the suites green,
+  `cv::resize` matched at 8 and 16 bits, and the DSP arms held to the same oracles through
+  `BINCV_EMULATE_DSP`.
+- **The box's default arm on this core is the fastest** by more than the ~1% layout band.
+  The DSP arm comes in three forms behind one switch (`impl::areaHalfDspForm`): the four
+  `uxtab16` of a lane chained, as the audit's probe had it; the even and odd bytes summed
+  in two independent pairs and joined by a plain add; and half the outputs by `uxtab16`,
+  half by SWAR, so DSP and plain ALU instructions can issue side by side. The default form
+  is the one whose fused stream is fastest, if it beats the chained form by more than the
+  band; otherwise the chained form stays. SWAR is the default where DSP is absent if it
+  beats the scalar body by more than the band.
+- **The fused stream ships as the half-size stage if it takes no more cycles a frame than the
+  staged form, within the ~1% band**, both timed in one image with the DSP box: it holds
+  1,880 bytes against 4,512. If it is slower by more than the band, the 2.6 KB it saves
+  against the cycles it costs is a trade for the owner, reported, not decided here.
+- **The tails ship if exact and faster than what they replace by more than the ~1% band**:
+  at 188 wide against the edge's aligned rows off (the median's were already on there), at
+  94 wide against both off. At 752 wide, whose rows never reach the tail code, the re-taken
+  `bincv_m7_sensor` must time within the ~1% band of its previous log (the stream, sixteen
+  rows a push, 2,376,697), or the change to the loop's last word cost the common case.
+- Reported as facts: the stage against the 752×480 stream it replaces, against the
+  376×240 stream alone (what a sensor that bins in its own pixel array leaves to do), the
+  milliseconds at 480 MHz, flash and stack.
