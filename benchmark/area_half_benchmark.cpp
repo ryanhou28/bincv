@@ -9,6 +9,12 @@
 //    default. Timed from one binary through `impl::areaHalfSwarEnabled`. A 16-bit
 //    source, which the SWAR arm's gate excludes, must time ~1.00x with the switch on and
 //    off, or the switch is not doing what this file says.
+// 1b. Added after the first launches (docs/reports/logs/area_half-x86_64-launches.log,
+//    which measured the scalar body and SWAR level and both 1.23-1.31x slower than
+//    cv::resize), before measuring it: the host's vector arm (AVX2 on x86-64, NEON on
+//    aarch64) is the default there if it is faster than the scalar body by more than the
+//    larger spread, timed through `impl::areaHalfSimdEnabled`; rule 1 then applies to
+//    what runs with it off.
 // 2. The role comparison is reported, not a gate on the host. The operation exists for
 //    cores with no vector unit, where OpenCV does not run; on a host the best existing
 //    option is `cv::resize(..., INTER_AREA)`, single-threaded, and if binCV's default
@@ -39,6 +45,14 @@ constexpr size_t kW = 752, kH = 480, kW2 = kW / 2, kH2 = kH / 2;
 constexpr int kRepeats = 9;
 constexpr double kMinMs = 30.0;
 
+#if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
+constexpr bool kVector = true;
+void setVector(bool on) { bincv::impl::areaHalfSimdEnabled() = on; }
+#else
+constexpr bool kVector = false;
+void setVector(bool) {}
+#endif
+
 void print(const std::vector<measure::Bench>& bs, const std::vector<measure::Timing>& t) {
     for (size_t i = 0; i < bs.size(); ++i)
         std::printf(" %-58s %8.1f us  spread %.0f%%\n", bs[i].name.c_str(), t[i].medianNs / 1e3,
@@ -67,12 +81,19 @@ int main() {
         cv::Mat cvDst;
         std::vector<measure::Bench> bs = {
             {"resizeAreaHalf 8-bit, scalar body", [&](int) {
+                 setVector(false);
                  swar = false;
                  bincv::resizeAreaHalf(src.data(), kW, kH, kW, half.data(), kW2);
                  measure::g_sink += half[kW2 * 7 + 5];
              }},
             {"resizeAreaHalf 8-bit, 32-bit SWAR arm", [&](int) {
+                 setVector(false);
                  swar = true;
+                 bincv::resizeAreaHalf(src.data(), kW, kH, kW, half.data(), kW2);
+                 measure::g_sink += half[kW2 * 7 + 5];
+             }},
+            {"resizeAreaHalf 8-bit, the host's vector arm", [&](int) {
+                 setVector(true);
                  bincv::resizeAreaHalf(src.data(), kW, kH, kW, half.data(), kW2);
                  measure::g_sink += half[kW2 * 7 + 5];
              }},
@@ -82,26 +103,31 @@ int main() {
                  measure::g_sink += cvDst.data[kW2 * 7 + 5];
              }},
             {"resizeAreaHalf 16-bit, SWAR switch off", [&](int) {
+                 setVector(false);
                  swar = false;
                  bincv::resizeAreaHalf(src16.data(), kW, kH, kW, half16.data(), kW2);
                  measure::g_sink += half16[kW2 * 7 + 5];
              }},
             {"resizeAreaHalf 16-bit, SWAR switch on (its gate excludes)", [&](int) {
+                 setVector(false);
                  swar = true;
                  bincv::resizeAreaHalf(src16.data(), kW, kH, kW, half16.data(), kW2);
                  measure::g_sink += half16[kW2 * 7 + 5];
              }}};
         const auto t = measure::measureInterleaved(bs, kRepeats, kMinMs);
         print(bs, t);
+        std::printf("   vector arm compiled: %s\n", kVector ? "yes" : "NO (its row times the "
+                                                                       "default arms)");
         std::printf("   SWAR / scalar            %.2fx (below 1 by more than the spread: SWAR "
                     "faster)\n",
                     t[1].medianNs / t[0].medianNs);
-        std::printf("   binCV default / OpenCV   %.2fx\n",
-                    t[swarDefault ? 1 : 0].medianNs / t[2].medianNs);
+        std::printf("   vector / scalar          %.2fx\n", t[2].medianNs / t[0].medianNs);
+        std::printf("   vector / OpenCV          %.2fx\n", t[2].medianNs / t[3].medianNs);
         std::printf("   16-bit on / off          %.2fx (~1.00x: the gate excludes it)\n\n",
-                    t[4].medianNs / t[3].medianNs);
+                    t[5].medianNs / t[4].medianNs);
     }
     swar = swarDefault;
+    setVector(true);
 
     {
         using Fused = bincv::AreaHalfMedianEdgeStream<3, uint8_t>;

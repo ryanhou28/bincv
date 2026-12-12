@@ -28,19 +28,24 @@
 /// the width and height must be even, and nothing else is offered under this name.
 ///
 /// ---------------------------------------------------------------------------
-/// THREE ARMS FOR 8-BIT PIXELS, EACH SWITCHABLE
+/// FOUR ARMS FOR 8-BIT PIXELS, EACH SWITCHABLE
 ///
 /// - the scalar body, which is also the 16-bit path and every row's tail;
+/// - the host's vector unit, AVX2 on x86 or NEON on aarch64: a pairwise widening add
+///   per row, one add between the rows, and the rounding shift, 32 or 16 outputs a step
+///   (`impl::areaHalfSimdEnabled`);
 /// - 32-bit SWAR: four outputs a step from two words of each row, the pair sums in
-///   16-bit lanes, for a core with no DSP extension (`impl::areaHalfSwarEnabled`);
+///   16-bit lanes, for a core with no vector unit and no DSP extension
+///   (`impl::areaHalfSwarEnabled`);
 /// - the ARMv7E-M DSP extension: `uxtab16` adds bytes 0 and 2 of a word -- or 1 and 3,
 ///   rotated -- into two 16-bit lanes in one instruction, so a block's four pixels are
 ///   four instructions for two outputs, the rounding constant folded into the first
 ///   (`impl::areaHalfDspEnabled`, and `impl::areaHalfDspForm` for how the four are
 ///   scheduled).
 ///
-/// The SWAR arm is the default only where it measured faster than the scalar body,
-/// which a compiler free to vectorize the scalar loop is not obliged to allow.
+/// The SWAR arm is off by default on x86-64, where it timed level with the scalar body
+/// (a compiler free to vectorize the scalar loop is not obliged to let SWAR win), and
+/// on elsewhere.
 ///
 /// @note Never allocates and never throws.
 
@@ -48,16 +53,35 @@
 #include <cstdint>
 #include <cstring>
 
+// BEFORE THE GATE: it defines BINCV_HAVE_NEON from the compiler's own macros.
+#include "../core/simd.hpp"
+
 #include "../core/error.hpp"
 #include "../impl/dsp.hpp"
 
 #if defined(BINCV_DSP_EMULATED) || defined(BINCV_DSP_NATIVE)
 #define BINCV_AREA_DSP 1
 #endif
+// A test build that asks for the DSP arm on a host gets it there instead of the host's
+// own vector arm (impl/dsp.hpp). !__CUDACC__: a CUDA translation unit takes the
+// portable arms, as every other x86 arm's gate does.
+#if !defined(BINCV_DSP_EMULATED) && (defined(__x86_64__) || defined(__i386__)) && \
+    (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
+#define BINCV_AREA_AVX2 1
+#include <immintrin.h>
+#elif !defined(BINCV_DSP_EMULATED) && defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#define BINCV_AREA_NEON 1
+#include <arm_neon.h>
+#endif
 
-// Whether the SWAR arm is on by default.
+// Whether the SWAR arm is on by default: off on x86-64, where it timed level with the
+// scalar body, which the compiler vectorizes.
 #if !defined(BINCV_AREA_SWAR_DEFAULT)
+#if defined(__x86_64__)
+#define BINCV_AREA_SWAR_DEFAULT 0
+#else
 #define BINCV_AREA_SWAR_DEFAULT 1
+#endif
 #endif
 
 namespace bincv {
@@ -188,6 +212,69 @@ inline void areaHalfRowDsp(const uint8_t* r0, const uint8_t* r1, size_t outW, ui
 }
 #endif
 
+#if defined(BINCV_AREA_AVX2)
+/// @brief The AVX2 arm on or off. **INTERNAL.**
+inline bool& areaHalfSimdEnabled() {
+    static bool on = true;
+    return on;
+}
+
+inline bool hasAreaHalfSimd() {
+    static const bool kYes = __builtin_cpu_supports("avx2");
+    return kYes && areaHalfSimdEnabled();
+}
+
+/// @brief Sixteen rounded block means as 16-bit lanes, from 32 bytes of each row.
+/// `maddubs` against ones sums each horizontal pair into a 16-bit lane, one add takes
+/// the row below, and the rounding is an add and a shift. **INTERNAL.**
+__attribute__((target("avx2"))) inline __m256i areaHalfLanesAvx2(const uint8_t* a,
+                                                                 const uint8_t* b) {
+    const __m256i ones = _mm256_set1_epi8(1);
+    const __m256i va = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a));
+    const __m256i vb = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b));
+    const __m256i s =
+        _mm256_add_epi16(_mm256_maddubs_epi16(va, ones), _mm256_maddubs_epi16(vb, ones));
+    return _mm256_srli_epi16(_mm256_add_epi16(s, _mm256_set1_epi16(2)), 2);
+}
+
+/// @brief Thirty-two outputs a step. The pack interleaves the two 128-bit halves, which
+/// one permute puts back in order. **INTERNAL.**
+__attribute__((target("avx2"))) inline void areaHalfRowAvx2(const uint8_t* r0,
+                                                            const uint8_t* r1, size_t outW,
+                                                            uint8_t* out) {
+    size_t x = 0;
+    for (; x + 32 <= outW; x += 32) {
+        const __m256i lo = areaHalfLanesAvx2(r0 + 2 * x, r1 + 2 * x);
+        const __m256i hi = areaHalfLanesAvx2(r0 + 2 * x + 32, r1 + 2 * x + 32);
+        const __m256i p = _mm256_permute4x64_epi64(_mm256_packus_epi16(lo, hi), 0xD8);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + x), p);
+    }
+    areaHalfRowScalar(r0 + 2 * x, r1 + 2 * x, outW - x, out + x);
+}
+#elif defined(BINCV_AREA_NEON)
+/// @brief The NEON arm on or off. **INTERNAL.**
+inline bool& areaHalfSimdEnabled() {
+    static bool on = true;
+    return on;
+}
+
+inline bool hasAreaHalfSimd() { return areaHalfSimdEnabled(); }
+
+/// @brief Sixteen outputs a step: `uaddlp` sums each horizontal pair into a 16-bit lane,
+/// `uadalp` adds the row below's, and `rshrn #2` is `(s + 2) >> 2` narrowed -- the
+/// rule in one instruction. **INTERNAL.**
+inline void areaHalfRowNeon(const uint8_t* r0, const uint8_t* r1, size_t outW, uint8_t* out) {
+    size_t x = 0;
+    for (; x + 16 <= outW; x += 16) {
+        const uint16x8_t s0 = vpadalq_u8(vpaddlq_u8(vld1q_u8(r0 + 2 * x)), vld1q_u8(r1 + 2 * x));
+        const uint16x8_t s1 =
+            vpadalq_u8(vpaddlq_u8(vld1q_u8(r0 + 2 * x + 16)), vld1q_u8(r1 + 2 * x + 16));
+        vst1q_u8(out + x, vcombine_u8(vrshrn_n_u16(s0, 2), vrshrn_n_u16(s1, 2)));
+    }
+    areaHalfRowScalar(r0 + 2 * x, r1 + 2 * x, outW - x, out + x);
+}
+#endif
+
 /// @brief One output row from the two source rows it averages. **INTERNAL** -- the
 /// body the whole-frame call and the streaming one (ops/areaHalfMedianEdgeStream.hpp)
 /// both go through, so they cannot differ.
@@ -198,6 +285,17 @@ inline void areaHalfRow(const SrcT* r0, const SrcT* r1, size_t outW, SrcT* out) 
         const uint8_t* a = reinterpret_cast<const uint8_t*>(r0);
         const uint8_t* b = reinterpret_cast<const uint8_t*>(r1);
         uint8_t* o = reinterpret_cast<uint8_t*>(out);
+#if defined(BINCV_AREA_AVX2)
+        if (hasAreaHalfSimd()) {
+            areaHalfRowAvx2(a, b, outW, o);
+            return;
+        }
+#elif defined(BINCV_AREA_NEON)
+        if (hasAreaHalfSimd()) {
+            areaHalfRowNeon(a, b, outW, o);
+            return;
+        }
+#endif
 #if defined(BINCV_AREA_DSP)
         if (areaHalfDspEnabled()) {
             areaHalfRowDsp(a, b, outW, o);

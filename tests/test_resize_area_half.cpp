@@ -4,9 +4,11 @@
 //
 // WHAT IS SWEPT, AND WHY.
 //  * output widths 1 to 41 and a few far past them: the SWAR and DSP arms step four
-//    outputs and leave a tail of 0 to 3 to the scalar body.
-//  * every arm the build has, switched on alone: scalar, SWAR, and the DSP arm in each
-//    of its three forms (DSP builds only, on the host through impl/dsp.hpp's model).
+//    outputs, NEON sixteen and AVX2 thirty-two, and each leaves its tail to the scalar
+//    body.
+//  * every arm the build has, switched on alone: scalar, SWAR, the host's vector arm
+//    (AVX2 or NEON), and the DSP arm in each of its three forms (DSP builds only, on the
+//    host through impl/dsp.hpp's model).
 //  * the byte values that carry: all-255 blocks (a sum of 1022, ten bits) and sums at
 //    every residue modulo 4, so the rounding is checked where it can go wrong.
 //  * rows at odd addresses and strides wider than the row, so no arm leans on alignment.
@@ -56,10 +58,15 @@ std::vector<T> naiveAreaHalf(const std::vector<T>& in, size_t w, size_t h, size_
     return out;
 }
 
-enum Arm { kScalar, kSwar, kDsp, kDspTree, kDspMixed };
-constexpr Arm kArms[] = {kScalar, kSwar, kDsp, kDspTree, kDspMixed};
+enum Arm { kScalar, kSwar, kDsp, kDspTree, kDspMixed, kVector };
+constexpr Arm kArms[] = {kScalar, kSwar, kDsp, kDspTree, kDspMixed, kVector};
 
 bool setArm(Arm a) {
+#if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
+    impl::areaHalfSimdEnabled() = a == kVector;
+#else
+    if (a == kVector) return false;
+#endif
     const bool dspArm = a == kDsp || a == kDspTree || a == kDspMixed;
 #if defined(BINCV_AREA_DSP)
     impl::areaHalfDspEnabled() = dspArm;
@@ -74,6 +81,9 @@ bool setArm(Arm a) {
 }
 
 void restoreArms() {
+#if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
+    impl::areaHalfSimdEnabled() = true;
+#endif
 #if defined(BINCV_AREA_DSP)
     impl::areaHalfDspEnabled() = true;
     impl::areaHalfDspForm() = impl::AreaHalfDspForm::Chain;

@@ -133,16 +133,21 @@ void setSensorArms(bool on, bool aligned) {
     (void)aligned;
 }
 
-/// 0 scalar, 1 SWAR, 2 to 4 the DSP arm's three forms; false when the build has no
-/// such arm.
+/// 0 scalar, 1 SWAR, 2 to 4 the DSP arm's three forms, 5 the host's vector arm; false
+/// when the build has no such arm.
 bool setBoxArm(int arm) {
+#if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
+    impl::areaHalfSimdEnabled() = arm == 5;
+#else
+    if (arm == 5) return false;
+#endif
 #if defined(BINCV_AREA_DSP)
-    impl::areaHalfDspEnabled() = arm >= 2;
+    impl::areaHalfDspEnabled() = arm >= 2 && arm <= 4;
     impl::areaHalfDspForm() = arm == 3   ? impl::AreaHalfDspForm::Tree
                               : arm == 4 ? impl::AreaHalfDspForm::Mixed
                                          : impl::AreaHalfDspForm::Chain;
 #else
-    if (arm >= 2) return false;
+    if (arm >= 2 && arm <= 4) return false;
 #endif
     impl::areaHalfSwarEnabled() = arm == 1;
     return true;
@@ -150,6 +155,9 @@ bool setBoxArm(int arm) {
 
 void restoreArms() {
     setSensorArms(true, true);
+#if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
+    impl::areaHalfSimdEnabled() = true;
+#endif
 #if defined(BINCV_AREA_DSP)
     impl::areaHalfDspEnabled() = true;
     impl::areaHalfDspForm() = impl::AreaHalfDspForm::Chain;
@@ -181,7 +189,7 @@ size_t sweepOne(size_t ow, size_t oh, uint8_t threshold, uint64_t seed, unsigned
                   threshold);
     const size_t stride = (ow + 31) / 32;
     size_t wrong = 0;
-    for (int box = 0; box < 5; ++box) {
+    for (int box = 0; box < 6; ++box) {
         if (!setBoxArm(box)) continue;
         for (int sensor = 2; sensor >= 0; --sensor) {
             setSensorArms(sensor != 0, sensor == 2);
