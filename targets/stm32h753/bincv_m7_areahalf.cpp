@@ -98,8 +98,9 @@ void setBox(BoxArm a) {
 }
 
 /// The median and edge arms: 2 every arm on, 1 the aligned DSP rows off (the unaligned
-/// DSP arms serve), 0 the portable arms. `edgeOnly` turns off only the edge's aligned
-/// rows, which is what a width of 188 had before its tail was handled.
+/// DSP arms serve), 0 the portable arms. `edgeOnly` at level 1 keeps the median's
+/// aligned rows on, so only the edge's are off: what a width of 188 had before its
+/// tail was handled.
 void setSensor(int level, bool edgeOnly = false) {
 #if defined(BINCV_EDGE_DSP)
     bincv::impl::edgeSimdEnabled() = level > 0;
@@ -210,7 +211,7 @@ size_t smallWidthDisagrees(const uint8_t* src, size_t w, size_t h) {
         timeStream(src, w, h, g_bitsB);
         bad += wordsDiffer(g_bitsA, g_bitsB, h * words(w));
     }
-    setSensor(2, true);
+    setSensor(1, true);
     timeStream(src, w, h, g_bitsB);
     bad += wordsDiffer(g_bitsA, g_bitsB, h * words(w));
     defaults();
@@ -311,7 +312,7 @@ void cmdAreaHalf(const char*) {
         c[k188On][r] = timeStream(g_q188, kW4, kH4, g_bitsB);
         c[k94On][r] = timeStream(g_q94, kW8, kH8, g_bitsB);
         c[k184On][r] = timeStream(g_q184, kW184, kH4, g_bitsB);
-        setSensor(2, true);
+        setSensor(1, true);
         c[k188EdgeOff][r] = timeStream(g_q188, kW4, kH4, g_bitsB);
         c[k94EdgeOff][r] = timeStream(g_q94, kW8, kH8, g_bitsB);
         setSensor(1);

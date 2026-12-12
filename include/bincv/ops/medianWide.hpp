@@ -240,15 +240,16 @@ inline bool medianAlignedShape(const MedianPattern<K>& pattern, size_t& a, size_
 /// @param a The row of the second column-0 sample, or null (reads as zero).
 /// @param b The row holding both the column-0 and the column-+1 sample.
 /// @pre `b` and `out` 4-byte aligned, `a` too when not null; `width > 0`.
-/// @note A width that is not a multiple of 4 ends in a partial word, read through
-/// `dsp::loadWordTail` -- its bytes past the row are zero, which is also the border
-/// rule for the last pixel's right-hand sample -- and stored byte by byte, so nothing
-/// past `width` is read or written.
-template <bool kZeroA>
+/// @tparam kPartial `width % 4 != 0`. The row then ends in a partial word, read
+/// through `dsp::loadWordTail` -- its bytes past the row are zero, which is also the
+/// border rule for the last pixel's right-hand sample -- and stored byte by byte, so
+/// nothing past `width` is read or written. A row of whole words compiles without
+/// any of it.
+template <bool kZeroA, bool kPartial>
 inline void medianRowAlignedL(const uint8_t* __restrict a, const uint8_t* __restrict b,
                               size_t width, uint8_t* __restrict out) {
     const size_t whole = width / 4;
-    uint32_t s = dsp::loadWordTail(b, 0, width);
+    uint32_t s = kPartial ? dsp::loadWordTail(b, 0, width) : medianLoad4(b);
     size_t i = 0;
     const auto word = [&](size_t j, uint32_t n) {
         const uint32_t va = kZeroA ? 0u : medianLoad4(a + 4 * j);
@@ -263,15 +264,15 @@ inline void medianRowAlignedL(const uint8_t* __restrict a, const uint8_t* __rest
         word(i + 3, medianLoad4(b + 4 * i + 16));
     }
     for (; i + 1 < whole; ++i) word(i, medianLoad4(b + 4 * i + 4));
-    const size_t rest = width % 4;
-    if (rest == 0) {
+    if constexpr (!kPartial) {
         word(i, 0u);
-        return;
+    } else {
+        const size_t rest = width % 4;
+        if (whole > 0) word(i++, dsp::loadWordTail(b, 4 * whole, width));
+        const uint32_t va = kZeroA ? 0u : dsp::loadWordTail(a, 4 * i, width);
+        const uint32_t m = med3Word(va, s, s >> 8);
+        for (size_t k = 0; k < rest; ++k) out[4 * i + k] = static_cast<uint8_t>(m >> (8 * k));
     }
-    if (whole > 0) word(i++, dsp::loadWordTail(b, 4 * whole, width));
-    const uint32_t va = kZeroA ? 0u : dsp::loadWordTail(a, 4 * i, width);
-    const uint32_t m = med3Word(va, s, s >> 8);
-    for (size_t k = 0; k < rest; ++k) out[4 * i + k] = static_cast<uint8_t>(m >> (8 * k));
 }
 #endif
 
@@ -345,10 +346,16 @@ inline void medianRow(const SrcT* const (&rows)[K], size_t width, SrcT* out,
             const uint8_t* ra = reinterpret_cast<const uint8_t*>(rows[ka]);
             const uint8_t* rb = reinterpret_cast<const uint8_t*>(rows[kb]);
             uint8_t* o = reinterpret_cast<uint8_t*>(out);
-            if (ra == nullptr) {
-                medianRowAlignedL<true>(nullptr, rb, width, o);
+            if (width % 4 != 0) {
+                if (ra == nullptr) {
+                    medianRowAlignedL<true, true>(nullptr, rb, width, o);
+                } else {
+                    medianRowAlignedL<false, true>(ra, rb, width, o);
+                }
+            } else if (ra == nullptr) {
+                medianRowAlignedL<true, false>(nullptr, rb, width, o);
             } else {
-                medianRowAlignedL<false>(ra, rb, width, o);
+                medianRowAlignedL<false, false>(ra, rb, width, o);
             }
             return;
         }

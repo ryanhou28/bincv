@@ -431,13 +431,14 @@ inline uint32_t edgeByte8(uint32_t p, uint32_t c, uint32_t q, uint32_t n, uint32
 /// @note Every load is inside the three rows. The words before column 0 and after the
 /// last are taken as zero, and only the two border columns read them, which are then
 /// set from the scalar predicate as in `edgeRowVector`.
-/// @note A width that is not a multiple of 8 ends in a partial chunk. The chunks
+/// @tparam kPartial `width % 8 != 0`. The row then ends in a partial chunk. The chunks
 /// before it read only whole words inside the row and run the loop unchanged; the last
 /// one or two (two when the row ends one to three bytes into a word, where the chunk
 /// before the last reads that word as its right neighbour) take their words through
 /// `dsp::loadWordTail`, which reads the bytes past the row as zero without loading
-/// them, and the bits past `width` are cleared from the last byte.
-template <EdgeCombine C, EdgeRelation R, typename SrcT, typename WordType>
+/// them, and the bits past `width` are cleared from the last byte. A row of whole
+/// chunks compiles without any of it.
+template <bool kPartial, EdgeCombine C, EdgeRelation R, typename SrcT, typename WordType>
 BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, const SrcT* dn,
                                            size_t width, WordType* out, EdgeDiff<SrcT> t,
                                            int tp) {
@@ -445,16 +446,21 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, cons
     const uint8_t* m = reinterpret_cast<const uint8_t*>(mid);
     const uint8_t* d = reinterpret_cast<const uint8_t*>(dn);
     const uint32_t t4 = 0x01010101u * static_cast<uint32_t>(tp);
-    const size_t last = (width - 1) / 8;  // the last chunk, whole or partial
+    // The last chunk, whole or partial.
+    const size_t last = kPartial ? (width - 1) / 8 : width / 8 - 1;
     // Chunk j reads the middle row up to byte 8j + 11, so the chunks before `tail` read
-    // whole words inside the row; at a width that is a multiple of 8, `tail == last`.
-    const size_t safe = (width - 12) / 8 + 1;
-    const size_t tail = safe < last ? safe : last;
+    // whole words inside the row. A row of whole chunks has no tail: its last chunk's
+    // right neighbour is the one word it takes as zero.
+    size_t tail = last;
+    if constexpr (kPartial) {
+        const size_t safe = (width - 12) / 8 + 1;
+        tail = safe < last ? safe : last;
+    }
     uint32_t p = 0, c = loadBytes4(m);
     const auto chunk = [&](size_t j, bool atTail) {
         const size_t o = j * 8;
         uint32_t q, n, u0, u1, d0, d1;
-        if (atTail) {
+        if (kPartial && atTail) {
             q = dsp::loadWordTail(m, o + 4, width);
             n = dsp::loadWordTail(m, o + 8, width);
             u0 = dsp::loadWordTail(u, o, width);
@@ -463,7 +469,7 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, cons
             d1 = dsp::loadWordTail(d, o + 4, width);
         } else {
             q = loadBytes4(m + o + 4);
-            n = loadBytes4(m + o + 8);
+            n = (!kPartial && atTail) ? 0u : loadBytes4(m + o + 8);
             u0 = loadBytes4(u + o);
             u1 = loadBytes4(u + o + 4);
             d0 = loadBytes4(d + o);
@@ -482,18 +488,28 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, cons
         const uint32_t b3 = chunk(4 * w + 3, false);
         out[w] = static_cast<WordType>(b0 | (b1 << 8) | (b2 << 16) | (b3 << 24));
     }
-    // The rest, up to two words: chunks past the row are never computed, and the bits
-    // of the last chunk past `width` are cleared, so the padding is zero.
-    const size_t lastBits = width - 8 * last;  // 1..8
-    const uint32_t lastMask = lastBits >= 8 ? 0xFFu : (1u << lastBits) - 1u;
-    uint32_t acc = 0;
-    for (size_t j = 4 * w; j <= last; ++j) {
-        uint32_t b = chunk(j, j >= tail);
-        if (j == last) b &= lastMask;
-        acc |= b << (8 * (j % 4));
-        if (j % 4 == 3 || j == last) {
-            out[j / 4] = static_cast<WordType>(acc);
-            acc = 0;
+    if constexpr (!kPartial) {
+        // The last word: its chunks past the row are never computed, so its padding
+        // bytes are zero.
+        uint32_t acc = 0;
+        for (size_t k = 0; 4 * w + k <= last; ++k) {
+            acc |= chunk(4 * w + k, 4 * w + k == last) << (8 * k);
+        }
+        out[w] = static_cast<WordType>(acc);
+    } else {
+        // The rest, up to two words: chunks past the row are never computed, and the
+        // bits of the last chunk past `width` are cleared, so the padding is zero.
+        const size_t lastBits = width - 8 * last;  // 1..7
+        const uint32_t lastMask = (1u << lastBits) - 1u;
+        uint32_t acc = 0;
+        for (size_t j = 4 * w; j <= last; ++j) {
+            uint32_t b = chunk(j, j >= tail);
+            if (j == last) b &= lastMask;
+            acc |= b << (8 * (j % 4));
+            if (j % 4 == 3 || j == last) {
+                out[j / 4] = static_cast<WordType>(acc);
+                acc = 0;
+            }
         }
     }
     for (const size_t bx : {size_t{0}, width - 1}) {
@@ -577,7 +593,11 @@ inline void edgeRow(const SrcT* up, const SrcT* mid, const SrcT* dn, size_t widt
                                    reinterpret_cast<uintptr_t>(mid) |
                                    reinterpret_cast<uintptr_t>(dn);
             if (edgeAlignedRowEnabled() && (rows & 3u) == 0) {
-                edgeRowAligned<C, R, SrcT, WordType>(up, mid, dn, width, out, t, tp);
+                if (width % 8 != 0) {
+                    edgeRowAligned<true, C, R, SrcT, WordType>(up, mid, dn, width, out, t, tp);
+                } else {
+                    edgeRowAligned<false, C, R, SrcT, WordType>(up, mid, dn, width, out, t, tp);
+                }
                 return;
             }
 #endif
