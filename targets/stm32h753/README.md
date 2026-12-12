@@ -1210,12 +1210,13 @@ than about 1% between images of the same code have come from code layout (sectio
 
 ### What it measured
 
-Two sittings. The first ran every rule's measurement on the code the rules were written
+Four sittings. The first ran every rule's measurement on the code the rules were written
 against; the second checked what the decisions changed (below, under rule 6 and "What the
-changes cost the `Double` form"). The host was busy with other work throughout (load 11 to
+changes cost the `Double` form"); the third and fourth timed the fix that check called for
+(the fourth re-took rule 4 on it; the third was cut off after its first two runs). The host was busy with other work throughout (load 11 to
 25), which no figure here can see: each is a cycle count taken on the board. **Every
-`TRACK` run matched its host reference**: in all eleven, 199 of 199 frames' integer digests
-equal and every point bit-identical
+`TRACK` run matched its host reference**: in every run of every sitting, 199 of 199 frames'
+integer digests equal and every point bit-identical
 ([logs](../../docs/reports/logs/m7-track-ondemand-fpu-dp-lkar0-resp0-cortex-m7.log), one per
 image and setting, named `m7-track-ondemand-fpu-<image>-lkar<n>-resp<n>`).
 
@@ -1223,7 +1224,9 @@ image and setting, named `m7-track-ondemand-fpu-<image>-lkar<n>-resp<n>`).
 1,900 window counts and 0 response rows differ. On the board, `resp 1` matched the host
 reference in the `dp` and the `sp` image.
 
-**2. Its default: on, wherever the root table is.** `detect`, mean cycles a frame:
+**2. Its default: on, wherever the root table is.** `detect`, mean cycles a frame, first
+sitting ([logs](../../docs/reports/logs/m7-track-ondemand-fpu-sp-resp1-cortex-m7.log),
+`m7-track-ondemand-fpu-<image>-resp<n>`):
 
 | image | `resp 0` | `resp 1` | |
 |---|---|---|---|
@@ -1265,33 +1268,36 @@ against 0. A coarser stopping step does not rescue `Fixed`.
 
 **4. The forms' speed: `Float` is the choice without a double FPU.** `track`, cycles per
 point handed to the tracker (28,942 points over the 199 frame pairs in every run: the forms
-kept the same tracks):
+kept the same tracks). These are the fourth sitting's, on the code as it now stands (the
+inlining change under "What the changes cost the `Double` form" moved them; the first
+sitting's figures are within 3.3% of these and gave every verdict below the same way):
 
 | image | `Double` | `Float` | `Fixed` |
 |---|---|---|---|
-| `dp` | 105,565 | 98,877 (6.3% fewer) | 99,874 (5.4% fewer) |
-| `sp` | 183,855 | **97,842 (46.8% fewer)** | 102,766 (44.1% fewer) |
-| `none` | 195,355 | **144,814 (25.9% fewer)** | 115,428 (40.9% fewer) |
+| `dp` | 105,887 | 98,908 (6.6% fewer) | 103,121 (2.6% fewer) |
+| `sp` | 183,445 | **99,411 (45.8% fewer)** | 104,834 (42.9% fewer) |
+| `none` | 192,655 | **145,659 (24.4% fewer)** | 116,655 (39.4% fewer) |
 
 and the whole frame, mean cycles (ms at 480 MHz), `resp 0`:
 
 | image | `Double` | `Float` | `Fixed` |
 |---|---|---|---|
-| `dp` | 19,299,743 (40.2) | 18,326,376 (38.2) | 18,472,073 (38.5) |
-| `sp` | 31,740,296 (66.1) | 19,230,575 (40.1) | 19,946,988 (41.6) |
-| `none` | 33,406,814 (69.6) | 26,055,709 (54.3) | 21,781,795 (45.4) |
+| `dp` | 19,334,743 (40.3) | 18,320,044 (38.2) | 18,932,818 (39.4) |
+| `sp` | 31,728,099 (66.1) | 19,506,200 (40.6) | 20,295,757 (42.3) |
+| `none` | 33,017,316 (68.8) | 26,181,192 (54.5) | 21,963,213 (45.8) |
 
 `Float` passes rule 3 and is faster than `Double` by far more than the band in the `sp` and
 the `none` image, so it is **the documented choice for a core without a double FPU, with or
-without a single-precision one**. Without a double FPU, `Double` adds 64% to 73% to the
-frame; `Float` and the response table together bring it under the `dp` image's own default
-(the two savings were measured apart, not in one run: 31.7 M cycles less 12.5 M for `Float`
-and 1.1 M for the table is 18.1 M, 37.8 ms, against 19.2 M, 40.1 ms). `Fixed` is the
-fastest form with no FPU at all, 20% fewer cycles a point than `Float` there, but it failed
-rule 3 and is not documented as a choice: a caller whose own accuracy rule admits it may
-still select it. `Double` stays the
-default everywhere. In the `dp` image both narrow forms are about 6% faster, and since they
-change points, that is for a caller's own rule. Stack: 7,932 to 8,116 bytes in every run.
+without a single-precision one**. Without a double FPU, `Double` adds 64% to 71% to the
+frame. `Float` and the response table together bring the `sp` image to about the `dp`
+default build's own frame: 31.7 M cycles less 12.2 M for `Float` and 1.1 M for the table is
+18.4 M (38.4 ms), against 18.7 M (39.0 ms) for the `dp` build with the table on and the
+narrow forms compiled out; both are sums of savings measured in separate runs. `Fixed` is
+the fastest form with no FPU at all, 20% fewer cycles a point than `Float` there, but it
+failed rule 3 and is not documented as a choice: a caller whose own accuracy rule admits it
+may still select it. `Double` stays the default everywhere. In the `dp` image `Float` is
+6.6% faster, and since it changes points, that is for a caller's own rule. Stack: 7,668 to
+7,860 bytes in every run.
 
 Flash: the `bincv_m7_track_ondemand` image measured here is 135,080 bytes for `dp`, 143,016
 for `sp` and 145,224 for `none` (the software `double` and `float` routines). Against the
@@ -1352,3 +1358,29 @@ first sweep. One of them, 122, came in at 1.008, inside the band where the first
 1.013; the rule run on this sweep alone would have put the cut-off at 124. The cut-off stays
 at 98, as the sweep it was decided on gave it, and the closeness of 122 is reported here for
 the owner: widths whose gain is near the band move across it with code layout.
+
+### What the changes cost the `Double` form
+
+`Double` stays the default everywhere, so what this section's code costs a caller who never
+selects a narrow form is measured on its own: the tracking image built from the code before
+this section (commit 077dfbb) against the current one, 200 frames, in the same sitting, both
+matching the host reference on every frame.
+
+| `track`, cycles a frame | before | this section's code | |
+|---|---|---|---|
+| second sitting, both forms compiled in | 14,773,345 | 15,353,175 | 3.9% more |
+| third sitting, `dp` default (forms compiled out) | 14,773,177 | **14,860,585** | **0.6% more** |
+| fourth sitting, forms compiled in, inlined again | (14,773,177) | 15,399,879 | 4.2% more |
+
+The first row is a finding, not a price: moving the per-iteration window sums into a helper
+the three forms share gave the compiler three callers, and it stopped inlining them into the
+`Double` loop. They are inlined there again by request, the narrow forms share one
+out-of-line copy, and a `dp` build no longer compiles the narrow forms at all (above). The
+second row, the build a `dp` caller gets, is inside the band. The third is a build that
+compiles the forms in, as every build for a core without a double FPU does by default:
+inlining the sums again did not take it back (the base figure is the third sitting's; the
+base image read 14,773,345 and 14,773,177 in two sittings, so the sittings agree), and what
+else the forms' presence moves out of the `Double` form's body was not found here. On those
+cores `Float` is the documented choice, and `Double`'s 4.2% stands as an open cost. `detect` with the table switched off reads 911,235 cycles
+against 896,119 before, 1.7% more from the switch's test in the loop; with the table on, the
+default, it reads 838,151, 6.5% fewer than before.
