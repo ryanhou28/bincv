@@ -154,8 +154,8 @@ inline void areaHalfRowSwar(const uint8_t* r0, const uint8_t* r1, size_t outW, u
 ///   instructions and the plain ALU ones can issue side by side.
 ///
 /// `Tree` is the default. On a Cortex-M7 it is the slowest of the three over a frame
-/// alone (528,556 cycles against `Chain`'s 492,139) and the fastest inside the fused
-/// sensor stage (1,199,574 against 1,260,650), the place it runs.
+/// alone (528,323 cycles against `Chain`'s 491,944) and the fastest inside the fused
+/// sensor stage (1,157,212 against 1,234,761), the place it runs.
 enum class AreaHalfDspForm { Chain, Tree, Mixed };
 
 inline AreaHalfDspForm& areaHalfDspForm() {

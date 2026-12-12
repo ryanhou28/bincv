@@ -620,10 +620,12 @@ arms:
 
 ### The edge test on aligned rows
 
-When the three rows are 4-byte aligned and the width is a multiple of 8, the edge row takes
-each pixel's neighbours out of the middle row's own aligned words by those shifts, keeps its
-thresholds on the GE flags, and gathers eight pixels' bits at once: `sel` picks each lane's
-bit out of a constant and one `usad8` sums the four lanes into a byte. Any other row takes
+When the three rows are 4-byte aligned, the edge row takes each pixel's neighbours out of
+the middle row's own aligned words by those shifts, keeps its thresholds on the GE flags,
+and gathers eight pixels' bits at once: `sel` picks each lane's bit out of a constant and
+one `usad8` sums the four lanes into a byte. A width that is not a multiple of 8 ends in a
+partial chunk, whose words past the row are read as zero without being loaded (section 8);
+a row of whole chunks compiles without that code. Any other row takes
 the unaligned arm, so the switch (`impl::edgeAlignedRowEnabled`) must make no difference on a
 row a byte off alignment, and it does not (below). GCC's scheduling pass before register
 allocation makes this loop spill, so the row is compiled with that pass off: 1.19× on the row.
@@ -1010,8 +1012,10 @@ staged rows (8 × 376) beside that stream's own 4 rows (4,512 bytes) and copies 
 The same image times the stage at 188×120 and 94×60, the widths a quarter- and
 eighth-size frame has. There the DSP arms' aligned rows used to decline the row: the edge
 test's needed a width that is a multiple of 8, the median's a multiple of 4, and 188 and 94
-fell back to the unaligned arms. Both now take the row's last, partial chunk through a load
-that reads the bytes past the row as zero without loading them.
+fell back to the unaligned arms. The edge test's aligned row now takes the row's last,
+partial chunk through a load that reads the bytes past the row as zero without loading
+them. The median's was given the same treatment, measured slower at 94 wide (below), and
+taken out: its aligned rows still need a multiple of 4.
 
 ### The rule, written before measuring
 
@@ -1042,3 +1046,81 @@ that reads the bytes past the row as zero without loading them.
 - Reported as facts: the stage against the 752×480 stream it replaces, against the
   376×240 stream alone (what a sensor that bins in its own pixel array leaves to do), the
   milliseconds at 480 MHz, flash and stack.
+
+### What it measured
+
+Three sittings, every launch the same cycle count to within 0.1%
+([AREAHALF log](../../docs/reports/logs/m7-areahalf-cortex-m7-launches.log),
+[SENSOR log](../../docs/reports/logs/m7-sensor-cortex-m7-launches.log)). Every comparison in
+the rule's first item: 0 differences.
+
+**The box.** Cycles for one 752×480 frame, median of 5:
+
+| arm | cycles | |
+|---|---|---|
+| scalar body | 919,414 | |
+| 32-bit SWAR | 604,982 | 1.52× the scalar body |
+| DSP, chained | **491,944** | 1.23× SWAR |
+| DSP, tree | 528,323 | |
+| DSP, mixed with SWAR | 541,258 | |
+
+SWAR passes its rule, so it stays the default where the DSP extension is absent. Alone,
+the chained DSP form is the fastest; inside the stage the order turns over:
+
+| the fused stage, 752×480 in, 376×240 bits out | cycles |
+|---|---|
+| DSP box, chained | 1,234,761 |
+| **DSP box, tree** | **1,157,212** |
+| DSP box, mixed | 1,239,746 |
+| SWAR box | 1,296,616 |
+| scalar box | 1,518,666 |
+| tree box, aligned median and edge rows off | 1,584,360 |
+
+The tree form takes 6.3% fewer cycles than the chained one (4.8% in the first sitting,
+which is when the default was changed), so **the tree form is the default**
+(`impl::areaHalfDspForm`). A likely reason, not measured apart: inside the stage the box's
+row pair is compiled beside the median and edge rows, and two independent pairs of `uxtab16`
+leave the scheduler more to place than one chain of four.
+
+**The fused stream against the staged form: passes.** Staged with the same tree box,
+1,271,717 cycles, so the fused stream takes 9% fewer and holds 1,880 bytes against 4,512. The
+staged form's best box is the chained one (1,195,801), and the fused stream still takes
+3.2% fewer cycles than that.
+
+**The stage against what it replaces**, in the same image:
+
+| | cycles | ms at 480 MHz |
+|---|---|---|
+| `MedianEdgeStream` at 752×480, the full-size stage | 2,491,932 | 5.19 |
+| **the fused half-size stage** | **1,157,212** | **2.41** |
+| `MedianEdgeStream` at 376×240 over a boxed frame, no box | 677,845 | 1.41 |
+
+The half-size stage costs 0.46 of the full-size one. Against a sensor that bins in its own
+pixel array, which leaves only the 376×240 stream to do, it costs 1.71×: the box adds
+479,367 cycles a frame, 1.0 ms. Stack: 1,204 bytes for the whole AREAHALF command. The flash the stage
+adds was not isolated in this image; the edge row's partial-chunk instantiation is 2,266
+bytes of it.
+
+**The tails: the edge's passes at 188, fails at 94.**
+
+| stream, aligned rows | on | edge's off | all off | |
+|---|---|---|---|---|
+| 188×120 | **223,433** | 258,997 | 302,630 | the edge tail 1.16× |
+| 184×120 (a multiple of 8, for scale) | 201,261 | | | |
+| 94×60 | 104,718 | 102,409 | 101,699 | the edge tail **0.97×** against all off |
+
+At 94 the edge's aligned row with its partial chunk is 3% slower than the unaligned arm.
+In the second sitting the median's partial word, then still in, cost the 94-wide stage
+4.8% (105,372 against 100,514 cycles); that one was taken out. The edge's is the same code
+at 188 and at 94, and the rule as written passes one width and fails the other; shipping it
+at 188 alone would need a width cut-off that nothing here decides. **It stays on, and the
+call is the owner's**: 15% at 188 against 3% at 94, where the stage is 0.2 ms either way.
+
+**The 752-wide stream: within the band.** The first sitting's tail code, compiled into the
+same body as the whole-chunk loop, timed `bincv_m7_sensor`'s sixteen-row stream at 2,443,825
+cycles, 2.8% slower than 2,376,697, though the row parts alone timed faster. The 8116c91
+image, rebuilt and re-flashed in the second sitting, reproduced 2,376,697 exactly, so the
+board had not moved. A row of whole chunks or words now compiles to its old body (the M7
+disassembly of `edgeRowAligned` and `medianRow` is identical to 8116c91's), and the stream
+times **2,359,860**, 0.7% faster; the median and edge row parts are within 0.04% of their
+previous figures.
