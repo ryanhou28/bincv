@@ -21,6 +21,11 @@
 
 #undef NDEBUG
 
+// And without Lucas-Kanade's Float and Fixed forms, on every target, for the case
+// lk-form-not-compiled: a build that leaves them out (bincv/impl/lkForms.hpp) and selects
+// one. No other case here selects a form.
+#define BINCV_LK_NARROW_FORMS 0
+
 #include <climits>
 #include <cstdint>
 #include <cstdio>
@@ -718,6 +723,26 @@ int caseFlowAlias() {
     return static_cast<int>(status[0]);
 }
 
+// A build without the narrow forms that selects one. Release loses every point
+// (tests/test_lk_forms_off.cpp); a checked build must say why instead.
+int caseLkFormNotCompiled() {
+    const bincv::BinMatConstView<uint32_t> plane{g_flowPlane, 64, 8, 2};
+    bincv::LKLevel<uint32_t> level;
+    level.prev = plane;
+    level.next = plane;
+    level.dxMag = plane;
+    level.dxSign = plane;
+    level.dyMag = plane;
+    level.dySign = plane;
+    const bincv::Point2f pts[1] = {{32.0f, 4.0f}};
+    bincv::Point2f out[1] = {{32.0f, 4.0f}};
+    uint8_t status[1] = {0};
+    bincv::LKParams params;
+    params.arithmetic = bincv::LKArithmetic::Fixed;
+    bincv::calcOpticalFlowPyrLK<uint32_t>(&level, 1, pts, out, status, nullptr, 1, params);
+    return static_cast<int>(status[0]);
+}
+
 const Case kCases[] = {
     {"at-row", caseAtRow},
     {"at-col", caseAtCol},
@@ -775,6 +800,7 @@ const Case kCases[] = {
     {"derivative-mag-alias", caseDerivativeMagAlias},
     {"derivative-border-type", caseDerivativeBorderType},
     {"flow-alias", caseFlowAlias},
+    {"lk-form-not-compiled", caseLkFormNotCompiled},
 };
 
 } // namespace

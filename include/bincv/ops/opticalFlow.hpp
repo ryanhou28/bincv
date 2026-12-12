@@ -318,6 +318,12 @@
 #define BINCV_LK_ALWAYS_INLINE inline
 #define BINCV_LK_NOINLINE
 #endif
+// The same for `floorToInteger`, except where CUDA compiles it for the device as well.
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
+#define BINCV_LK_FLOOR_INLINE __attribute__((always_inline)) inline
+#else
+#define BINCV_LK_FLOOR_INLINE inline
+#endif
 
 // The window-count arms: selected by default where a population count is software,
 // which the compiler knows -- M-profile Arm, and RISC-V without Zbb.
@@ -365,22 +371,9 @@
 #error "BINCV_LK_NARROW_CONVERT=0 on a target whose default selects the narrowed conversions"
 #endif
 
-// The Float and Fixed forms (`LKParams::arithmetic`) are compiled where the compiler
-// reports no double-precision FPU -- Arm without bit 3 of `__ARM_FP` or with no FPU, and
-// RISC-V without the D extension -- the cores they are for. Elsewhere they are left out
-// unless a translation unit asks (the tests, the accuracy benchmark and the board's
-// tracking images do), because the form is chosen at run time and a program would
-// otherwise carry both forms it never selects: 19.7 KB of a Cortex-M7 tracking image
-// built with the double FPU. Without them, selecting either loses every point.
-#if (defined(__ARM_ARCH) && (!defined(__ARM_FP) || !(__ARM_FP & 8))) || \
-    (defined(__riscv) && (!defined(__riscv_flen) || __riscv_flen < 64))
-#define BINCV_LK_NARROW_FORMS_DEFAULT 1
-#else
-#define BINCV_LK_NARROW_FORMS_DEFAULT 0
-#endif
-#if !defined(BINCV_LK_NARROW_FORMS)
-#define BINCV_LK_NARROW_FORMS BINCV_LK_NARROW_FORMS_DEFAULT
-#endif
+// Whether the Float and Fixed forms (`LKParams::arithmetic`) are compiled: by default
+// only where the compiler reports no double-precision FPU. See the header.
+#include "../impl/lkForms.hpp"
 
 #include "../core/error.hpp"
 #include "../core/parallel.hpp"
@@ -440,9 +433,9 @@ enum class LKEntryLevel {
 /// software floating point. They give different points, so they are a caller's
 /// choice, never a silent default.
 /// @note `Float` and `Fixed` are compiled where the compiler reports no double FPU
-/// (`BINCV_LK_NARROW_FORMS`); elsewhere a translation unit defines it to 1 to have
-/// them. Without them, selecting either loses every point (and asserts in a debug
-/// build).
+/// (`BINCV_LK_NARROW_FORMS`, bincv/impl/lkForms.hpp); elsewhere a translation unit
+/// defines it to 1 to have them. Without them, selecting either loses every point (and
+/// asserts in a debug build).
 enum class LKArithmetic {
     /// IEEE `double` throughout. **What ships**: bit-identical across targets, and
     /// what every published tracker figure measures.
@@ -1033,8 +1026,11 @@ BINCV_HOST_DEVICE inline double exactToDouble(long long v) {
 /// @brief `long long(floor(v))`, likewise. **INTERNAL.** An integral `floor` inside the
 /// 32-bit range converts to the same integer either way; anything else, a NaN included,
 /// takes the 64-bit conversion it always took.
+/// @note Inlined by request. The Double form floors the estimate twice an iteration, and
+/// with the narrow forms compiled in, the compiler kept this out of line for its extra
+/// callers: a call where there had been a few instructions, in the tracker's loop.
 template <typename Real>
-BINCV_HOST_DEVICE inline long long floorToInteger(Real v) {
+BINCV_HOST_DEVICE BINCV_LK_FLOOR_INLINE long long floorToInteger(Real v) {
     const Real f = std::floor(v);
 #if BINCV_LK_NARROW_CONVERT
     if (lkNarrowConvertEnabled() && f >= static_cast<Real>(-2147483648.0) &&
