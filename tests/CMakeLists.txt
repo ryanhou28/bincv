@@ -241,7 +241,24 @@ set(BINCV_CORE_TESTS test_binMat test_quantMat test_storage test_error test_erro
                      test_subpix test_view_narrow test_occupancy test_simd test_ransac test_essential
                      test_essential_known_rotation
                      test_orientation test_stereo test_census test_dense_disparity
-                     test_grid_corners)
+                     test_grid_corners test_lk_forms_off)
+
+# The default of BINCV_LK_NARROW_FORMS on cores no test host is: the gate header is
+# included under each core's predefined macros, one object per case
+# (tests/lk_forms_gate_case.cpp), and the suite reads what each one decided.
+set(BINCV_LK_FORMS_GATE_CASES 1 2 3 4 5 6 7 8 9 10 11)
+set(BINCV_LK_FORMS_GATE_OBJECTS)
+foreach(GATE_CASE ${BINCV_LK_FORMS_GATE_CASES})
+    add_library(lk_forms_gate_case_${GATE_CASE} OBJECT lk_forms_gate_case.cpp)
+    target_link_libraries(lk_forms_gate_case_${GATE_CASE} PRIVATE bincv_warnings)
+    target_include_directories(lk_forms_gate_case_${GATE_CASE} PRIVATE
+                               ${PROJECT_SOURCE_DIR}/include)
+    target_compile_definitions(lk_forms_gate_case_${GATE_CASE} PRIVATE
+                               BINCV_GATE_CASE=${GATE_CASE})
+    list(APPEND BINCV_LK_FORMS_GATE_OBJECTS $<TARGET_OBJECTS:lk_forms_gate_case_${GATE_CASE}>)
+endforeach()
+bincv_add_test_target(test_lk_forms_gate test_lk_forms_gate.cpp ${BINCV_LK_FORMS_GATE_OBJECTS})
+add_test(NAME test_lk_forms_gate COMMAND test_lk_forms_gate)
 
 # Tests that require OpenCV interop.
 set(BINCV_OPENCV_TESTS test_opencv_interop)
@@ -679,6 +696,8 @@ bincv_add_death_test(test_assert_abort derivative-border-type
 # the Debug build, with no diagnostic.
 bincv_add_death_test(test_assert_abort flow-alias
                      "opticalFlow: nextPts must not overlap prevPts")
+bincv_add_death_test(test_assert_abort lk-form-not-compiled
+                     "the Float and Fixed forms are not compiled in")
 
 if(BINCV_OPENCV_FOUND)
     foreach(TEST_NAME ${BINCV_OPENCV_TESTS})
