@@ -128,6 +128,9 @@ its sensitivity to the bus.)
 9. **Cores without a double FPU**, priced on this one: the images built for a
    single-precision FPU or none, the corner response read whole from a table, and
    Lucas–Kanade's iterations in `float` and in integers.
+10. **Code size for 512 KB parts**, and what section 9 left open: the tracker's flash by
+    function, the paths an image carries and never runs, the `Double` form's cost where the
+    narrow forms are compiled, the `Fixed` form's one failed point, and the edge cut-off.
 
 All at 480 MHz, from the logs named under each table. Every launch returned the same cycle
 count to within 0.02%: this core has no frequency scaling, no other process and no OS, so
@@ -1395,3 +1398,54 @@ else the forms' presence moves out of the `Double` form's body was not found her
 cores `Float` is the documented choice, and `Double`'s 4.2% stands as an open cost. `detect` with the table switched off reads 911,235 cycles
 against 896,119 before, 1.7% more from the switch's test in the loop; with the table on, the
 default, it reads 838,151, 6.5% fewer than before.
+
+## 10. Code size, and the forms' loose ends
+
+A part with 512 KB for code and data together (a GAP8's L2, an ESP32-S3's SRAM) holds a
+tracking program only if its code is small. binVIO's image for a no-FPU core carries 203 KB of
+binCV at the commit it pins (a2b5d0a), most of it Lucas–Kanade and corner code compiled once
+per bit depth and level type. This section measures the tracking images' text by function and
+cuts what no configuration runs, and closes what section 9 left open.
+
+**Terms.** *Text* is the image's `.text` as `arm-none-eabi-size` reports it, code and
+read-only data. *binCV's text* is the sized symbols whose mangled name is in namespace
+`bincv`, aliases counted once. An *on-demand level* is one whose derivatives are made where
+they are read (`ops/opticalFlowOnDemand.hpp`); its entry points admit only windows that
+stage, one word wide and at most `kStagedMaxRows` tall. A *forms-in* build compiles the
+`Float` and `Fixed` forms beside `Double`; the *`dp` default* build is what a caller with a
+double FPU gets, `Double` alone. The *base* is fp-forms' last commit, face97d.
+
+### The rules, written before measuring
+
+1. **Exact, or nothing ships.** Every `TRACK` run matches its host reference
+   (`frontend_sequence --out`, the same `--lk`): 199 of 199 digests and every point
+   bit-identical. `verify.sh` green in all four configurations, `verify_cortex_m.sh` green.
+2. **A size cut ships if it moves no result and costs no time.** It must lower the text of
+   the `bincv_m7_track_ondemand` image in the `dp` default build or a forms-in build, and in
+   the same sitting the `dp` default build's `track` (mean cycles a frame, 200 frames of
+   V1_02) must be no more than the band, 1%, above the base's, and the `none` image's
+   `Double` `track` no more than the band above the base's (`Double` is what binVIO runs
+   there). A cut that fails either time test is taken out and reported. Reported beside it,
+   deciding nothing: the text of every tracking image, and of binVIO main's
+   `binvio_m7_mobile` for `nofpu-mono` and `h7-mono` built against each binCV.
+3. **The `Double` form where the narrow forms are compiled** (section 9 left it 4.2% slower):
+   closed if, in the same sitting, a forms-in `dp` image's `Double` `track` is within the
+   band of the `dp` default build of the same code. If it is not, the stage breakdown
+   (`BINCV_LK_STAGE_TIMING`) of the two is reported for the owner.
+4. **The `Fixed` form's one point.** The point (376x240, frame 1045, point 26) was traced
+   before this rule was written: at level 0 the `Double` form's first step is 0.029996 px and
+   stops under the 0.03 px test; `Fixed`'s is 0.030001 px, so it goes on, and on a window
+   whose smallest eigenvalue is small it walks 1.01 px over the next iterations. The two
+   steps differ by 5e-6 px, below the Q16 step's own rounding (7.6e-6 px). One candidate is
+   tried, chosen for its reason and not for this point: the four bilinear weights rounded
+   once from the exact Q16 fraction, as OpenCV rounds them, where the form rounded the
+   fraction to Q14 first and the products again. It is kept if it passes `lk_arith_accuracy`'s
+   rule (section 9, rule 3) at both sizes, and with it `Fixed` becomes the documented choice
+   for a core with no FPU if its `none` cycles a point are below `Float`'s by more than the
+   band. If it fails, it is taken out, `Fixed` stays undocumented, and the failure is
+   reported as a stopping-test flip.
+5. **The edge cut-off's 122.** `TAILSWEEP` taken twice more, 3 launches each, on the current
+   code. Each width's speed-up is the median of the four sweeps (section 9's two and these);
+   section 9's rule 6 is applied to those medians. The cut-off stays at 98 if it gives 98 and
+   moves to what it gives otherwise.
+
