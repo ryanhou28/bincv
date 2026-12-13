@@ -96,6 +96,34 @@ struct BlockMatchParams {
     /// once per point at level 0, and it exists because the integer floor is
     /// 0.408 px (see the header). Four extra window scores per point.
     bool subPixel = true;
+
+    /// @brief Center each point's search on the estimate already in `nextPts`
+    /// instead of on `prevPts`. `calcOpticalFlowPyrLK`'s `useInitialFlow`, and
+    /// `cv::OPTFLOW_USE_INITIAL_FLOW`.
+    ///
+    /// **What it is for: finding a point again near where a prediction puts it.**
+    /// The search reaches `searchRadius * (2^L - 1)` pixels from its center, and
+    /// without a guess that center is the point's previous position. A caller
+    /// that knows roughly where the point went -- a VIO frontend from its IMU and
+    /// its motion estimate -- can search a small radius around the prediction
+    /// instead of a large one around the old position, and the search is then
+    /// exhaustive where the prediction says the answer is, which the LK tracker's
+    /// descent from the same seed is not.
+    ///
+    /// @note **`nextPts` becomes an INPUT as well as an output** when this is set,
+    /// read in FULL-RESOLUTION frame coordinates, exactly as `prevPts` is.
+    /// @note The window in the PREVIOUS frame is still anchored at `prevPts`; only
+    /// where the search starts in the NEXT frame moves. The guess's displacement
+    /// `nextPts - prevPts` is rounded to whole pixels of the COARSEST level searched
+    /// (to the nearest, halves away from zero), and coarse to fine proceeds from
+    /// there as it does from zero. With one level the integer search is therefore
+    /// centered on the guess rounded to the nearest pixel.
+    /// @note A guess whose displacement is not finite, or is more than 2^24 pixels
+    /// on an axis, loses the point (`status` 0) rather than being converted: the
+    /// conversion would be undefined. Its `nextPts` entry is left as the guess.
+    /// @note Off, the default, the operation is exactly what it was before the field
+    /// existed: the same nextPts and status, bit for bit.
+    bool useInitialFlow = false;
 };
 
 /// @brief One pyramid level for block matching: both frames, and **no derivative**.
@@ -165,6 +193,12 @@ BINCV_HOST_DEVICE inline double parabolicOffset(long long cm, long long c0, long
     return offset;
 }
 
+/// @brief `v` rounded to the nearest integer, halves away from zero. **INTERNAL.**
+/// @note The caller range-checks `v` first; the conversion is otherwise undefined.
+inline long long roundHalfAwayToLL(float v) {
+    return static_cast<long long>(v < 0.0f ? -std::floor(0.5f - v) : std::floor(v + 0.5f));
+}
+
 } // namespace impl
 
 /// @brief Pyramidal keypoint tracking by integer Hamming block matching.
@@ -174,8 +208,15 @@ BINCV_HOST_DEVICE inline double parabolicOffset(long long cm, long long c0, long
 /// @param nextPts Out: tracked positions in LEVEL-0 coordinates, written for every
 /// point whether or not it was tracked.
 /// @param status Out: 1 if tracked, 0 if lost. Every entry is written.
+/// @param err Out, optional (nullptr skips it): each point's best window cost at
+/// level 0, as the fraction of the window's pixels that differ -- the Hamming
+/// distance at the integer minimum over the number of pixels in the window, after
+/// clipping at the frame edge. On binary pixels that is the mean absolute
+/// difference, the LK tracker's `err`: 0 for an identical window, 1 for its
+/// complement. A lost point's entry is 0. Every entry is written.
 /// @param pointCount Number of keypoints.
-/// @param params Window, search radius and sub-pixel refinement.
+/// @param params Window, search radius, sub-pixel refinement, and whether
+/// `nextPts` carries a guess in (`useInitialFlow`).
 ///
 /// @note Coarse to fine over the same pyramid the LK tracker uses: the displacement found
 /// at a level is DOUBLED into the next one and refined there, so a radius of
@@ -187,7 +228,7 @@ BINCV_HOST_DEVICE inline double parabolicOffset(long long cm, long long c0, long
 template <typename WordType>
 inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, size_t levelCount,
                                       const Point2f* prevPts, Point2f* nextPts, uint8_t* status,
-                                      size_t pointCount,
+                                      float* err, size_t pointCount,
                                       const BlockMatchParams& params = BlockMatchParams()) {
     if (pointCount == 0) return;
     BINCV_ASSERT(prevPts != nullptr && nextPts != nullptr && status != nullptr,
@@ -199,9 +240,12 @@ inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, s
                  "blockMatch: the window must be more than 2 pixels on a side");
     BINCV_ASSERT(params.searchRadius >= 1, "blockMatch: searchRadius must be at least 1");
 
+    // Under `useInitialFlow` the caller's guess is read below and stays the answer
+    // for a point that is lost; otherwise the point itself is the only estimate.
     for (size_t i = 0; i < pointCount; ++i) {
         status[i] = 1;
-        nextPts[i] = prevPts[i];
+        if (err != nullptr) err[i] = 0.0f;
+        if (!params.useInitialFlow) nextPts[i] = prevPts[i];
     }
     if (levelCount == 0) {
         for (size_t i = 0; i < pointCount; ++i) status[i] = 0;
@@ -232,7 +276,25 @@ inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, s
         long long estY = 0;
         double subX = 0.0;
         double subY = 0.0;
+        long long bestCost0 = 0;
+        long long windowPixels0 = 0;
         bool lost = false;
+
+        // The guess, as whole pixels of the coarsest level: the search's first
+        // center. Range-checked first, because converting a non-finite or huge
+        // float to an integer is undefined.
+        if (params.useInitialFlow) {
+            const float gx = nextPts[p].x - prevPts[p].x;
+            const float gy = nextPts[p].y - prevPts[p].y;
+            constexpr float kMaxGuess = 16777216.0f;  // 2^24
+            if (!(std::fabs(gx) <= kMaxGuess && std::fabs(gy) <= kMaxGuess)) {
+                status[p] = 0;
+                continue;
+            }
+            const float coarse = 1.0f / static_cast<float>(1u << (usableLevels - 1));
+            estX = impl::roundHalfAwayToLL(gx * coarse);
+            estY = impl::roundHalfAwayToLL(gy * coarse);
+        }
 
         for (size_t li = usableLevels; li-- > 0;) {
             const BlockMatchLevel<WordType>& lv = levels[li];
@@ -279,6 +341,11 @@ inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, s
             }
             estX += bestDx;
             estY += bestDy;
+            if (li == 0) {
+                bestCost0 = bestCost;
+                windowPixels0 = static_cast<long long>((region.y1 - region.y0) *
+                                                       (region.x1 - region.x0));
+            }
 
             // SUB-PIXEL, level 0 only, four extra window scores. The integer floor
             // is 0.408 px and this is the only thing that addresses it.
@@ -299,7 +366,22 @@ inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, s
         }
         nextPts[p].x = prevPts[p].x + static_cast<float>(static_cast<double>(estX) + subX);
         nextPts[p].y = prevPts[p].y + static_cast<float>(static_cast<double>(estY) + subY);
+        if (err != nullptr) {
+            err[p] = static_cast<float>(static_cast<double>(bestCost0) /
+                                        static_cast<double>(windowPixels0));
+        }
     }
+}
+
+/// @brief `calcOpticalFlowBlockMatch` without the per-point cost. **API TIER 3.**
+/// @note The original signature, kept: the same operation with `err` null.
+template <typename WordType>
+inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, size_t levelCount,
+                                      const Point2f* prevPts, Point2f* nextPts, uint8_t* status,
+                                      size_t pointCount,
+                                      const BlockMatchParams& params = BlockMatchParams()) {
+    calcOpticalFlowBlockMatch<WordType>(levels, levelCount, prevPts, nextPts, status, nullptr,
+                                        pointCount, params);
 }
 
 } // inline namespace BINCV_ABI_NAMESPACE

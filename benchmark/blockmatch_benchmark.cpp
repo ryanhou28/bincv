@@ -136,10 +136,34 @@ int main() {
         };
     };
 
+    // Seeded: a search on level 0 alone, centered on a guess in nextPts, with the
+    // per-point cost out -- the form a caller uses to find a point again near where
+    // a prediction puts it. The guess is the true shift plus (2, -1), inside every
+    // radius timed.
+    std::vector<Point2f> guess(pts.size());
+    std::vector<float> err(pts.size());
+    auto seededTrack = [&](int radius, int win) {
+        return [&, radius, win](int) {
+            for (size_t i = 0; i < pts.size(); ++i)
+                guess[i] = Point2f{pts[i].x + 3.0f, pts[i].y - 1.0f};
+            bincv::BlockMatchParams p;
+            p.searchRadius = radius;
+            p.winWidth = win;
+            p.winHeight = win;
+            p.subPixel = true;
+            p.useInitialFlow = true;
+            bincv::calcOpticalFlowBlockMatch<W>(fr.bmLevels.data(), 1, pts.data(), guess.data(),
+                                               status.data(), err.data(), pts.size(), p);
+        };
+    };
+
     std::vector<measure::Bench> track = {
         {"(b) LK", lkTrack},
         {"(a) block R=2", blockTrack(2)},
         {"(a) block R=4", blockTrack(4)},
+        {"(a) seeded, level 0, R=4, 15x15, err", seededTrack(4, 15)},
+        {"(a) seeded, level 0, R=8, 15x15, err", seededTrack(8, 15)},
+        {"(a) seeded, level 0, R=4, 31x31, err", seededTrack(4, 31)},
     };
     std::vector<measure::Bench> build = {
         {"(b) build: pyrDown + 2 derivative ladders", [&](int) { fr.buildBlock(); fr.buildLK(); }},

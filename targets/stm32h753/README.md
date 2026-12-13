@@ -43,6 +43,7 @@ changes, and one image compiling every kernel would age every figure on every ed
 | `bincv_m7_stereo` | `STEREO` | sparse stereo by stage, its arms off and on (section 5) |
 | `bincv_m7_essential` | `ESSENTIAL`, `ESSENTIALDUMP` | the five-point RANSAC, scoring both ways; the models and masks in full (section 6) |
 | `bincv_m7_subpix` | `SUBPIX`, `SUBPIXDUMP` | `cornerSubPix`; the points in full (section 7) |
+| `bincv_m7_blockmatch` | `BLOCKMATCH` | block matching seeded from a guess, a point's cost on level 0 (section 13) |
 | `bincv_m7_lkstages` | `TRACK` | diagnostic only, never a published figure: `track` by stage |
 
 `m7_reference` (a host benchmark) prints what the `*DUMP` commands print, from the same
@@ -136,6 +137,9 @@ its sensitivity to the bus.)
 11. **The sensor stage toward 1.5 ms a camera**, in the shape a camera's band interrupt
     hands it over: profiled by pass and by placement, and the forms that try to close the
     gap.
+12. **A stereo rig with one camera binned on its sensor**: the three-stage band interrupt.
+13. **Block matching from a guess**: what one point costs on level 0, seeded, with its
+    window cost out, at the windows and radii a caller re-finding a lost track uses.
 
 All at 480 MHz, from the logs named under each table. Every launch returned the same cycle
 count to within 0.02%: this core has no frequency scaling, no other process and no OS, so
@@ -1917,3 +1921,70 @@ that bins its right camera on its sensor frees almost none of the band interrupt
 right camera's quarter-size stage is cheap, but binning the left camera's rows for it costs
 nearly as much as the stage it replaces. binVIO's real-time model, scaled from its own
 measured interrupt, predicts the same drops as two full cameras (4.90% against 5.17%).
+
+## 13. Block matching from a guess
+
+`calcOpticalFlowBlockMatch` can center each point's search on a guess in `nextPts`
+(`BlockMatchParams::useInitialFlow`) and report each point's best window cost (`err`, the
+fraction of the window's pixels that differ at the integer minimum). The use it was written
+for is a VIO frontend on a slow camera finding a track again near where its motion
+prediction puts it, after the LK tracker lost it or RANSAC rejected it: a search of a few
+pixels around the prediction on level 0, gated on the cost. Off, the operation is what it
+was: 576,000 point results (four word types, 96 parameter sets, five scenes) are
+bit-identical to the kernel before the change, and `test_blockmatch` holds the four call
+forms to one another.
+
+**Terms.** *Level 0* is the full-resolution frame; the seeded arms search it alone, so a
+point costs `(2R+1)² + 4` window scores (the four are the sub-pixel fit). *A point's cost* is
+the call's cycles over the scene's 170 points. The scene (`benchmark/blockmatch_scene.hpp`)
+is a random 752×480 frame, one pixel in eight set, and the same frame shifted by (5, −3);
+each arm's guess is 2 px right and 1 px up of the truth. A window score's cost depends on
+the window and where it falls against the word grid, not on the bits, so a random frame
+times what an edge frame would.
+
+### The rules, written before measuring
+
+1. **Exact, or there is no figure.** On the board, every seeded arm finds all 170 points
+   within half a pixel of the true shift at zero cost (`exact=170`), the unseeded arm (radius
+   4 from the old position, which cannot reach a 5 px shift) finds none, and the digest of
+   every arm's points, costs and statuses equals `m7_reference blockmatch`'s from the host.
+2. **What a point costs, descriptive.** Cycles a point and microseconds at 480 MHz, median of
+   5 calls, for each window and radius; reported with the scene's limits above. No decision
+   rests on it here: the caller that asked for the operation prices it inside its own frame.
+3. **The guess costs nothing.** The seeded arm at radius 4, window 31 against the unseeded
+   one at the same radius and window: within 1% (the band section 9 uses), since the two
+   score the same number of windows and differ only in where they start.
+
+### Results
+
+`docs/reports/logs/m7-blockmatch-cortex-m7-launches.log`: three launches of
+`bincv_m7_blockmatch` (`BLOCKMATCH STACK`) on the NUCLEO-H753ZI at 480 MHz, binCV 988e545.
+Every launch printed the same cycles to the cycle, so the table is any one of them.
+
+| arm | radius | window | exact | cycles a point | µs a point at 480 MHz |
+|---|---|---|---|---|---|
+| seeded | 2 | 15 | 170 | 53,250 | 110.9 |
+| seeded | 4 | 15 | 170 | 144,360 | 300.8 |
+| seeded | 6 | 15 | 170 | 287,462 | 598.9 |
+| seeded | 8 | 15 | 170 | 479,723 | 999.4 |
+| seeded | 2 | 31 | 170 | 137,308 | 286.1 |
+| seeded | 4 | 31 | 170 | 377,913 | 787.3 |
+| seeded | 6 | 31 | 170 | 755,921 | 1,574.8 |
+| seeded | 8 | 31 | 170 | 1,262,056 | 2,629.3 |
+| unseeded | 4 | 31 | 0 | 372,747 | 776.6 |
+
+1. **Exact: passes.** Every seeded arm `exact=170`, the unseeded arm none, and the digest is
+   `7246ba8b` on the board and from `m7_reference blockmatch` on the host. Stack: 936 bytes.
+2. **Cost, descriptive.** A point is `(2R+1)² + 5` window scores (the Terms above say 4; the
+   sub-pixel fit scores the minimum once more), at 1,640 to 1,840 cycles a score at window 15
+   and 4,310 to 4,740 at window 31, the larger radii cheaper a score. At radius 4 and window 15
+   that is 0.30 ms a point: ten points a frame are 3 ms.
+3. **The guess costs nothing: fails.** The seeded arm at radius 4, window 31 costs 377,913
+   cycles a point against the unseeded arm's 372,747: +1.39%, outside the 1% band. Both score
+   86 windows, and the rule assumed only where they start differs. Where they start is what
+   differs: the seeded search's offsets are 3 to 11 px right of the previous position and the
+   unseeded one's −4 to 4, so their windows meet the word grid at different bit offsets, and
+   the Terms above already say a window score's cost depends on that. The guess's own work
+   (one subtraction and one rounding a point) is a few dozen cycles of the 5,166. The rule is
+   reported as failed; a rule that compared the two at the same offsets would have been the
+   right one to write.
