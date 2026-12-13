@@ -104,6 +104,12 @@ target_compile_definitions(bincv_m7_lkstages PRIVATE BINCV_LK_STAGE_TIMING
 add_executable(bincv_m7_sensor startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_sensor.cpp)
 bincv_m7_image(bincv_m7_sensor)
 
+# The sensor stage as a camera's band interrupt runs it: two cameras line by line in
+# 16-row bands, cold in the cache as a DMA leaves them; forms, placements, the profile.
+add_executable(bincv_m7_sensorband startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_sensorband.cpp)
+bincv_m7_image(bincv_m7_sensorband)
+target_compile_definitions(bincv_m7_sensorband PRIVATE BINCV_SENSOR_ASM=1)
+
 # The sensor stage at half size: resizeAreaHalf's arms, the fused stream against a
 # caller's own staging, and the stage at 188 and 94 wide.
 add_executable(bincv_m7_areahalf startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_areahalf.cpp)
