@@ -134,8 +134,12 @@ inline void checkLevelPlanes(const LKLevelOnDemandImpl<N, WordType>& lv) {
 /// window's columns may differ from the stored plane's, where nothing reads it: every
 /// consumer of a staged sign ANDs it with the staged magnitude, which is masked to the
 /// window.
+/// @note Out of line by request; it runs once a point and level. Inlined into the
+/// `Double` form's `trackOnePoint`, as the compiler does where that is its only caller
+/// (no narrow forms), the form's tracking measured 1.2% slower on the Cortex-M7, and the
+/// image 2.2 KB larger.
 template <size_t N, typename WordType>
-inline bool stageWindow(const LKLevelOnDemandImpl<N, WordType>& lv,
+BINCV_LK_NOINLINE inline bool stageWindow(const LKLevelOnDemandImpl<N, WordType>& lv,
                         const RegionWords<WordType>& r, StagedWindow<N, WordType>& s) {
     constexpr size_t kBits = bitsPerWord<WordType>();
     const size_t width = r.x1 - r.x0;

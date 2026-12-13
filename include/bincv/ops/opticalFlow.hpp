@@ -318,13 +318,6 @@
 #define BINCV_LK_ALWAYS_INLINE inline
 #define BINCV_LK_NOINLINE
 #endif
-// The same for the Double form's floors (`floorToIntegerInline`), except where CUDA
-// compiles them for the device as well.
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-#define BINCV_LK_FLOOR_INLINE __attribute__((always_inline)) inline
-#else
-#define BINCV_LK_FLOOR_INLINE inline
-#endif
 
 // The window-count arms: selected by default where a population count is software,
 // which the compiler knows -- M-profile Arm, and RISC-V without Zbb.
@@ -1027,13 +1020,8 @@ BINCV_HOST_DEVICE inline double exactToDouble(long long v) {
 /// @brief `long long(floor(v))`, likewise. **INTERNAL.** An integral `floor` inside the
 /// 32-bit range converts to the same integer either way; anything else, a NaN included,
 /// takes the 64-bit conversion it always took.
-/// @note Inlined by request, where the Double form's iteration loop floors the estimate
-/// and the tap offset. With the narrow forms compiled in, the compiler kept the floor out
-/// of line for its extra callers: a call where there had been a few instructions, twice
-/// an iteration. Only that loop asks: inlined everywhere, it was 4.6 KB more of an image
-/// that tracks four level types in three forms with software floating point.
 template <typename Real>
-BINCV_HOST_DEVICE BINCV_LK_FLOOR_INLINE long long floorToIntegerInline(Real v) {
+BINCV_HOST_DEVICE inline long long floorToInteger(Real v) {
     const Real f = std::floor(v);
 #if BINCV_LK_NARROW_CONVERT
     if (lkNarrowConvertEnabled() && f >= static_cast<Real>(-2147483648.0) &&
@@ -1041,12 +1029,6 @@ BINCV_HOST_DEVICE BINCV_LK_FLOOR_INLINE long long floorToIntegerInline(Real v) {
         return static_cast<int32_t>(f);
 #endif
     return static_cast<long long>(f);
-}
-
-/// @brief `floorToIntegerInline`, inlined where the compiler chooses.
-template <typename Real>
-BINCV_HOST_DEVICE inline long long floorToInteger(Real v) {
-    return floorToIntegerInline(v);
 }
 
 /// @brief The five integer sums one gradient component's residual needs.
@@ -2043,6 +2025,22 @@ inline void alignedResidualSumsImpl(const LKLevelN<N, WordType>& lv,
     }
 }
 
+/// @brief `alignedResidualSums` for a window known to be staged (an on-demand level's).
+/// **INTERNAL.** Kept out of line, as `alignedResidualSums` is wherever the tracker calls
+/// it: it is the popcount arm, which the window-count default does not run. Inlined
+/// into the `Double` form's `trackOnePoint`, its only caller where the narrow forms are
+/// not compiled, it made that form's tracking 2.8% slower on the Cortex-M7 although it
+/// never executed there.
+template <size_t N, typename WordType, bool UseNeon>
+BINCV_LK_NOINLINE inline void alignedResidualSumsStaged(
+    const LKLevelN<N, WordType>& lv, const RegionWords<WordType>& r, long long tapX,
+    long long tapY, TapSums& sumsX, TapSums& sumsY, const StagedWindow<N, WordType>* staged,
+    TapCache<N, WordType>* taps) {
+    if (r.x1 == r.x0) return;
+    alignedResidualSumsImpl<N, WordType, UseNeon, true>(lv, r, tapX, tapY, sumsX, sumsY, staged,
+                                                        taps);
+}
+
 template <size_t N, typename WordType, bool UseNeon>
 inline void alignedResidualSums(const LKLevelN<N, WordType>& lv, const RegionWords<WordType>& r,
                                 long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
@@ -2494,8 +2492,8 @@ BINCV_LK_ALWAYS_INLINE void residualSums(const LKLevelN<N, WordType>& lv,
         }
 #endif
         if constexpr (AlwaysStaged) {
-            alignedResidualSumsImpl<N, WordType, UseNeon, true>(lv, r, tapX, tapY, sumsX, sumsY,
-                                                                staged, taps);
+            alignedResidualSumsStaged<N, WordType, UseNeon>(lv, r, tapX, tapY, sumsX, sumsY,
+                                                            staged, taps);
         } else {
             alignedResidualSums<N, WordType, UseNeon>(lv, r, tapX, tapY, sumsX, sumsY, staged,
                                                       taps);
@@ -3278,8 +3276,8 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
                 if (tr.counts != nullptr) ++tr.counts[li * tr.pointCount + p];
             }
     #endif
-            const long long originX = floorToIntegerInline(nextX);
-            const long long originY = floorToIntegerInline(nextY);
+            const long long originX = floorToLL(nextX);
+            const long long originY = floorToLL(nextY);
 
             // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
             if (originX < -static_cast<long long>(c.winW) || originX >= levelWidth ||
@@ -3307,8 +3305,8 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
             // twice that error to the next one down.
             const double offX = static_cast<double>(nextX) - static_cast<double>(prevX);
             const double offY = static_cast<double>(nextY) - static_cast<double>(prevY);
-            const long long tapX = floorToIntegerInline(offX);
-            const long long tapY = floorToIntegerInline(offY);
+            const long long tapX = floorToInteger(offX);
+            const long long tapY = floorToInteger(offY);
             const double fx = offX - exactToDouble(tapX);
             const double fy = offY - exactToDouble(tapY);
             const double w00 = (1.0 - fx) * (1.0 - fy);
