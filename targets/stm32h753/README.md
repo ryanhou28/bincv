@@ -1909,3 +1909,153 @@ word with no compute (the *read floor*), warm and polluted variants, and each pl
    core's two instructions a cycle, and (c) what the caller would get, from its own
    real-time model (binVIO's `rtsim.py` on the runs its stage cost was measured with) at
    those camera costs.
+
+### What it measured
+
+**Summary.** The best form reaches **2,367,737 cycles a camera a frame (4.93 ms)**:
+the median by hand-written assembly with the stream's scratch in DTCM. That is 3.3× the
+720,000 asked, so by rule 5 the result is partial. No default changed. The one form faster
+than the C arms is assembly, which rule 4 keeps opt-in, and the C forms tried (the median's
+difference form, an edge loop by hand) were slower and are dropped. The stage is bound by
+its instructions, not by memory: a cold band costs 1.5% over a hot one, pollution between
+bands costs nothing, and reading the band alone takes a tenth of the stage. The medians take
+about a third of the stage and the edge rows the rest. At the fewest instructions found for
+the two passes, the core's two instructions a cycle put the stage at no less than about
+1.64 million cycles a camera, and its one SIMD instruction a cycle at no less than about
+0.77 million even for an edge test that was not built. In binVIO's real-time model, the best
+form would drop 4.70% of frames instead of 5.73%: full-resolution stereo at 20 Hz still
+does not keep up.
+
+All figures below are `BAND`, cycles a camera a frame (median of 5 frames, left camera; the
+right camera's stream is within 0.7%), 752x480 in 30 bands of 16 rows
+([log](../../docs/reports/logs/m7-sensorband-cortex-m7-launches.log), three launches, head
+`5482b5f`). The forms that were dropped were timed in sitting 4 of `9efc4e7`, the commit that
+still holds them; their figures are quoted from that sitting and have no log.
+
+**Rule 1, exactness.** Every form, at every placement, computed the portable arms' bits over
+both whole frames (0 words differ), in every sitting and in every launch of the log.
+`SENSOR` matches at 0 differences on the head's `bincv_m7_sensor`
+([log](../../docs/reports/logs/m7-sensor-head-cortex-m7-launches.log); section 4's figures
+stay with their own log), whose code is byte-identical to the base's: the median assembly is
+compiled only where `BINCV_SENSOR_ASM` is defined, and only this bench defines it. The host suites, the DSP emulation suite
+included, and `verify_cortex_m.sh` are green. The host cannot run the assembly; the C
+identity it is built on, `med3WordDiff`, is tested on the host for every triple of byte
+values, and the loop itself only on this board.
+
+**1. The profile.** The default C arms (the DSP arms, the median's `sel` form):
+
+| pass or case | cycles | against the stream, cold |
+|---|---|---|
+| the stream, scratch in AXI SRAM, band cold (**the rule's case**) | 2,533,746 | |
+| the same, band hot (read just before the push) | 2,496,970 | −1.45% |
+| the same, band cold, 32 KB read between bands | 2,534,569 | +0.03% |
+| the stream, scratch in DTCM | 2,498,192 | −1.40% |
+| the stream, scratch in D2 SRAM | 2,543,005 | +0.37% |
+| the medians alone, band cold | 933,217 | 37% of it |
+| the edge rows alone, medians in the cache | 1,473,301 | 58% of it |
+| reading the band, word by word, cold | 258,031 | 10% of it |
+| the same, with a `pld` two cache lines ahead | 173,548 | |
+| the portable arms (no DSP instructions) | 12,736,781 | 5.0× |
+
+The medians and the edge rows alone add up to about the stream; the rest is the stream's
+bookkeeping. Where the band is in the cache barely matters, and where the scratch is matters
+little: DTCM saves 1.4%, and D2 SRAM, which the core reaches over a slower bus, costs
+0.4%. A `pld` ahead of the reads cuts the read floor by a third on the left camera (a tenth on
+the right), but
+the read floor is a tenth of the stage, so prefetching could save at most about
+84,000 cycles, under 4%, and was not built into the stream. The camera's DMA cannot write
+DTCM on this part (only the MDMA reaches it), so the band stays in AXI SRAM.
+
+**2. The forms tried.**
+
+| form | stream, AXI, cold | stream, DTCM, cold | medians alone, cold | edge rows alone | rule 2 |
+|---|---|---|---|---|---|
+| the C arms (default) | 2,533,746 | 2,498,192 | 933,217 | 1,473,301 | |
+| the median by assembly | **2,407,911** | **2,367,737** | 801,405 | 1,473,082 | −5.0%; opt-in (rule 4) |
+| *sitting 4, `9efc4e7`:* the C arms | 2,573,069 | 2,535,530 | 976,520 | 1,478,786 | |
+| the median's difference form, C | 2,605,013 | 2,563,447 | 1,009,117 | 1,478,528 | +1.2%; dropped |
+| the median by assembly | 2,427,364 | 2,388,101 | 846,801 | 1,478,768 | −5.7% |
+| the edge by assembly | 2,812,238 | 2,755,922 | 976,515 | 1,708,223 | +9.3%; dropped |
+| the median and the edge by assembly | 2,675,903 | 2,622,281 | 846,980 | 1,708,368 | +4.0%; dropped |
+
+The same C arms timed 1.5% faster in the log's image than in sitting 4's, whose median and
+edge row functions also carried the dropped forms' switches (its medians alone were 4.6%
+slower). Each sitting's forms are compared with that sitting's C arms.
+
+- **The median's difference form** computes the same median from three saturating
+  differences and four plain adds (`d = uqsub8(a, b)` makes `a - d` the minimum and `b + d`
+  the maximum, with no lane carrying). That is three DSP instructions a word instead of the
+  `sel` form's seven, and the M7 issues one DSP instruction a cycle beside one plain one. In
+  C it was 3.3% slower on the medians: GCC kept each word's chain together, and on this core a
+  saturating subtract's result is ready only two cycles later.
+- **The median by assembly** uses the same identities, two words a step, ordered by hand so
+  that each `uqsub8`'s result is read two instructions later and each DSP instruction has a
+  plain one beside it: 13 instructions for four pixels. It takes the medians from
+  933,217 to 801,405 cycles (−14.1%) and the stream −5.0%. Its gate sends rows
+  with no row above to the C arm, and the medians of such rows time 831,891 with the
+  switch off and 831,891 with it on. It costs 300 bytes of flash and no stack or
+  scratch.
+- **The edge by assembly** made 32 pixels a step in two phases (the vertical difference
+  first, then the horizontal) to keep the twelve registers it needs. It came out 15.5% slower
+  than GCC's code for the C arm. Each phase is a chain of dependent instructions, and the
+  core's measured pairing rules (below) leave many of them unpaired. Writing it again around
+  those rules is listed under what is left.
+- **Placement.** DTCM scratch saves 1.4% with the C arms and 1.7% with the median by
+  assembly (1.5–2.0% for every form in sitting 4); the scratch is 3,008 bytes whichever bank
+  holds it. It is an option for the caller, which owns the buffer.
+
+**3. What the core pairs.** Timed by the bench's `MICRO` command in sitting 4 (no log
+kept), in blocks of 32 instructions: a DSP SIMD instruction issues once a cycle and pairs
+with a plain ALU instruction, a load, a store or a multiply, but never with another DSP
+instruction. A `uqsub8` whose result is read by the very next instruction stalls it, because
+the result arrives two cycles after issue. `ldrd` and `strd` do not pair
+with DSP instructions. Two loads pair only within one doubleword or two adjacent ones. A `sel`
+whose result feeds the next `orr`, and a load whose result feeds a shifted `orr`, stall.
+
+**4. The floor (rule 5).** The ask, 720,000 cycles, is 8.0 cycles for each 4 pixels of a
+camera (90,240 groups of 4 a frame).
+- **(a) The read floor.** Reading the band alone takes 258,031 cycles cold, and
+  173,548 with a `pld` ahead: from a quarter to over a third of the ask, before anything
+  is computed.
+- **(b) Instructions per 4 pixels against two a cycle.** The median by assembly is 13
+  instructions for 4 pixels, 3 of them DSP. GCC's edge loop is 187 instructions for 32
+  pixels, 23.4 for 4, of which 8.5 are DSP. That is 36.4 for 4 pixels, which at the core's two
+  a cycle is at least 18.2 cycles: **at least 1.64 million cycles a camera (3.4 ms) for these
+  formulations**, before the stream's bookkeeping. They ran at about 1.45 instructions a
+  cycle. Counting only DSP instructions, which issue once a cycle, gives 11.5 cycles for 4
+  pixels, 1.04 million. An edge test written with fewer DSP instructions, which was not
+  built, could bring the edge to about 5.5 (add the threshold to each median row once with
+  `uqadd8`, test the four differences with one `uqsub8` each, and pack the bits with one
+  `uqadd8` and a multiply). That makes 8.5 DSP cycles for 4 pixels, 767,000 cycles, still
+  over the ask, with no loads, shifts or stores counted. With the core's measured pairing,
+  this argument puts 1.5 ms out of reach of word-parallel code on this core.
+- **(c) What the caller would get.** binVIO's real-time model (`tools/embedded/rtsim.py`), on
+  the eleven real-time runs it used for this question (`--cut 3.42`, two cameras, a 15 ms
+  readout), reproduces the caller's own measurement at 5.56 ms a camera (5.73% of frames
+  dropped, p95 116.3 ms). The caller ran the C arms, so each form's cost in the caller is
+  5.56 ms scaled by its cycles over the C arms' here; that assumes the interrupt's own
+  overhead scales with the stage, which overstates the gain slightly:
+
+| a camera's stage | cycles (`BAND`) | in the caller, ms | dropped | worst run | p95 ms |
+|---|---|---|---|---|---|
+| the C arms, AXI scratch (as the caller measured) | 2,533,746 | 5.56 | 5.73% | 2 | 116.3 |
+| the median by assembly, AXI scratch | 2,407,911 | 5.28 | 4.90% | 2 | 115.3 |
+| the median by assembly, DTCM scratch | 2,367,737 | 5.20 | 4.70% | 2 | 114.9 |
+| the instruction floor of (b) | 1,640,000 | 3.60 | 1.23% | 2 | 98.6 |
+| the ask | 720,000 | 1.5 | 0.19% | 1 | 80.8 |
+
+Even the instruction floor of (b) drops 1.23% of frames, with runs that drop two in a row.
+At the ask, the model's worst run drops one frame in a row; above about 1.5 ms, `mh-02`
+drops two in a row.
+
+**What is left.**
+- An edge loop written around the pairing rules in section 3, perhaps with the threshold
+  added to the median rows as they are made: at most about a third off the edge rows, by the
+  instruction counts in (b), which would bring the stage to about 1.9 million cycles (4 ms),
+  still well short of the ask.
+- Promoting the median assembly is the owner's call (rule 4): 5.0% off the stream (5.7% in
+  sitting 4), 26 hand-scheduled instructions that only this board can check.
+- The ask needs about 3.5× less work than the C arms do, which no change to the loops in this
+  section can give. Ways around it: fewer pixels (a 376-wide binned camera costs 1.70 ms, the
+  caller's own measurement), a part with a vector unit, or doing the median and edge test
+  outside the core.
