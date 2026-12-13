@@ -314,4 +314,28 @@ BINCV_TEST(MedianEdgeStream, ScratchIsTheNeighbourhood) {
                 4 * 34);
 }
 
+#if defined(BINCV_MEDIAN_DSP)
+BINCV_TEST(MedianEdgeStream, DifferenceFormMedianIsExhaustivelyTheMedian) {
+    // med3WordDiff, which the M7's assembly median takes its identities from and
+    // finishes a row with, against the median of three by sorting, for every triple
+    // of byte values: each word carries four of them, one a lane.
+    size_t bad = 0;
+    for (uint32_t a = 0; a < 256; ++a) {
+        for (uint32_t b = 0; b < 256; ++b) {
+            for (uint32_t c = 0; c < 256; c += 4) {
+                const uint32_t va = a * 0x01010101u, vb = b * 0x01010101u;
+                const uint32_t vc = c | (c + 1) << 8 | (c + 2) << 16 | (c + 3) << 24;
+                const uint32_t m = impl::med3WordDiff(va, vb, vc);
+                for (uint32_t k = 0; k < 4; ++k) {
+                    const uint32_t x = c + k;
+                    const uint32_t want = std::max(std::min(a, b), std::min(std::max(a, b), x));
+                    bad += ((m >> (8 * k)) & 0xFFu) != want;
+                }
+            }
+        }
+    }
+    BINCV_CHECK(bad == 0);
+}
+#endif
+
 BINCV_TEST_MAIN("test_median_edge_stream")

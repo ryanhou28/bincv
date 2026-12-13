@@ -128,22 +128,16 @@ uint8_t* arrive(size_t k, Cache c) {
 
 struct Form {
     const char* name;
-    bool simd;     // the DSP arms at all
-    bool medDiff;  // the median's difference form
-    bool medAsm;   // the median's assembly loop
-    bool edgeAsm;  // the edge's assembly loop
+    bool simd;    // the DSP arms at all
+    bool medAsm;  // the median's assembly loop
 };
 
 void setForm(const Form& f) {
 #if defined(BINCV_EDGE_DSP)
     bincv::impl::edgeSimdEnabled() = f.simd;
 #endif
-#if defined(BINCV_EDGE_ASM)
-    bincv::impl::edgeAsmEnabled() = f.edgeAsm;
-#endif
 #if defined(BINCV_MEDIAN_DSP)
     bincv::impl::medianSimdEnabled() = f.simd;
-    bincv::impl::medianDiffFormEnabled() = f.medDiff;
 #endif
 #if defined(BINCV_MEDIAN_ASM)
     bincv::impl::medianAsmEnabled() = f.medAsm;
@@ -151,13 +145,10 @@ void setForm(const Form& f) {
     (void)f;
 }
 
-const Form kPortable{"portable arms", false, false, false, false};
-const Form kSel{"DSP arms, median sel form", true, false, false, false};
-const Form kDiff{"DSP arms, median difference form", true, true, false, false};
-const Form kMedAsm{"median assembly, edge C", true, false, true, false};
-const Form kEdgeAsm{"median sel form, edge assembly", true, false, false, true};
-const Form kBothAsm{"median and edge assembly", true, false, true, true};
-const Form* const kForms[] = {&kSel, &kDiff, &kMedAsm, &kEdgeAsm, &kBothAsm};
+const Form kPortable{"portable arms", false, false};
+const Form kSel{"DSP arms (the default)", true, false};
+const Form kMedAsm{"DSP arms, median assembly", true, true};
+const Form* const kForms[] = {&kSel, &kMedAsm};
 
 /// One frame of both cameras through two streams with scratch at `scr`; cycles a camera
 /// in `cyc`.
@@ -189,8 +180,9 @@ void streamFrame(uint8_t (*scr)[kScratch], uint32_t (*bits)[kFrameWords], Cache 
 
 /// The medians alone, as the stream makes them, into `g_med`: cycles a camera a frame.
 /// Band k's rows 16k .. 16k + 15; row 16k's sample above is the band before's last row,
-/// held as the stream holds it (the copy untimed here).
-void medianFrame(Cache c, uint32_t cyc[2]) {
+/// held as the stream holds it (the copy untimed here). With `noAbove`, every row is
+/// taken as having no row above, which the median assembly's gate sends to the C arm.
+void medianFrame(Cache c, bool noAbove, uint32_t cyc[2]) {
     cyc[0] = cyc[1] = 0;
     for (size_t k = 0; k < kBands; ++k) {
         const uint8_t* slot = arrive(k, c);
@@ -200,7 +192,8 @@ void medianFrame(Cache c, uint32_t cyc[2]) {
             const uint32_t t0 = boardCycles();
             for (size_t r = 0; r < kBand; ++r) {
                 const uint8_t* above =
-                    r > 0 ? rows + (r - 1) * kLine : (k > 0 ? g_held[cam] : nullptr);
+                    noAbove ? nullptr
+                            : (r > 0 ? rows + (r - 1) * kLine : (k > 0 ? g_held[cam] : nullptr));
                 const uint8_t* here = rows + r * kLine;
                 const uint8_t* pr[3] = {above, here, here};
                 bincv::impl::medianRow<3, uint8_t>(pr, kW, g_med[cam] + (r + 2) * kW,
@@ -502,15 +495,17 @@ void cmdBand(const char*) {
                 streamFrame(g_scrD2, g_bits, Cache::Cold, r);
             });
         }
-        timed("medians alone, cold", [](uint32_t* r) { medianFrame(Cache::Cold, r); });
-        timed("medians alone, hot", [](uint32_t* r) { medianFrame(Cache::Hot, r); });
+        timed("medians alone, cold", [](uint32_t* r) { medianFrame(Cache::Cold, false, r); });
+        timed("medians alone, hot", [](uint32_t* r) { medianFrame(Cache::Hot, false, r); });
+        timed("medians alone, hot, no row above (the assembly's gate excludes it)",
+              [](uint32_t* r) { medianFrame(Cache::Hot, true, r); });
         timed("edge rows alone, warm", [](uint32_t* r) { edgeFrame(r); });
     }
     boardPuts(" the read floor:\n");
     timed("read, cold", [](uint32_t* r) { readFrame(Cache::Cold, false, r); });
     timed("read, cold, pld two lines ahead", [](uint32_t* r) { readFrame(Cache::Cold, true, r); });
     timed("read, warm", [](uint32_t* r) { readFrame(Cache::Warm, false, r); });
-    setForm(kDiff);
+    setForm(kSel);
     boardPuts("OK\n");
 }
 
