@@ -444,6 +444,10 @@ inline cudaError_t stereoMatchRectified(
 /// @note `searchRadius <= kMaxBlockMatchRadius` and
 /// `levelCount <= kMaxBlockMatchLevels` are ASSERTED and, outside Debug,
 /// REFUSED with `cudaErrorInvalidValue` rather than truncated.
+/// @note `BlockMatchParams::useInitialFlow` is the host's alone. The device searches
+/// from `dPrevPts`, so a call that sets it is ASSERTED against and REFUSED with
+/// `cudaErrorInvalidValue` rather than answered from the wrong center; the host's
+/// per-point cost (`err`) has no device form either.
 inline cudaError_t calcOpticalFlowBlockMatch(
     const DeviceBlockMatchLevel* levels, size_t levelCount, const Point2f* dPrevPts,
     Point2f* dNextPts, uint8_t* dStatus, size_t pointCount, void* dScratch,

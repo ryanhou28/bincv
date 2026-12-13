@@ -1060,8 +1060,11 @@ cudaError_t blockMatchImpl(const DeviceBlockMatchLevel* levels, size_t levelCoun
     BINCV_ASSERT(pointCount <= kDeviceMaxKeypoints,
                  "cuda blockMatch: pointCount outside the device's uint32 keypoint domain");
     BINCV_ASSERT(levelCount == 0 || levels != nullptr, "cuda blockMatch: levels must be non-null");
+    BINCV_ASSERT(!params.useInitialFlow,
+                 "cuda blockMatch: useInitialFlow is host-only; the device searches from prevPts");
     if (dPrevPts == nullptr || dNextPts == nullptr || dStatus == nullptr)
         return cudaErrorInvalidValue;
+    if (params.useInitialFlow) return cudaErrorInvalidValue;
     if (params.winWidth <= 2 || params.winHeight <= 2 || params.searchRadius < 1 ||
         params.searchRadius > kMaxBlockMatchRadius || levelCount > kMaxBlockMatchLevels ||
         pointCount > kDeviceMaxKeypoints)
