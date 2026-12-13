@@ -357,9 +357,6 @@ inline void medianRowAlignedAsm(const uint8_t* __restrict a, const uint8_t* __re
 #endif
 #endif
 
-/// @brief One pixel by the scalar rule, border included. **INTERNAL.**
-/// @note The vector sweep covers the interior and calls this for everything else, so
-/// the out-of-range-reads-as-zero rule stays written down exactly once.
 /// @brief The pattern's horizontal reach: every `x` in `[lo, hi)` has all its samples
 /// inside a row of `width`. **INTERNAL.** Empty when the row is narrower than the
 /// pattern.
@@ -448,7 +445,9 @@ inline void medianRow(const SrcT* const (&rows)[K], size_t width, SrcT* out,
     for (size_t k = 0; k < K; ++k) allRows = allRows && rows[k] != nullptr;
     if (!allRows) lo = hi = width;  // no interior: every pixel takes the checked path
 
-    // The checked sample: the border rule, in one place.
+    // The checked sample: the border rule, in one place. The interior loops below
+    // cover [lo, hi) and every other pixel comes here, so the out-of-range-reads-as-
+    // zero rule is written down exactly once.
     const auto checked = [&](size_t x) {
         SrcT v[K];
         for (size_t k = 0; k < K; ++k) {
