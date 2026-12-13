@@ -237,7 +237,8 @@ set(BINCV_CORE_TESTS test_binMat test_quantMat test_storage test_error test_erro
                      test_pyramid test_derivative test_covariance test_corner
                      test_opticalflow test_pack test_sequence test_edge test_median_wide
                      test_median_edge_stream test_resize_area_half
-                     test_area_half_median_edge_stream test_descriptor test_fast
+                     test_area_half_median_edge_stream test_sensor_bin_half
+                     test_descriptor test_fast
                      test_subpix test_view_narrow test_occupancy test_simd test_ransac test_essential
                      test_essential_known_rotation
                      test_orientation test_stereo test_census test_dense_disparity
@@ -282,7 +283,7 @@ endforeach()
 # DSP arms, aligned rows included, are held to the same oracles as every other arm, on
 # x86-64 and aarch64 alike. A test-only define, never a build to ship.
 set(BINCV_DSP_TESTS test_edge test_median_wide test_median_edge_stream test_resize_area_half
-                     test_area_half_median_edge_stream)
+                     test_area_half_median_edge_stream test_sensor_bin_half)
 foreach(TEST_NAME ${BINCV_DSP_TESTS})
     bincv_add_test_target(${TEST_NAME}_dsp ${TEST_NAME}.cpp)
     target_compile_definitions(${TEST_NAME}_dsp PRIVATE BINCV_EMULATE_DSP=1)

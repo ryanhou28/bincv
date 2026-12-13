@@ -927,7 +927,8 @@ opencv	test_edge	31	0
 opencv	test_median_wide	6	0
 opencv	test_median_edge_stream	590	0
 opencv	test_resize_area_half	846	0
-opencv	test_area_half_median_edge_stream	464	0
+opencv	test_area_half_median_edge_stream	751	0
+opencv	test_sensor_bin_half	453	0
 opencv	test_descriptor	116	0
 opencv	test_fast	39	0
 opencv	test_subpix	1385	0
@@ -947,7 +948,8 @@ opencv	test_edge_dsp	31	0
 opencv	test_median_wide_dsp	6	0
 opencv	test_median_edge_stream_dsp	591	0
 opencv	test_resize_area_half_dsp	846	0
-opencv	test_area_half_median_edge_stream_dsp	464	0
+opencv	test_area_half_median_edge_stream_dsp	751	0
+opencv	test_sensor_bin_half_dsp	453	0
 opencv	test_harness	8	0
 opencv	test_opencv_interop	169	0
 opencv	test_equivalence	16403	0
@@ -978,7 +980,8 @@ core	test_edge	30	0
 core	test_median_wide	5	0
 core	test_median_edge_stream	590	0
 core	test_resize_area_half	802	0
-core	test_area_half_median_edge_stream	464	0
+core	test_area_half_median_edge_stream	751	0
+core	test_sensor_bin_half	453	0
 core	test_descriptor	114	0
 core	test_fast	8	0
 core	test_subpix	1354	0
@@ -998,7 +1001,8 @@ core	test_edge_dsp	30	0
 core	test_median_wide_dsp	5	0
 core	test_median_edge_stream_dsp	591	0
 core	test_resize_area_half_dsp	802	0
-core	test_area_half_median_edge_stream_dsp	464	0
+core	test_area_half_median_edge_stream_dsp	751	0
+core	test_sensor_bin_half_dsp	453	0
 core	test_harness	8	0
 
 noexcept	test_lk_forms_gate	11	0
@@ -1027,7 +1031,8 @@ noexcept	test_edge	30	0
 noexcept	test_median_wide	5	0
 noexcept	test_median_edge_stream	590	0
 noexcept	test_resize_area_half	802	0
-noexcept	test_area_half_median_edge_stream	464	0
+noexcept	test_area_half_median_edge_stream	751	0
+noexcept	test_sensor_bin_half	453	0
 noexcept	test_descriptor	114	0
 noexcept	test_fast	8	0
 noexcept	test_subpix	1354	0
@@ -1047,7 +1052,8 @@ noexcept	test_edge_dsp	30	0
 noexcept	test_median_wide_dsp	5	0
 noexcept	test_median_edge_stream_dsp	591	0
 noexcept	test_resize_area_half_dsp	802	0
-noexcept	test_area_half_median_edge_stream_dsp	464	0
+noexcept	test_area_half_median_edge_stream_dsp	751	0
+noexcept	test_sensor_bin_half_dsp	453	0
 noexcept	test_harness	8	0
 
 debug	test_lk_forms_gate	11	0
@@ -1076,7 +1082,8 @@ debug	test_edge	30	0
 debug	test_median_wide	5	0
 debug	test_median_edge_stream	590	0
 debug	test_resize_area_half	802	0
-debug	test_area_half_median_edge_stream	464	0
+debug	test_area_half_median_edge_stream	751	0
+debug	test_sensor_bin_half	453	0
 debug	test_descriptor	114	0
 debug	test_fast	8	0
 debug	test_subpix	1354	0
@@ -1096,6 +1103,7 @@ debug	test_edge_dsp	30	0
 debug	test_median_wide_dsp	5	0
 debug	test_median_edge_stream_dsp	591	0
 debug	test_resize_area_half_dsp	802	0
-debug	test_area_half_median_edge_stream_dsp	464	0
+debug	test_area_half_median_edge_stream_dsp	751	0
+debug	test_sensor_bin_half_dsp	453	0
 debug	test_harness	8	0
 

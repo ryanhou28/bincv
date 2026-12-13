@@ -110,6 +110,12 @@ add_executable(bincv_m7_sensorband startup.c board.c syscalls.c string.c m7_harn
 bincv_m7_image(bincv_m7_sensorband)
 target_compile_definitions(bincv_m7_sensorband PRIVATE BINCV_SENSOR_ASM=1)
 
+# The same, with a stereo rig whose right camera bins on its sensor: three stages a band,
+# the left camera's binning stage (SensorBinMedianEdgeStream) among them.
+add_executable(bincv_m7_sensorbin3 startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_sensorband.cpp)
+bincv_m7_image(bincv_m7_sensorbin3)
+target_compile_definitions(bincv_m7_sensorbin3 PRIVATE BINCV_SENSOR_ASM=1 BINCV_M7_BIN3=1)
+
 # The sensor stage at half size: resizeAreaHalf's arms, the fused stream against a
 # caller's own staging, and the stage at 188 and 94 wide.
 add_executable(bincv_m7_areahalf startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_areahalf.cpp)

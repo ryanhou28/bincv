@@ -17,9 +17,9 @@ Anything marked INTERNAL in its docstring is omitted here.
 ## Contents
 
 - [`binMat.hpp`](#binMathpp) — 29 entries
-- [`quantMat.hpp`](#quantMathpp) — 28 entries
+- [`quantMat.hpp`](#quantMathpp) — 30 entries
 - [`util.hpp`](#utilhpp) — 1 entries
-- [`ops/areaHalfMedianEdgeStream.hpp`](#opsareaHalfMedianEdgeStreamhpp) — 5 entries
+- [`ops/areaHalfMedianEdgeStream.hpp`](#opsareaHalfMedianEdgeStreamhpp) — 3 entries
 - [`ops/bitslice.hpp`](#opsbitslicehpp) — 5 entries
 - [`ops/blockMatch.hpp`](#opsblockMatchhpp) — 4 entries
 - [`ops/census.hpp`](#opscensushpp) — 5 entries
@@ -44,21 +44,22 @@ Anything marked INTERNAL in its docstring is omitted here.
 - [`ops/orbPattern.hpp`](#opsorbPatternhpp) — 1 entries
 - [`ops/orientation.hpp`](#opsorientationhpp) — 1 entries
 - [`ops/pack.hpp`](#opspackhpp) — 10 entries
-- [`ops/pyramid.hpp`](#opspyramidhpp) — 15 entries
+- [`ops/pyramid.hpp`](#opspyramidhpp) — 16 entries
 - [`ops/ransac.hpp`](#opsransachpp) — 12 entries
 - [`ops/reduce.hpp`](#opsreducehpp) — 12 entries
 - [`ops/resample.hpp`](#opsresamplehpp) — 3 entries
 - [`ops/resizeAreaHalf.hpp`](#opsresizeAreaHalfhpp) — 1 entries
+- [`ops/sensorBinHalf.hpp`](#opssensorBinHalfhpp) — 2 entries
 - [`ops/shift.hpp`](#opsshifthpp) — 5 entries
 - [`ops/stereo.hpp`](#opsstereohpp) — 5 entries
 - [`ops/subpix.hpp`](#opssubpixhpp) — 3 entries
 - [`ops/threshold.hpp`](#opsthresholdhpp) — 2 entries
 - [`io/pnm.hpp`](#iopnmhpp) — 7 entries
 - [`io/sequence.hpp`](#iosequencehpp) — 9 entries
-- [`core/parallel.hpp`](#coreparallelhpp) — 4 entries
+- [`core/parallel.hpp`](#coreparallelhpp) — 5 entries
 - [`core/simd.hpp`](#coresimdhpp) — 3 entries
 - [`core/storage.hpp`](#corestoragehpp) — 11 entries
-- [`core/types.hpp`](#coretypeshpp) — 6 entries
+- [`core/types.hpp`](#coretypeshpp) — 8 entries
 - [`core/view.hpp`](#coreviewhpp) — 6 entries
 - [`threads/pool.hpp`](#threadspoolhpp) — 2 entries
 
@@ -125,6 +126,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 | `toCVMatWith` | — | The shared export loop: 8 pixels x N planes per transpose, then a table lookup per pixel |
 | `checkedStackHeight` | — | Rows the plane stack needs: N per image row |
 | `SignedQuantMat` *(class)* | 3 | A signed N-bit image: N magnitude planes plus one sign plane |
+| `Container` *(alias)* | — | The uninterpreted container underneath |
 | `planes` | — | The underlying uninterpreted container -- this object's only member |
 | `magnitude` | — | Magnitude plane `i`, plane 0 being the least significant bit |
 | `constMagnitude` | — | Magnitude plane `i` as a read-only view, from a NON-const matrix |
@@ -132,6 +134,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 | `constSign` | — | The sign plane as a read-only view, from a NON-const matrix |
 | `magnitudeAt` | — | Reads the magnitude at (row, col), ignoring the sign plane |
 | `SignedQuantMat` | — | Adopts an already-validated container |
+| `TernaryMat` *(alias)* | 3 | A ternary image: values {-1, 0, +1}, one magnitude plane and one sign plane, two bits per pixel |
 
 ## `util.hpp`
 
@@ -147,11 +150,9 @@ Anything marked INTERNAL in its docstring is omitted here.
 
 | | tier | |
 |---|---|---|
-| `AreaHalfMedianEdgeStream` *(class)* | 3 | `resizeAreaHalf`, then `medianWide`, then `edgeThreshold`, two input rows at a time |
-| `scratchElements` | — | Scratch elements (of `SrcT`) for an OUTPUT `width` (half the input's) |
-| `reset` | — | Starts a new frame; `dst` is written again from row 0 |
-| `push` | — | Feeds the next `count` full-size rows, `2 * dst.width` pixels each and `srcStride` elements apart, and writes every edge row they complete |
-| `rowsDone` | — | Edge rows of `dst` written so far, from row 0 |
+| `HalfBin` *(enum)* | 3 | How a half-size stream halves each pair of rows |
+| `AreaHalfMedianEdgeStream` *(alias)* | 3 | `resizeAreaHalf`, then `medianWide`, then `edgeThreshold`, two input rows at a time |
+| `SensorBinMedianEdgeStream` *(alias)* | 3 | `sensorBinHalf`, then `medianWide`, then `edgeThreshold`, two input rows at a time: the half-size edge map of a camera paired with one that bins on its sensor |
 
 ## `ops/bitslice.hpp`
 
@@ -478,6 +479,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 | `PyrDownBorder` *(enum)* | 3 | What a filter reads outside the frame |
 | `Pyramid` *(class)* | 2 | A pyramid: one QuantMat per level, each at its own bit depth |
 | `levelBits` | — | Bits per pixel at level I |
+| `Level` *(alias)* | — | The type of level I |
 | `level` | — | Level I, mutable |
 | `build` | — | Fills levels 1..N-1 by running the chosen filter down the ladder |
 | `sizeInWords` | — | Total words across every level -- the pyramid's whole footprint |
@@ -541,6 +543,15 @@ Anything marked INTERNAL in its docstring is omitted here.
 | | tier | |
 |---|---|---|
 | `resizeAreaHalf` | 1 | Half size in each axis by the rounded mean of each 2x2 block |
+
+## `ops/sensorBinHalf.hpp`
+
+[`include/bincv/ops/sensorBinHalf.hpp`](../include/bincv/ops/sensorBinHalf.hpp)
+
+| | tier | |
+|---|---|---|
+| `kMt9v034BinLimit` *(constant)* | 3 | The MT9V034's binning limit at 8 bits: 200 of its 1,023 LSB is 50 of 255 |
+| `sensorBinHalf` | 3 | Half size in each axis by a sensor's 2x2 binning rule: column pairs averaged unless they differ by `limit` or more, where the darker is kept, then row pairs averaged, each mean rounded half up |
 
 ## `ops/shift.hpp`
 
@@ -621,6 +632,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 
 | | tier | |
 |---|---|---|
+| `ParallelForFn` *(alias)* | — | Runs `body(i)` for `i` in `[0, n)`, possibly concurrently |
 | `setParallelForBackend` | — | Installs a parallel-for backend |
 | `setNumThreads` | — | How many threads binCV may use |
 | `getNumThreads` | — | The current thread count |
@@ -665,7 +677,9 @@ Anything marked INTERNAL in its docstring is omitted here.
 | `empty` | — | Check if the size is empty (zero width or height) |
 | `Rect` *(struct)* | 1 | An axis-aligned rectangle in PIXELS: origin (x, y), extent (width, height) |
 | `QuantMat` *(class)* | — | Forward declaration of the QuantMat template -- the N-bit container |
+| `BinMat` *(alias)* | — | The 1-bit container: an alias for the N=1 specialization of QuantMat |
 | `Point2f` *(struct)* | 1 | A point with sub-pixel coordinates -- the tracker's and the refiner's |
+| `DefaultWord` *(alias)* | — | The word type to use unless you have measured a reason not to |
 
 ## `core/view.hpp`
 
