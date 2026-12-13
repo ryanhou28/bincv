@@ -179,20 +179,15 @@ inline bool& medianAlignedRowEnabled() {
     return on;
 }
 
-/// @brief Use `med3WordDiff` (on) or `med3Word` (off) on aligned rows, so the board can
-/// time the two in one image. **INTERNAL.**
-inline bool& medianDiffFormEnabled() {
-    static bool on = false;
-    return on;
-}
-
 /// @brief The same four medians from three saturating differences and four plain adds.
 /// **INTERNAL.**
 /// @note `d = uqsub8(a, b)` is `a - b` in each lane where that is positive and 0 where it
 /// is not, so `a - d` is `min(a, b)` and `b + d` is `max(a, b)`, and neither borrows or
 /// carries out of its lane: every lane's result is a byte. The other two steps are the
 /// same identity. Seven instructions as `med3Word`, but only three are DSP instructions,
-/// which issue one a cycle on the M7; the four adds issue beside them.
+/// which issue one a cycle on the M7; the four adds issue beside them. In C it measured
+/// slower than `med3Word` on the M7 (GCC schedules its chains badly); the assembly loop
+/// below uses the same identities.
 inline uint32_t med3WordDiff(uint32_t a, uint32_t b, uint32_t c) {
     const uint32_t d = dsp::uqsub8(a, b);
     const uint32_t lo = a - d, hi = b + d;
@@ -305,8 +300,7 @@ inline void medianPairsAsm(const uint8_t* a, const uint8_t* b, uint8_t* out, siz
 /// @param a The row of the second column-0 sample, or null (reads as zero).
 /// @param b The row holding both the column-0 and the column-+1 sample.
 /// @pre `b` and `out` 4-byte aligned, `a` too when not null; `width % 4 == 0`.
-/// @tparam kDiff `med3WordDiff` rather than `med3Word`.
-template <bool kZeroA, bool kDiff>
+template <bool kZeroA>
 inline void medianRowAlignedL(const uint8_t* __restrict a, const uint8_t* __restrict b,
                               size_t width, uint8_t* __restrict out) {
     const size_t words = width / 4;
@@ -314,8 +308,7 @@ inline void medianRowAlignedL(const uint8_t* __restrict a, const uint8_t* __rest
     size_t i = 0;
     const auto word = [&](size_t j, uint32_t n) {
         const uint32_t va = kZeroA ? 0u : dsp::loadWord(a + 4 * j);
-        const uint32_t c = (s >> 8) | (n << 24);
-        const uint32_t m = kDiff ? med3WordDiff(va, s, c) : med3Word(va, s, c);
+        const uint32_t m = med3Word(va, s, (s >> 8) | (n << 24));
         std::memcpy(out + 4 * j, &m, 4);
         s = n;
     };
@@ -416,7 +409,6 @@ inline void medianRow(const SrcT* const (&rows)[K], size_t width, SrcT* out,
             const uint8_t* ra = reinterpret_cast<const uint8_t*>(rows[ka]);
             const uint8_t* rb = reinterpret_cast<const uint8_t*>(rows[kb]);
             uint8_t* o = reinterpret_cast<uint8_t*>(out);
-            const bool diff = medianDiffFormEnabled();
 #if defined(BINCV_MEDIAN_ASM)
             if (ra != nullptr && medianAsmEnabled() && width >= 12) {
                 medianRowAlignedAsm(ra, rb, width, o);
@@ -424,15 +416,9 @@ inline void medianRow(const SrcT* const (&rows)[K], size_t width, SrcT* out,
             }
 #endif
             if (ra == nullptr) {
-                if (diff) {
-                    medianRowAlignedL<true, true>(nullptr, rb, width, o);
-                } else {
-                    medianRowAlignedL<true, false>(nullptr, rb, width, o);
-                }
-            } else if (diff) {
-                medianRowAlignedL<false, true>(ra, rb, width, o);
+                medianRowAlignedL<true>(nullptr, rb, width, o);
             } else {
-                medianRowAlignedL<false, false>(ra, rb, width, o);
+                medianRowAlignedL<false>(ra, rb, width, o);
             }
             return;
         }
