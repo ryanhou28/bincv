@@ -1623,3 +1623,37 @@ times what an edge frame would.
 3. **The guess costs nothing.** The seeded arm at radius 4, window 31 against the unseeded
    one at the same radius and window: within 1% (the band section 9 uses), since the two
    score the same number of windows and differ only in where they start.
+
+### Results
+
+`docs/reports/logs/m7-blockmatch-cortex-m7-launches.log`: three launches of
+`bincv_m7_blockmatch` (`BLOCKMATCH STACK`) on the NUCLEO-H753ZI at 480 MHz, binCV 988e545.
+Every launch printed the same cycles to the cycle, so the table is any one of them.
+
+| arm | radius | window | exact | cycles a point | µs a point at 480 MHz |
+|---|---|---|---|---|---|
+| seeded | 2 | 15 | 170 | 53,250 | 110.9 |
+| seeded | 4 | 15 | 170 | 144,360 | 300.8 |
+| seeded | 6 | 15 | 170 | 287,462 | 598.9 |
+| seeded | 8 | 15 | 170 | 479,723 | 999.4 |
+| seeded | 2 | 31 | 170 | 137,308 | 286.1 |
+| seeded | 4 | 31 | 170 | 377,913 | 787.3 |
+| seeded | 6 | 31 | 170 | 755,921 | 1,574.8 |
+| seeded | 8 | 31 | 170 | 1,262,056 | 2,629.3 |
+| unseeded | 4 | 31 | 0 | 372,747 | 776.6 |
+
+1. **Exact: passes.** Every seeded arm `exact=170`, the unseeded arm none, and the digest is
+   `7246ba8b` on the board and from `m7_reference blockmatch` on the host. Stack: 936 bytes.
+2. **Cost, descriptive.** A point is `(2R+1)² + 5` window scores (the Terms above say 4; the
+   sub-pixel fit scores the minimum once more), at 1,640 to 1,840 cycles a score at window 15
+   and 4,310 to 4,740 at window 31, the larger radii cheaper a score. At radius 4 and window 15
+   that is 0.30 ms a point: ten points a frame are 3 ms.
+3. **The guess costs nothing: fails.** The seeded arm at radius 4, window 31 costs 377,913
+   cycles a point against the unseeded arm's 372,747: +1.39%, outside the 1% band. Both score
+   86 windows, and the rule assumed only where they start differs. Where they start is what
+   differs: the seeded search's offsets are 3 to 11 px right of the previous position and the
+   unseeded one's −4 to 4, so their windows meet the word grid at different bit offsets, and
+   the Terms above already say a window score's cost depends on that. The guess's own work
+   (one subtraction and one rounding a point) is a few dozen cycles of the 5,166. The rule is
+   reported as failed; a rule that compared the two at the same offsets would have been the
+   right one to write.

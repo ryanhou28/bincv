@@ -1,0 +1,73 @@
+# launch sweep -- 3 system resets of one firmware image
+# benchmark: bincv_m7_blockmatch BLOCKMATCH STACK
+# launches: 3
+# arch:     cortex-m7
+# host:     NUCLEO-H753ZI (STM32H753ZI)
+# compiler: arm-none-eabi-g++ (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
+# commit:   988e545
+# sources:  benchmark/blockmatch_scene.hpp=fc9cd3d230ed include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/parallel.hpp=36791a71f6a2 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/impl/lkBatch_impl.hpp=5bc9214bf036 include/bincv/impl/lkForms.hpp=d79d24c30b92 include/bincv/ops/bitslice.hpp=218ecd55278c include/bincv/ops/blockMatch.hpp=0911411a8e27 include/bincv/ops/corner.hpp=83557f3c9261 include/bincv/ops/covariance.hpp=1a5212230810 include/bincv/ops/derivative.hpp=ab5c81465829 include/bincv/ops/opticalFlow.hpp=fc4f3ec57605 include/bincv/ops/reduce.hpp=728d865db387 include/bincv/ops/shift.hpp=ef3c19a45dad include/bincv/quantMat.hpp=9571cce97de6 targets/stm32h753/bincv_m7_blockmatch.cpp=3be43eef3f00 targets/stm32h753/board.c=ab5621aa2813 targets/stm32h753/board.h=3967e62ac995 targets/stm32h753/m7_harness.cpp=a308cda46d25 targets/stm32h753/m7_harness.hpp=4ae6cf7e2678 targets/stm32h753/startup.c=db5771d4d7f2 targets/stm32h753/string.c=85ca2e9bf016 targets/stm32h753/syscalls.c=cc70640148f0
+# image:    targets/stm32h753/bincv_m7_blockmatch.bin sha256 754fc4ee80db
+# note:     section 11, seeded-bm 988e545
+# board:    HELLO bincv-m7 image=blockmatch proto=1 clock_hz=480000000 baud=4000000 stack_bytes=16384 caches=ID
+# clock:    CLOCK configured_hz=480000000 measured_hz=478021565
+# date:     2026-12-12T19:30:18-08:00
+# Each launch is a system reset: caches, stack and statics start cold.
+# NO launch is discarded.
+
+### run 1
+CLOCK configured_hz=480000000 measured_hz=478038969
+OK
+-- calcOpticalFlowBlockMatch, level 0 of 752x480, sub-pixel, err out --
+  170 points, shift (5, -3), guess (+2, -1) from it
+  seeded   R=2 win=15 exact=170 call 9052532 cyc, point 53250.18 cyc
+  seeded   R=4 win=15 exact=170 call 24541224 cyc, point 144360.14 cyc
+  seeded   R=6 win=15 exact=170 call 48868485 cyc, point 287461.67 cyc
+  seeded   R=8 win=15 exact=170 call 81552835 cyc, point 479722.55 cyc
+  seeded   R=2 win=31 exact=170 call 23342333 cyc, point 137307.84 cyc
+  seeded   R=4 win=31 exact=170 call 64245227 cyc, point 377913.10 cyc
+  seeded   R=6 win=31 exact=170 call 128506586 cyc, point 755921.09 cyc
+  seeded   R=8 win=31 exact=170 call 214549469 cyc, point 1262055.70 cyc
+  unseeded R=4 win=31 exact=0 call 63366997 cyc, point 372747.04 cyc
+  digest 7246ba8b
+OK
+STACK used_bytes=936 of 16384
+OK
+### run 2
+CLOCK configured_hz=480000000 measured_hz=478052853
+OK
+-- calcOpticalFlowBlockMatch, level 0 of 752x480, sub-pixel, err out --
+  170 points, shift (5, -3), guess (+2, -1) from it
+  seeded   R=2 win=15 exact=170 call 9052532 cyc, point 53250.18 cyc
+  seeded   R=4 win=15 exact=170 call 24541224 cyc, point 144360.14 cyc
+  seeded   R=6 win=15 exact=170 call 48868485 cyc, point 287461.67 cyc
+  seeded   R=8 win=15 exact=170 call 81552835 cyc, point 479722.55 cyc
+  seeded   R=2 win=31 exact=170 call 23342333 cyc, point 137307.84 cyc
+  seeded   R=4 win=31 exact=170 call 64245227 cyc, point 377913.10 cyc
+  seeded   R=6 win=31 exact=170 call 128506586 cyc, point 755921.09 cyc
+  seeded   R=8 win=31 exact=170 call 214549469 cyc, point 1262055.70 cyc
+  unseeded R=4 win=31 exact=0 call 63366997 cyc, point 372747.04 cyc
+  digest 7246ba8b
+OK
+STACK used_bytes=936 of 16384
+OK
+### run 3
+CLOCK configured_hz=480000000 measured_hz=478240389
+OK
+-- calcOpticalFlowBlockMatch, level 0 of 752x480, sub-pixel, err out --
+  170 points, shift (5, -3), guess (+2, -1) from it
+  seeded   R=2 win=15 exact=170 call 9052532 cyc, point 53250.18 cyc
+  seeded   R=4 win=15 exact=170 call 24541224 cyc, point 144360.14 cyc
+  seeded   R=6 win=15 exact=170 call 48868485 cyc, point 287461.67 cyc
+  seeded   R=8 win=15 exact=170 call 81552835 cyc, point 479722.55 cyc
+  seeded   R=2 win=31 exact=170 call 23342333 cyc, point 137307.84 cyc
+  seeded   R=4 win=31 exact=170 call 64245227 cyc, point 377913.10 cyc
+  seeded   R=6 win=31 exact=170 call 128506586 cyc, point 755921.09 cyc
+  seeded   R=8 win=31 exact=170 call 214549469 cyc, point 1262055.70 cyc
+  unseeded R=4 win=31 exact=0 call 63366997 cyc, point 372747.04 cyc
+  digest 7246ba8b
+OK
+STACK used_bytes=936 of 16384
+OK
+
+# date:     2026-12-12T19:30:42-08:00
+# done
