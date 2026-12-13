@@ -137,6 +137,9 @@ its sensitivity to the bus.)
     the edge cut-off on section 8's dispatch.
 12. **Block matching from a guess**: what one point costs on level 0, seeded, with its
     window cost out, at the windows and radii a caller re-finding a lost track uses.
+11. **The sensor stage toward 1.5 ms a camera**, in the shape a camera's band interrupt
+    hands it over: profiled by pass and by placement, and the forms that try to close the
+    gap.
 
 All at 480 MHz, from the logs named under each table. Every launch returned the same cycle
 count to within 0.02%: this core has no frequency scaling, no other process and no OS, so
@@ -1859,3 +1862,50 @@ sitting failed rule 3, to find out why.
    position and the unseeded one's −4 to 4, so their windows meet the word grid at different
    bit offsets, which the Terms above say a window score's cost depends on. The rule is
    reported as failed; comparing at the same offsets, as `at-prev` does, was the right rule.
+## 11. The sensor stage toward 1.5 ms a camera
+
+A caller binarizing two 752x480 cameras on this board, each in its camera's band interrupt,
+needs the stage at about 1.5 ms a camera (720,000 cycles) to keep up at 20 frames a second.
+Section 4 left it at 2,523,370 cycles a frame in the tracker (5.26 ms), and that caller
+measured 5.56 ms a camera in its interrupt. This section profiles the stage by pass, in the
+shape a camera hands it over, and measures the forms the profile points to.
+
+**Terms.** A *band* is 16 rows of both cameras, line by line (a line is the left camera's
+row, then the right camera's), in one of two band slots in AXI SRAM, as a camera's DMA
+writes them; each camera's rows are pushed as one push of 16 rows at a stride of two rows.
+A band is *cold* when it was written and then cleaned and invalidated from the D-cache
+before it is pushed, as a DMA leaves it. *Polluted* means 32 KB of unrelated reads between
+bands, which is what the caller's main loop does to the 16 KB D-cache between band
+interrupts. The *placement* is where the stream's scratch lives: AXI SRAM (the default
+benchmark's), DTCM or D2 SRAM.
+
+### The rule, written before measuring
+
+The benchmark is a new image, `bincv_m7_sensorband`, command `BAND`: 30 cold bands a frame,
+cycles a camera a frame, median of 5 frames. It also times, deciding nothing, the profile:
+the medians alone and the edge rows alone over the same bands, the same bands read word by
+word with no compute (the *read floor*), warm and polluted variants, and each placement.
+
+1. **Exact, or nothing ships.** The host suites green (the DSP emulation suites included),
+   `verify_cortex_m.sh` green; on the board, every form's bits over a whole frame of both
+   cameras, pushed as above, equal the portable arms' (0 words differ), and section 4's
+   `SENSOR` comparisons at 0 differences. A change to a default arm also needs the tracker
+   bit-identical to the host over the full sequence, as section 4's did.
+2. **A form becomes a default if it is faster than the arm it replaces by more than the 1%
+   band** on `BAND` (cold, unpolluted, scratch in AXI SRAM), timed in the same image, and a
+   case its gate excludes times within the band with its switch on and off. A form that is
+   not faster is dropped and stays in the history.
+3. **Memory does not grow by default.** The default stream's scratch stays 3,008 bytes at 752
+   wide, and nothing is allocated in a push. A form that needs more scratch, and any
+   placement other than the caller's, is an option reported with its bytes, never a default.
+   Flash and stack are reported as facts.
+4. **Hand-written assembly is an opt-in form, never a default by this rule.** Only the board
+   can check it (the host suites run the C forms), so an assembly loop keeps its C form as
+   the reference and the switched-off arm, passes rule 1 on the board, and is reported for
+   the owner to promote or not.
+5. **Judged against the ask** in `BAND`'s cycles a camera a frame, the best default and the
+   best option: at or under 720,000 meets it; above, the result is partial and is reported
+   with (a) the read floor, (b) the best form's instructions per four pixels against the
+   core's two instructions a cycle, and (c) what the caller would get, from its own
+   real-time model (binVIO's `rtsim.py` on the runs its stage cost was measured with) at
+   those camera costs.
