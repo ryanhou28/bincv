@@ -122,3 +122,8 @@ bincv_m7_image(bincv_m7_essential)
 
 add_executable(bincv_m7_subpix startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_subpix.cpp)
 bincv_m7_image(bincv_m7_subpix)
+
+# Block matching seeded from a guess, on level 0: a point's cost at the windows and radii
+# a caller re-finding a lost track uses.
+add_executable(bincv_m7_blockmatch startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_blockmatch.cpp)
+bincv_m7_image(bincv_m7_blockmatch)

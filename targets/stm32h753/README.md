@@ -41,6 +41,7 @@ changes, and one image compiling every kernel would age every figure on every ed
 | `bincv_m7_stereo` | `STEREO` | sparse stereo by stage, its arms off and on (section 5) |
 | `bincv_m7_essential` | `ESSENTIAL`, `ESSENTIALDUMP` | the five-point RANSAC, scoring both ways; the models and masks in full (section 6) |
 | `bincv_m7_subpix` | `SUBPIX`, `SUBPIXDUMP` | `cornerSubPix`; the points in full (section 7) |
+| `bincv_m7_blockmatch` | `BLOCKMATCH` | block matching seeded from a guess, a point's cost on level 0 (section 11) |
 | `bincv_m7_lkstages` | `TRACK` | diagnostic only, never a published figure: `track` by stage |
 
 `m7_reference` (a host benchmark) prints what the `*DUMP` commands print, from the same
@@ -131,6 +132,8 @@ its sensitivity to the bus.)
 10. **Code size for 512 KB parts**, and what section 9 left open: the tracker's flash by
     function, the paths an image carries and never runs, the `Double` form's cost where the
     narrow forms are compiled, the `Fixed` form's one failed point, and the edge cut-off.
+11. **Block matching from a guess**: what one point costs on level 0, seeded, with its
+    window cost out, at the windows and radii a caller re-finding a lost track uses.
 
 All at 480 MHz, from the logs named under each table. Every launch returned the same cycle
 count to within 0.02%: this core has no frequency scaling, no other process and no OS, so
@@ -1587,3 +1590,36 @@ The head's published logs: `dp` default
 `none` `Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-none-lkar0-resp0-cortex-m7.log)),
 taken in a third sitting on f643592: 14,832,712, 14,763,106 and 27,264,815 cycles, each
 within 0.002% of the second sitting's figure for the same code.
+
+## 11. Block matching from a guess
+
+`calcOpticalFlowBlockMatch` can center each point's search on a guess in `nextPts`
+(`BlockMatchParams::useInitialFlow`) and report each point's best window cost (`err`, the
+fraction of the window's pixels that differ at the integer minimum). The use it was written
+for is a VIO frontend on a slow camera finding a track again near where its motion
+prediction puts it, after the LK tracker lost it or RANSAC rejected it: a search of a few
+pixels around the prediction on level 0, gated on the cost. Off, the operation is what it
+was: 576,000 point results (four word types, 96 parameter sets, five scenes) are
+bit-identical to the kernel before the change, and `test_blockmatch` holds the four call
+forms to one another.
+
+**Terms.** *Level 0* is the full-resolution frame; the seeded arms search it alone, so a
+point costs `(2R+1)² + 4` window scores (the four are the sub-pixel fit). *A point's cost* is
+the call's cycles over the scene's 170 points. The scene (`benchmark/blockmatch_scene.hpp`)
+is a random 752×480 frame, one pixel in eight set, and the same frame shifted by (5, −3);
+each arm's guess is 2 px right and 1 px up of the truth. A window score's cost depends on
+the window and where it falls against the word grid, not on the bits, so a random frame
+times what an edge frame would.
+
+### The rules, written before measuring
+
+1. **Exact, or there is no figure.** On the board, every seeded arm finds all 170 points
+   within half a pixel of the true shift at zero cost (`exact=170`), the unseeded arm (radius
+   4 from the old position, which cannot reach a 5 px shift) finds none, and the digest of
+   every arm's points, costs and statuses equals `m7_reference blockmatch`'s from the host.
+2. **What a point costs, descriptive.** Cycles a point and microseconds at 480 MHz, median of
+   5 calls, for each window and radius; reported with the scene's limits above. No decision
+   rests on it here: the caller that asked for the operation prices it inside its own frame.
+3. **The guess costs nothing.** The seeded arm at radius 4, window 31 against the unseeded
+   one at the same radius and window: within 1% (the band section 9 uses), since the two
+   score the same number of windows and differ only in where they start.

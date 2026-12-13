@@ -951,6 +951,15 @@ BINCV_TEST(CudaSparseMatch, BlockMatchingRefusesOutsideItsDocumentedDomain) {
                                       dScratch.size(), tooWide),
                                   cudaErrorInvalidValue);
 
+    // A guess in nextPts is the host's mode only: refused, not ignored.
+    bincv::BlockMatchParams seeded;
+    seeded.useInitialFlow = true;
+    BINCV_CHECK_EQ_UNLESS_CHECKED(bincv::cuda::calcOpticalFlowBlockMatch(
+                                      L.devLevels.data(), 2, dPrev.data(), dNext.data(),
+                                      dStatus.data(), pts.size(), dScratch.data(),
+                                      dScratch.size(), seeded),
+                                  cudaErrorInvalidValue);
+
     // Too few scratch bytes for the arm that needs them.
     bincv::BlockMatchParams ok;
     BINCV_CHECK_EQ_UNLESS_CHECKED(bincv::cuda::calcOpticalFlowBlockMatch(
