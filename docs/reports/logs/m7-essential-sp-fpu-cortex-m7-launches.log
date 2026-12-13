@@ -1,0 +1,67 @@
+# launch sweep -- 1 system resets of one firmware image
+# benchmark: bincv_m7_essential ESSENTIAL KNOWNROT
+# launches: 1
+# arch:     cortex-m7
+# host:     NUCLEO-H753ZI (STM32H753ZI)
+# compiler: arm-none-eabi-g++ (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
+# commit:   1512867
+# sources:  benchmark/essential_scene.hpp=dd1571b82848 include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/types.hpp=97966010c55c include/bincv/ops/essential.hpp=e1bb52d9b4e8 include/bincv/ops/essentialKnownRotation.hpp=1aa93c0f3599 include/bincv/ops/ransac.hpp=d3861b7fff8b targets/stm32h753/bincv_m7_essential.cpp=a5d97cd04ea8 targets/stm32h753/board.c=ab5621aa2813 targets/stm32h753/board.h=3967e62ac995 targets/stm32h753/m7_harness.cpp=a308cda46d25 targets/stm32h753/m7_harness.hpp=4ae6cf7e2678 targets/stm32h753/startup.c=db5771d4d7f2 targets/stm32h753/string.c=85ca2e9bf016 targets/stm32h753/syscalls.c=cc70640148f0
+# image:    targets/stm32h753/bincv_m7_essential.bin sha256 bcf7fb6eb212
+# board:    HELLO bincv-m7 image=essential proto=1 clock_hz=480000000 baud=4000000 stack_bytes=16384 caches=ID
+# clock:    CLOCK configured_hz=480000000 measured_hz=478650553
+# date:     2026-12-12T07:34:43-08:00
+# Each launch is a system reset: caches, stack and statics start cold.
+# NO launch is discarded.
+
+### run 1
+CLOCK configured_hz=480000000 measured_hz=478584589
+OK
+-- five-point RANSAC, normalised coordinates, threshold 0.002, cap 500 --
+  200 correspondences, 30% outliers: found 1 inliers 140 of 140 planted, iterations 26, model 83aac248, mask 0ff93921
+    residual scoring: inliers 140, model 83aac248, mask 0ff93921
+    squared test: model 83aac248, mask 0ff93921
+    cycles, residual scoring  1273475546 cyc
+    cycles, squared test  1247254639 cyc
+    cycles, float scorer  1193321552 cyc
+    real-root solver: found 1 inliers 140, iterations 26, model 65a4b4b1, mask 0ff93921
+    cycles, real-root solver  88723435 cyc
+  500 correspondences, 30% outliers: found 1 inliers 352 of 350 planted, iterations 25, model 66fc0ecc, mask af4a655b
+    residual scoring: inliers 352, model 66fc0ecc, mask af4a655b
+    squared test: model 66fc0ecc, mask af4a655b
+    cycles, residual scoring  1646865631 cyc
+    cycles, squared test  1581045767 cyc
+    cycles, float scorer  1447037646 cyc
+    real-root solver: found 1 inliers 352, iterations 25, model f19b42b4, mask af4a655b
+    cycles, real-root solver  94949069 cyc
+  1000 correspondences, 50% outliers: found 1 inliers 508 of 500 planted, iterations 134, model 7a590c0f, mask 14846d1b
+    residual scoring: inliers 508, model 7a590c0f, mask 14846d1b
+    squared test: model 7a590c0f, mask 14846d1b
+    cycles, residual scoring  1588732211 cyc
+    cycles, squared test  923226663 cyc
+    cycles, float scorer  3841876512 cyc
+    real-root solver: found 1 inliers 508, iterations 134, model 76c5776e, mask 14846d1b
+    cycles, real-root solver  534597441 cyc
+-- the five-point solve alone, 200 samples of the last scene --
+  published: 848 solutions, 2595974 cyc a solve
+  real-root solver: 848 solutions, 3276261 cyc a solve
+-- scoring alone, 1000 correspondences against one model --
+  residual: 508 inliers, 4018 cyc a point
+  squared test: 508 inliers, 2474 cyc a point
+  float scorer: 508 inliers, 134 cyc a point
+OK
+-- known rotation, two-point RANSAC, normalised coordinates, threshold 0.002, cap 500 --
+  200 correspondences, 30% outliers: found 1 inliers 140 of 140 planted, iterations 7, refined 1, model c6b4fc4c, mask 0ff93921
+    cycles, refit  651178 cyc
+    cycles, no refit  248550 cyc
+  500 correspondences, 30% outliers: found 1 inliers 352 of 350 planted, iterations 7, refined 1, model 05c68bbf, mask af4a655b
+    cycles, refit  1367360 cyc
+    cycles, no refit  518108 cyc
+  1000 correspondences, 50% outliers: found 1 inliers 508 of 500 planted, iterations 16, refined 1, model 2e4c8002, mask 14846d1b
+    cycles, refit  3560623 cyc
+    cycles, no refit  2318919 cyc
+-- the two-point solve alone, 200 samples of the last scene --
+  200 solutions, 4780 cyc a solve
+OK
+
+# date:     2026-12-12T07:37:43-08:00
+# done

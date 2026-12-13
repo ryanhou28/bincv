@@ -236,11 +236,30 @@ set(BINCV_CORE_TESTS test_binMat test_quantMat test_storage test_error test_erro
                      test_denoise test_threshold test_morphology test_resample
                      test_pyramid test_derivative test_covariance test_corner
                      test_opticalflow test_pack test_sequence test_edge test_median_wide
-                     test_median_edge_stream test_descriptor test_fast
+                     test_median_edge_stream test_resize_area_half
+                     test_area_half_median_edge_stream test_sensor_bin_half
+                     test_descriptor test_fast
                      test_subpix test_view_narrow test_occupancy test_simd test_ransac test_essential
                      test_essential_known_rotation
                      test_orientation test_stereo test_census test_dense_disparity
-                     test_grid_corners)
+                     test_grid_corners test_lk_forms_off)
+
+# The default of BINCV_LK_NARROW_FORMS on cores no test host is: the gate header is
+# included under each core's predefined macros, one object per case
+# (tests/lk_forms_gate_case.cpp), and the suite reads what each one decided.
+set(BINCV_LK_FORMS_GATE_CASES 1 2 3 4 5 6 7 8 9 10 11)
+set(BINCV_LK_FORMS_GATE_OBJECTS)
+foreach(GATE_CASE ${BINCV_LK_FORMS_GATE_CASES})
+    add_library(lk_forms_gate_case_${GATE_CASE} OBJECT lk_forms_gate_case.cpp)
+    target_link_libraries(lk_forms_gate_case_${GATE_CASE} PRIVATE bincv_warnings)
+    target_include_directories(lk_forms_gate_case_${GATE_CASE} PRIVATE
+                               ${PROJECT_SOURCE_DIR}/include)
+    target_compile_definitions(lk_forms_gate_case_${GATE_CASE} PRIVATE
+                               BINCV_GATE_CASE=${GATE_CASE})
+    list(APPEND BINCV_LK_FORMS_GATE_OBJECTS $<TARGET_OBJECTS:lk_forms_gate_case_${GATE_CASE}>)
+endforeach()
+bincv_add_test_target(test_lk_forms_gate test_lk_forms_gate.cpp ${BINCV_LK_FORMS_GATE_OBJECTS})
+add_test(NAME test_lk_forms_gate COMMAND test_lk_forms_gate)
 
 # Tests that require OpenCV interop.
 set(BINCV_OPENCV_TESTS test_opencv_interop)
@@ -258,13 +277,29 @@ foreach(TEST_NAME ${BINCV_CORE_TESTS})
     bincv_add_test_target(${TEST_NAME} ${TEST_NAME}.cpp)
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 endforeach()
+# The DSP arms, on the host. They compile only where __ARM_FEATURE_SIMD32 is defined,
+# which no test host is, so these suites build the same sources a second time with
+# BINCV_EMULATE_DSP: impl/dsp.hpp then models the instructions in portable C++ and the
+# DSP arms, aligned rows included, are held to the same oracles as every other arm, on
+# x86-64 and aarch64 alike. A test-only define, never a build to ship.
+set(BINCV_DSP_TESTS test_edge test_median_wide test_median_edge_stream test_resize_area_half
+                     test_area_half_median_edge_stream test_sensor_bin_half)
+foreach(TEST_NAME ${BINCV_DSP_TESTS})
+    bincv_add_test_target(${TEST_NAME}_dsp ${TEST_NAME}.cpp)
+    target_compile_definitions(${TEST_NAME}_dsp PRIVATE BINCV_EMULATE_DSP=1)
+    add_test(NAME ${TEST_NAME}_dsp COMMAND ${TEST_NAME}_dsp)
+endforeach()
+
 # Lucas-Kanade's window-count arm is compiled only where it is the default -- a core
 # whose population count is software -- so this suite compiles it everywhere, and
 # Flow.WindowCountArmIsBitExact holds it to the other arm on whatever runs the tests.
 # The same for its narrowed conversions, M-profile's: Flow.NarrowConvertIsBitExact.
 # Switched off by default here as anywhere else, so every other case is unchanged.
+# And the Float and Fixed forms, compiled by default only where there is no double FPU:
+# Flow.NarrowArithmetic* hold them to their tolerances against the Double form.
 target_compile_definitions(test_opticalflow PRIVATE BINCV_LK_WINDOW_COUNT=1
-                                                    BINCV_LK_NARROW_CONVERT=1)
+                                                    BINCV_LK_NARROW_CONVERT=1
+                                                    BINCV_LK_NARROW_FORMS=1)
 # The same for goodFeaturesToTrack's square-root table, compiled by default only on
 # M-profile: Corner.RootTable_EveryWindowCount holds it to the root everywhere. And for
 # the sweep's skip of groups with a zero response: Corner.GroupSkipIsTheSweepThatReadsEveryPixel,
@@ -662,6 +697,8 @@ bincv_add_death_test(test_assert_abort derivative-border-type
 # the Debug build, with no diagnostic.
 bincv_add_death_test(test_assert_abort flow-alias
                      "opticalFlow: nextPts must not overlap prevPts")
+bincv_add_death_test(test_assert_abort lk-form-not-compiled
+                     "the Float and Fixed forms are not compiled in")
 
 if(BINCV_OPENCV_FOUND)
     foreach(TEST_NAME ${BINCV_OPENCV_TESTS})

@@ -80,6 +80,16 @@ SECTIONS
     _esram2 = .;
   } > RAM_D2
 
+  /* Data an image asks to keep in the DTCM: zero wait states and not behind the
+   * D-cache. Below the stack, which grows down from the DTCM's top. */
+  .dtcm (NOLOAD) : ALIGN(32)
+  {
+    _sdtcm = .;
+    *(.dtcm .dtcm.*)
+    . = ALIGN(4);
+    _edtcm = .;
+  } > DTCM
+
   .heap (NOLOAD) : ALIGN(8)
   {
     _sheap = .;
@@ -92,3 +102,4 @@ SECTIONS
 }
 
 ASSERT(_stack_size >= 16K, "stack below the staging budget the tracker asserts against")
+ASSERT(_edtcm <= _stack_limit, "the DTCM's data runs into the stack")

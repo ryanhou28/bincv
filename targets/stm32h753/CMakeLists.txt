@@ -51,6 +51,15 @@ function(bincv_m7_image target)
         -Wl,-Map=$<TARGET_FILE_DIR:${target}>/${target}.map
         -Wl,--print-memory-usage)
 
+    # Without a double FPU, libgcc's software double add is a unit in the last place
+    # off in one case (board_dadd.c), which would part an image from the host reference
+    # it is held to. Every double add goes through the wrapper instead.
+    if(NOT BINCV_M7_FPU STREQUAL "dp")
+        target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/board_dadd.c)
+        target_link_options(${target} PRIVATE -Wl,--wrap=__aeabi_dadd -Wl,--wrap=__aeabi_dsub
+                                               -Wl,--wrap=__aeabi_drsub)
+    endif()
+
     set_target_properties(${target} PROPERTIES
         SUFFIX ".elf"
         LINK_DEPENDS "${BINCV_M7_LDSCRIPT}")
@@ -94,6 +103,23 @@ target_compile_definitions(bincv_m7_lkstages PRIVATE BINCV_LK_STAGE_TIMING
 
 add_executable(bincv_m7_sensor startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_sensor.cpp)
 bincv_m7_image(bincv_m7_sensor)
+
+# The sensor stage as a camera's band interrupt runs it: two cameras line by line in
+# 16-row bands, cold in the cache as a DMA leaves them; forms, placements, the profile.
+add_executable(bincv_m7_sensorband startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_sensorband.cpp)
+bincv_m7_image(bincv_m7_sensorband)
+target_compile_definitions(bincv_m7_sensorband PRIVATE BINCV_SENSOR_ASM=1)
+
+# The same, with a stereo rig whose right camera bins on its sensor: three stages a band,
+# the left camera's binning stage (SensorBinMedianEdgeStream) among them.
+add_executable(bincv_m7_sensorbin3 startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_sensorband.cpp)
+bincv_m7_image(bincv_m7_sensorbin3)
+target_compile_definitions(bincv_m7_sensorbin3 PRIVATE BINCV_SENSOR_ASM=1 BINCV_M7_BIN3=1)
+
+# The sensor stage at half size: resizeAreaHalf's arms, the fused stream against a
+# caller's own staging, and the stage at 188 and 94 wide.
+add_executable(bincv_m7_areahalf startup.c board.c syscalls.c string.c m7_harness.cpp bincv_m7_areahalf.cpp)
+bincv_m7_image(bincv_m7_areahalf)
 
 # Not a kernel: what single instructions cost on this core, which the DSP arms are
 # written against.

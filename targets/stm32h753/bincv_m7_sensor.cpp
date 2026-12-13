@@ -69,10 +69,13 @@ void fill() {
 
 const uint8_t* row(size_t i) { return g_rows + (i % kRows) * kW; }
 
-uint32_t timeMedian() {
+/// `shift` moves the rows off their 4-byte alignment, which the aligned median's gate
+/// excludes: with it set, that arm's switch must make no difference.
+uint32_t timeMedian(size_t shift = 0) {
     const uint32_t t0 = boardCycles();
     for (size_t y = 0; y < kH; ++y) {
-        const uint8_t* rows[3] = {y == 0 ? nullptr : row(y - 1), row(y), row(y)};
+        const uint8_t* rows[3] = {y == 0 ? nullptr : row(y - 1) + shift, row(y) + shift,
+                                  row(y) + shift};
         bincv::impl::medianRow<3, uint8_t>(rows, kW, g_out, bincv::kMedianReferenceL);
     }
     return boardCycles() - t0;
@@ -137,6 +140,16 @@ void setAligned(bool on) {
 #endif
     (void)on;
 }
+
+void setMedianAligned(bool on) {
+#if defined(BINCV_MEDIAN_DSP)
+    bincv::impl::medianAlignedRowEnabled() = on;
+#endif
+    (void)on;
+}
+
+/// The arms before the aligned median, so the image times what it replaces.
+void setNew(bool on) { setMedianAligned(on); }
 
 size_t wordsDiffer(const uint32_t* a, const uint32_t* b, size_t n) {
     size_t bad = 0;
@@ -248,8 +261,13 @@ void cmdSensor(const char*) {
     timeChunked(g_bitsB);
     setArms(true);
     timeChunked(g_bits);
-    const size_t badChunk = wordsDiffer(g_bits, g_bitsB, kH * kStride);
-    boardPuts("-- sixteen rows a push, arms on against off, the whole frame --\n  ");
+    size_t badChunk = wordsDiffer(g_bits, g_bitsB, kH * kStride);
+    setNew(false);
+    timeChunked(g_bits);
+    setNew(true);
+    badChunk += wordsDiffer(g_bits, g_bitsB, kH * kStride);
+    boardPuts("-- sixteen rows a push, the whole frame: arms on, and the previous arms, each "
+              "against the portable arms --\n  ");
     boardPutU32(static_cast<uint32_t>(badChunk));
     boardPuts(badChunk == 0 ? " words differ\n" : " words DIFFER\n");
     if (bad != 0 || badPred != 0 || badChunk != 0) {
@@ -257,16 +275,23 @@ void cmdSensor(const char*) {
         return;
     }
 
-    enum { kMedOn, kMedOff, kEdgeAl, kEdgeUn, kEdgeOff, kMisOn, kMisOff, kStrOn, kStrOff,
-           kChOn, kChOff, kParts };
+    enum { kMedOn, kMedUn, kMedOff, kMedMisOn, kMedMisOff, kEdgeAl, kEdgeUn, kEdgeOff, kMisOn,
+           kMisOff, kStrOn, kStrPrev, kStrOff, kChOn, kChPrev, kChOff, kParts };
     uint32_t c[kParts][kRepeats];
     for (size_t r = 0; r < kRepeats; ++r) {
         setArms(true);
         c[kMedOn][r] = timeMedian();
+        c[kMedMisOn][r] = timeMedian(1);
         c[kEdgeAl][r] = timeEdge(0);
         c[kMisOn][r] = timeEdge(1);
         c[kStrOn][r] = timeStream(g_bits);
         c[kChOn][r] = timeChunked(g_bits);
+        setNew(false);
+        c[kMedUn][r] = timeMedian();
+        c[kMedMisOff][r] = timeMedian(1);
+        c[kStrPrev][r] = timeStream(g_bits);
+        c[kChPrev][r] = timeChunked(g_bits);
+        setNew(true);
         setAligned(false);
         c[kEdgeUn][r] = timeEdge(0);
         c[kMisOff][r] = timeEdge(1);
@@ -282,9 +307,14 @@ void cmdSensor(const char*) {
     for (size_t p = 0; p < kParts; ++p) v[p] = m7::medianOf(c[p], kRepeats);
 
     boardPuts("-- sensor stage parts, 752x480, cycles, median of 5 --\n");
-    putPart("median rows", "DSP arm", v[kMedOn]);
+    putPart("median rows", "aligned DSP arm", v[kMedOn]);
+    putPart("median rows", "unaligned DSP arm", v[kMedUn]);
     putPart("median rows", "portable arm", v[kMedOff]);
+    putRatio("aligned arm buys over the unaligned", v[kMedUn], v[kMedOn]);
     putRatio("DSP arm buys", v[kMedOff], v[kMedOn]);
+    putPart("median rows, misaligned", "aligned arm switched on", v[kMedMisOn]);
+    putPart("median rows, misaligned", "aligned arm switched off", v[kMedMisOff]);
+    putRatio("switch makes (its gate excludes these rows)", v[kMedMisOff], v[kMedMisOn]);
     putPart("edge rows", "aligned DSP arm", v[kEdgeAl]);
     putPart("edge rows", "unaligned DSP arm", v[kEdgeUn]);
     putPart("edge rows", "portable arm", v[kEdgeOff]);
@@ -294,10 +324,14 @@ void cmdSensor(const char*) {
     putPart("edge rows, misaligned", "aligned arm switched off", v[kMisOff]);
     putRatio("switch makes (its gate excludes these rows)", v[kMisOff], v[kMisOn]);
     putPart("stream, one row a push", "DSP arms", v[kStrOn]);
+    putPart("stream, one row a push", "DSP arms, median unaligned", v[kStrPrev]);
     putPart("stream, one row a push", "portable arms", v[kStrOff]);
+    putRatio("aligned median buys", v[kStrPrev], v[kStrOn]);
     putRatio("arms buy", v[kStrOff], v[kStrOn]);
     putPart("stream, 16 rows a push from the frame", "DSP arms", v[kChOn]);
+    putPart("stream, 16 rows a push from the frame", "DSP arms, median unaligned", v[kChPrev]);
     putPart("stream, 16 rows a push from the frame", "portable arms", v[kChOff]);
+    putRatio("aligned median buys", v[kChPrev], v[kChOn]);
     putRatio("arms buy", v[kChOff], v[kChOn]);
     boardPuts("OK\n");
 }

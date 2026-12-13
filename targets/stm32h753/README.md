@@ -32,10 +32,13 @@ changes, and one image compiling every kernel would age every figure on every ed
 |---|---|---|
 | `bincv_m7_reduce` | `REDUCE` | population count without an instruction (section 1) |
 | `bincv_m7_dense` | `DENSE` | dense disparity at both word types (section 2) |
-| `bincv_m7_track` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs` | the assembled feature tracker over a sequence (section 3) |
-| `bincv_m7_track_ondemand` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs` | the same tracker, its derivatives made where they are read (section 3) |
+| `bincv_m7_track` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs`, `SET resp`, `SET lkar` | the assembled feature tracker over a sequence (section 3) |
+| `bincv_m7_track_ondemand` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs`, `SET resp`, `SET lkar` | the same tracker, its derivatives made where they are read (section 3) |
 | `bincv_m7_track_grid` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs`, `SET topup` | the on-demand tracker detecting on a grid (section 3) |
 | `bincv_m7_sensor` | `SENSOR` | the sensor stage by part, DSP arms on and off (section 4) |
+| `bincv_m7_areahalf` | `AREAHALF`, `TAILSWEEP` | the sensor stage at half size, fed full-size rows; the stage at 188 and 94 wide (section 8) |
+| `bincv_m7_sensorband` | `BAND`, `MICRO` | the sensor stage as a camera's band interrupt runs it (section 11) |
+| `bincv_m7_sensorbin3` | `BIN3` (and `BAND`, `MICRO`) | the same source with `BINCV_M7_BIN3`: a stereo rig with one camera binned on its sensor, three stages a band (section 12) |
 | `bincv_m7_cycles` | `CYCLES` | what single instructions cost on this core: the model the DSP arms are written against (section 4) |
 | `bincv_m7_stereo` | `STEREO` | sparse stereo by stage, its arms off and on (section 5) |
 | `bincv_m7_essential` | `ESSENTIAL`, `ESSENTIALDUMP` | the five-point RANSAC, scoring both ways; the models and masks in full (section 6) |
@@ -121,6 +124,18 @@ its sensitivity to the bus.)
 5. **Sparse stereo**: BRIEF, the descriptor stage and the window refinement.
 6. **The five-point essential matrix under RANSAC.**
 7. **Sub-pixel corner refinement.**
+8. **The sensor stage at half size**, fed full-size rows: a 2x2 area downsample fused
+   ahead of the median and the edge test, and the stage at widths that are not a multiple
+   of 8.
+9. **Cores without a double FPU**, priced on this one: the images built for a
+   single-precision FPU or none, the corner response read whole from a table, and
+   Lucas–Kanade's iterations in `float` and in integers.
+10. **Code size for 512 KB parts**, and what section 9 left open: the tracker's flash by
+    function, the paths an image carries and never runs, the `Double` form's cost where the
+    narrow forms are compiled, the `Fixed` form's one failed point, and the edge cut-off.
+11. **The sensor stage toward 1.5 ms a camera**, in the shape a camera's band interrupt
+    hands it over: profiled by pass and by placement, and the forms that try to close the
+    gap.
 
 All at 480 MHz, from the logs named under each table. Every launch returned the same cycle
 count to within 0.02%: this core has no frequency scaling, no other process and no OS, so
@@ -354,8 +369,8 @@ Buffer geometry, so exact; the stack is measured by painting.
 | corner pool (8,192) and the kept corners (200) | 67,936 | D2 SRAM |
 | tracks | 4,200 | D2 SRAM |
 | **everything the pipeline holds** | **511,848** | |
-| stack, measured | 8,492 | DTCM |
-| flash, the whole image | 112,936 | |
+| stack, measured | 8,468 | DTCM |
+| flash, the whole image | 113,912 | |
 
 The first three rows are the 436,704 bytes the published footprint counts. The pool's
 size is a cost in sweeps, never in the answer: 34 of the 82 detections outran it and
@@ -368,15 +383,19 @@ frames):
 
 | stage | cycles per frame | ms at 480 MHz | share |
 |---|---|---|---|
-| sensor stage | 2,879,702 | 6.00 | 18.1% |
-| pyramid | 480,238 | 1.00 | 3.0% |
-| derivatives | 452,329 | 0.94 | 2.9% |
-| detect | 1,083,175 | 2.26 | 6.8% |
-| track | 10,971,235 | 22.86 | 69.1% |
-| **the frame** | **15,866,680** | **33.06** | |
+| sensor stage | 2,523,370 | 5.26 | 16.1% |
+| pyramid | 480,104 | 1.00 | 3.1% |
+| derivatives | 452,273 | 0.94 | 2.9% |
+| detect | 1,085,982 | 2.26 | 6.9% |
+| track | 11,085,841 | 23.10 | 70.9% |
+| **the frame** | **15,627,572** | **32.56** | |
 
 For scale only — there is nothing on this part to compare it with yet: a full-resolution
 frame through the whole tracker in 33 ms.
+
+The sensor stage was 2,879,702 cycles (6.00 ms) before the median's aligned arm (section 4);
+track moved from 10,971,235 to 11,085,841 with no change to its code, which is the layout
+band this image's other stages sit in.
 
 ### What moved it
 
@@ -612,14 +631,27 @@ arms:
 
 ### The edge test on aligned rows
 
-When the three rows are 4-byte aligned and the width is a multiple of 8, the edge row takes
-each pixel's neighbours out of the middle row's own aligned words by those shifts, keeps its
-thresholds on the GE flags, and gathers eight pixels' bits at once: `sel` picks each lane's
-bit out of a constant and one `usad8` sums the four lanes into a byte. Any other row takes
+When the three rows are 4-byte aligned, the edge row takes each pixel's neighbours out of
+the middle row's own aligned words by those shifts, keeps its thresholds on the GE flags,
+and gathers eight pixels' bits at once: `sel` picks each lane's bit out of a constant and
+one `usad8` sums the four lanes into a byte. A width that is not a multiple of 8 ends in a
+partial chunk, whose words past the row are read as zero without being loaded (section 8);
+a row of whole chunks compiles without that code. Any other row takes
 the unaligned arm, so the switch (`impl::edgeAlignedRowEnabled`) must make no difference on a
 row a byte off alignment, and it does not (below). GCC's scheduling pass before register
 allocation makes this loop spill, so the row is compiled with that pass off: 1.19× on the row.
 1,196 bytes of flash.
+
+### The median on aligned rows
+
+SEAL's median at a pixel takes the pixel above, the pixel itself and the one to its right,
+with zero past the row's end. When the rows are 4-byte aligned and the width is a multiple
+of 4, the right-hand word is funnel-shifted out of the row's own aligned words,
+`(s >> 8) | (n << 24)`, instead of loaded a byte off alignment; past the last word the next
+word is 0, which is the zero fill. Three `usub8`/`sel` pairs make a median of three for four
+pixels. Any other row, and any pattern other than the reference's L, takes the unaligned arm
+(`impl::medianAlignedRowEnabled`), and a row a byte off alignment times the same with the
+switch on or off. 976 bytes of flash on the tracker's image.
 
 ### The stream reads the caller's rows where they are
 
@@ -633,22 +665,80 @@ does, so the edge rows it hands over take the aligned arm.
 
 `bincv_m7_sensor` runs every row of both parts, and the aligned edge arm over all four of its
 predicates at thirteen thresholds either side of 0, 128 and 255, against the portable arms
-before it times anything; 0 values differ
-([log](../../docs/reports/logs/m7-sensor-cortex-m7-launches.log)). Cycles for 480 rows of 752,
-median of 5:
+before it times anything, and the stream pushed sixteen rows at a time over the whole frame
+with the arms on and with the median's unaligned arm, each against the portable arms; 0 values
+differ ([log](../../docs/reports/logs/m7-sensor-cortex-m7-launches.log)). Cycles for 480 rows
+of 752, median of 5:
 
 | | portable | DSP arm | |
 |---|---|---|---|
-| median rows | 3,971,729 | 1,179,948 | 3.37× |
-| edge rows, the unaligned arm | 7,535,762 | 2,306,336 | 3.27× |
-| edge rows, the aligned arm | | **1,393,790** | 1.65× the unaligned |
-| edge rows a byte off alignment, aligned arm on / off | | 2,455,138 / 2,454,348 | its gate excludes them |
-| the stream, a row a push from rows in the cache | 12,700,726 | 2,872,800 | 4.42× |
-| **the stream, sixteen rows a push from a frame** | 12,374,149 | **2,694,698** | 4.59× |
+| median rows, the unaligned arm | 4,366,923 | 1,255,635 | 3.48× |
+| median rows, the aligned arm | | **879,342** | 1.43× the unaligned |
+| median rows a byte off alignment, aligned arm on / off | | 1,609,458 / 1,608,454 | its gate excludes them |
+| edge rows, the unaligned arm | 7,548,597 | 2,306,404 | 3.27× |
+| edge rows, the aligned arm | | **1,394,132** | 1.65× the unaligned |
+| edge rows a byte off alignment, aligned arm on / off | | 2,456,346 / 2,455,513 | its gate excludes them |
+| the stream, a row a push from rows in the cache | 13,456,892 | 2,547,281 | 5.28× |
+| the same, the median's unaligned arm | | 3,101,648 | |
+| **the stream, sixteen rows a push from a frame** | 12,227,882 | **2,376,697** | 5.14× |
+| the same, the median's unaligned arm | | 2,885,797 | |
 
-The last row is the shape of a caller whose rows arrive in blocks and are checked as they
-land: each block of the frame is read once before it is pushed. In the tracker the stage went
-from 4,246,284 to 2,879,702 cycles a frame, 1.47× (section 3).
+The last rows are the shape of a caller whose rows arrive in blocks and are checked as they
+land: each block of the frame is read once before it is pushed. The image before the median's
+aligned arm timed the median at 1,179,948 and the sixteen-row stream at 2,694,698; the same
+code times 1,255,635 and 2,885,797 here, so arms are compared inside one image. In the tracker
+the stage went from 4,246,284 to 2,879,702 cycles a frame with the edge arm and the in-place
+stream, and to 2,523,370 with the aligned median (section 3).
+
+### Toward two milliseconds a frame: the rule, written before measuring
+
+A camera's sensor stage at 752×480 cost 2,879,702 cycles a frame in the tracker (6.0 ms),
+and a caller binarizing two cameras on the board pays it twice inside its camera interrupts.
+The ask is about 2 ms a frame (about 1M cycles); 3 ms (1.44M) is still worth having. Three
+changes are measured, each behind its own run-time switch so one image times both sides:
+
+- the median on aligned rows, its right-hand sample funnel-shifted out of aligned words
+  instead of loaded a byte off alignment (`impl::medianAlignedRowEnabled`);
+- the edge test with its threshold in bit 7 by a saturating add and four bits gathered by
+  one multiply, four pixels a step (`impl::edgeSatGatherEnabled`, against `edgeByte8`);
+- the stream making each median row in the same pass as the edge row above it
+  (`impl::medianEdgeFusedEnabled`, against the two passes).
+
+The rule:
+
+- **Exact, or nothing ships.** The host suites, `bincv_m7_sensor`'s comparisons (every row
+  of both parts against the portable arms, the edge arm over four predicates at thirteen
+  thresholds, the stream pushed sixteen rows at a time against the portable arms over the
+  whole frame) at 0 differences, and the tracker over the full sequence bit-identical to
+  the host on every frame.
+- **Each change ships if it is faster on its own part by more than the ~1% layout band**,
+  timed against the arm it replaces in the same image, and a case its gate excludes times
+  the same with its switch on and off. Saturating edge forms measured slower than the GE
+  flags before (above); if this one does too, it is dropped.
+- **Memory does not grow:** the stream's scratch stays 3,008 bytes at 752 wide, and no
+  allocation or deep stack enters a push, which runs in a camera's interrupt. Flash and
+  stack are reported as facts.
+- **The result is judged against the ask in the tracker's cycles a frame:** at or under
+  about 1M it meets it, at or under 1.44M it is the 3 ms worth having, and above that it is
+  reported as partial, for the owner to weigh.
+
+### Toward two milliseconds a frame: the result
+
+**Partial: 2,879,702 to 2,523,370 cycles a frame in the tracker, 1.14×, 5.26 ms.** Exact on
+every check: the comparisons above at 0 differences, the tracker bit-identical to the host
+on all 1,709 frames ([log](../../docs/reports/logs/m7-track-cortex-m7.log)), the host suites
+green. The stream's scratch stays 3,008 bytes; the tracker's measured stack is 8,468.
+
+- **The median on aligned rows ships:** 1.43× on its part, 1.21× on the stream.
+- **The saturating edge test is dropped:** 0.92× against the GE-flag arm on the same rows,
+  as the saturating forms before it.
+- **The fused pass is dropped:** 0.92× to 0.96× against the two passes. Both are in the
+  history at `2dabf8a` with their switches.
+
+Why 2 ms is out of reach in C on this formulation: the median needs seven DSP instructions
+per four pixels and the edge test about twenty more with its loads and gather, near thirty
+for both; at the 1.5 instructions a cycle these loops measure, 752×480 is about 1.8M cycles
+before stores and loop overhead, where the ask is 1M.
 
 ## 5. Sparse stereo
 
@@ -914,3 +1004,916 @@ which is what lets its output be held to the host's. They price kernels, not a p
 keypoint counts, windows and thresholds, and the descriptor stage's cost in particular grows
 with the product of the two sides' keypoint counts. **No comparison** against another library
 on this part ([#108](https://github.com/ryanhou28/bincv/issues/108)).
+
+## 8. The sensor stage at half size
+
+A frontend running at 376×240 behind a 752×480 camera needs half-size edge bits from
+full-size rows. `resizeAreaHalf` (ops/resizeAreaHalf.hpp) averages each 2×2 block,
+`(a + b + c + d + 2) >> 2`, which is `cv::resize` with `INTER_AREA` at an exact factor of two
+and is held to it bit for bit on the host. `AreaHalfMedianEdgeStream`
+(ops/areaHalfMedianEdgeStream.hpp) takes full-size rows two at a time, boxes each pair into a
+ring of half-width rows and runs the sensor stage's median and edge rows on them in place:
+5 rows of 376, 1,880 bytes of scratch, and no row copied.
+
+Two other ways reach the same bits, and the stream is judged against the better of them:
+boxing the frame and then streaming it, which holds a 90,240-byte half frame, and boxing a
+block of rows into a staging buffer and pushing that to `MedianEdgeStream`, which holds the
+staged rows (8 × 376) beside that stream's own 4 rows (4,512 bytes) and copies one row a push.
+
+The same image times the stage at 188×120 and 94×60, the widths a quarter- and
+eighth-size frame has. There the DSP arms' aligned rows used to decline the row: the edge
+test's needed a width that is a multiple of 8, the median's a multiple of 4, and 188 and 94
+fell back to the unaligned arms. The edge test's aligned row now takes the row's last,
+partial chunk through a load that reads the bytes past the row as zero without loading
+them. The median's was given the same treatment, measured slower at 94 wide (below), and
+taken out: its aligned rows still need a multiple of 4.
+
+### The rule, written before measuring
+
+- **Exact, or nothing ships.** On the board: the box's SWAR and DSP arms against its scalar
+  body over the whole frame; the fused stream and the staged one, with every box arm and the
+  sensor arms with and without their aligned rows, against the portable chain over the whole
+  frame; the stream at 376, 188 and 94 wide with the aligned rows on, the edge's off and all
+  off, against the portable arms; all at 0 differences. On the host: the suites green,
+  `cv::resize` matched at 8 and 16 bits, and the DSP arms held to the same oracles through
+  `BINCV_EMULATE_DSP`.
+- **The box's default arm on this core is the fastest** by more than the ~1% layout band.
+  The DSP arm comes in three forms behind one switch (`impl::areaHalfDspForm`): the four
+  `uxtab16` of a lane chained, as the audit's probe had it; the even and odd bytes summed
+  in two independent pairs and joined by a plain add; and half the outputs by `uxtab16`,
+  half by SWAR, so DSP and plain ALU instructions can issue side by side. The default form
+  is the one whose fused stream is fastest, if it beats the chained form by more than the
+  band; otherwise the chained form stays. SWAR is the default where DSP is absent if it
+  beats the scalar body by more than the band.
+- **The fused stream ships as the half-size stage if it takes no more cycles a frame than the
+  staged form, within the ~1% band**, both timed in one image with the DSP box: it holds
+  1,880 bytes against 4,512. If it is slower by more than the band, the 2.6 KB it saves
+  against the cycles it costs is a trade for the owner, reported, not decided here.
+- **The tails ship if exact and faster than what they replace by more than the ~1% band**:
+  at 188 wide against the edge's aligned rows off (the median's were already on there), at
+  94 wide against both off. At 752 wide, whose rows never reach the tail code, the re-taken
+  `bincv_m7_sensor` must time within the ~1% band of its previous log (the stream, sixteen
+  rows a push, 2,376,697), or the change to the loop's last word cost the common case.
+- Reported as facts: the stage against the 752×480 stream it replaces, against the
+  376×240 stream alone (what a sensor that bins in its own pixel array leaves to do), the
+  milliseconds at 480 MHz, flash and stack.
+
+### What it measured
+
+Three sittings, every launch the same cycle count to within 0.1%
+([AREAHALF log](../../docs/reports/logs/m7-areahalf-cortex-m7-launches.log),
+[SENSOR log](../../docs/reports/logs/m7-sensor-cortex-m7-launches.log)). Every comparison in
+the rule's first item: 0 differences.
+
+**The box.** Cycles for one 752×480 frame, median of 5:
+
+| arm | cycles | |
+|---|---|---|
+| scalar body | 919,414 | |
+| 32-bit SWAR | 604,982 | 1.52× the scalar body |
+| DSP, chained | **491,944** | 1.23× SWAR |
+| DSP, tree | 528,323 | |
+| DSP, mixed with SWAR | 541,258 | |
+
+SWAR passes its rule, so it stays the default where the DSP extension is absent. Alone,
+the chained DSP form is the fastest; inside the stage the order turns over:
+
+| the fused stage, 752×480 in, 376×240 bits out | cycles |
+|---|---|
+| DSP box, chained | 1,234,761 |
+| **DSP box, tree** | **1,157,212** |
+| DSP box, mixed | 1,239,746 |
+| SWAR box | 1,296,616 |
+| scalar box | 1,518,666 |
+| tree box, aligned median and edge rows off | 1,584,360 |
+
+The tree form takes 6.3% fewer cycles than the chained one (4.8% in the first sitting,
+which is when the default was changed), so **the tree form is the default**
+(`impl::areaHalfDspForm`). A likely reason, not measured apart: inside the stage the box's
+row pair is compiled beside the median and edge rows, and two independent pairs of `uxtab16`
+leave the scheduler more to place than one chain of four.
+
+**The fused stream against the staged form: passes.** Staged with the same tree box,
+1,271,717 cycles, so the fused stream takes 9% fewer and holds 1,880 bytes against 4,512. The
+staged form's best box is the chained one (1,195,801), and the fused stream still takes
+3.2% fewer cycles than that.
+
+**The stage against what it replaces**, in the same image:
+
+| | cycles | ms at 480 MHz |
+|---|---|---|
+| `MedianEdgeStream` at 752×480, the full-size stage | 2,491,932 | 5.19 |
+| **the fused half-size stage** | **1,157,212** | **2.41** |
+| `MedianEdgeStream` at 376×240 over a boxed frame, no box | 677,845 | 1.41 |
+
+The half-size stage costs 0.46 of the full-size one. Against a sensor that bins in its own
+pixel array, which leaves only the 376×240 stream to do, it costs 1.71×: the box adds
+479,367 cycles a frame, 1.0 ms. Stack: 1,204 bytes for the whole AREAHALF command. The flash the stage
+adds was not isolated in this image; the edge row's partial-chunk instantiation is 2,266
+bytes of it.
+
+**The tails: the edge's passes at 188, fails at 94.**
+
+| stream, aligned rows | on | edge's off | all off | |
+|---|---|---|---|---|
+| 188×120 | **223,433** | 258,997 | 302,630 | the edge tail 1.16× |
+| 184×120 (a multiple of 8, for scale) | 201,261 | | | |
+| 94×60 | 104,718 | 102,409 | 101,699 | the edge tail **0.97×** against all off |
+
+At 94 the edge's aligned row with its partial chunk is 3% slower than the unaligned arm.
+In the second sitting the median's partial word, then still in, cost the 94-wide stage
+4.8% (105,372 against 100,514 cycles); that one was taken out. The edge's is the same code
+at 188 and at 94, and the rule as written passes one width and fails the other; shipping it
+at 188 alone would need a width cut-off that nothing here decides. **It stays on, and the
+call is the owner's**: 15% at 188 against 3% at 94, where the stage is 0.2 ms either way.
+Section 9 has since measured the widths between and set a cut-off by rule: the aligned arm
+takes a partial chunk from 98 wide, so a 94-wide row takes the unaligned arm.
+
+**The 752-wide stream: within the band.** The first sitting's tail code, compiled into the
+same body as the whole-chunk loop, timed `bincv_m7_sensor`'s sixteen-row stream at 2,443,825
+cycles, 2.8% slower than 2,376,697, though the row parts alone timed faster. The 8116c91
+image, rebuilt and re-flashed in the second sitting, reproduced 2,376,697 exactly, so the
+board had not moved. A row of whole chunks or words now compiles to its old body (the M7
+disassembly of `edgeRowAligned` and `medianRow` is identical to 8116c91's), and the stream
+times **2,359,860**, 0.7% faster; the median and edge row parts are within 0.04% of their
+previous figures.
+
+## 9. Cores without a double FPU
+
+Many cores a small drone or camera carries have a single-precision FPU (Cortex-M4F, M33,
+Xtensa LX7) or none (RISC-V cores such as the GAP8's). There, every `double` operation is a
+call into libgcc's software routines, tens of cycles each. This section prices binCV's
+`double` on such cores by building the same images for them and running them here.
+
+**`BINCV_M7_FPU`** (cmake/toolchain-cortex-m7.cmake) selects the FPU the images are built
+for: `dp`, the H7's own and every figure above; `sp`, `-mfpu=fpv5-sp-d16`, so `float` is in
+hardware and `double` in software; `none`, `-mfloat-abi=soft`. An `sp` or `none` image runs
+on this part at the same clock and memory, so its time less the `dp` image's is the price of
+the missing FPU and nothing else. Those images also link [board_dadd.c](board_dadd.c): the
+toolchain's software double add is a unit in the last place off in one case (opposite signs,
+exponents exactly 33 apart, a sum that falls a binade), which would part an image from the
+host reference it is held to.
+
+Two changes come with the section, each switchable:
+
+- **The corner response from one table.** With the root table on, the 3x3 response still did
+  `float(0.5 * (double(xx + yy) - root))` per pixel with a gradient: a conversion, a subtract,
+  a multiply and a narrowing, all software without a double FPU. That value depends only on
+  `xx`, `yy` and `|xy|`, each 0..9, so `impl::kCornerResponse3x3` holds all 1,000 floats
+  (4,000 bytes), filled by the compiler from the same expression. `SET resp 1` selects it.
+- **Lucas–Kanade in `float` or in integers** (`LKParams::arithmetic`, `SET lkar 0|1|2`). Each
+  `Double` iteration forms four bilinear weights, two right-hand sides from five integer sums
+  each, a 2x2 solve and two stopping tests: about 50 software operations without a double
+  FPU. `Float` does the same in single precision, with the eigenvalue gate formed as
+  `2 det / (S + sqrt(D))` from the exact integer determinant. `Fixed` uses OpenCV's 14-bit
+  bilinear weights, an exact 64-bit right-hand side, the displacement in 16-bit fixed point
+  and one rounded integer division per component; only the gate and the point's final write
+  are `float`, once per point and level. Neither is bit-exact against `Double`, so neither is
+  ever a default: a caller chooses one.
+
+### The rules, written before measuring
+
+Every board run below must match its host reference: for `TRACK`, `frontend_sequence --out`
+with the same `--lk` and `--response-table`, every frame's digest equal and every point
+bit-identical; for `ESSENTIAL` and `KNOWNROT`, the digests `m7_reference essential` prints.
+A run that does not match is reported as a failure and decides nothing. Runs are of
+`bincv_m7_track_ondemand` (derivatives made where they are read, the 1/2/2/2 ladder: the
+configuration binVIO runs) over the first 200 frames of EuRoC V1_02 at 752x480. The band is
+this section's 1%: a single run here repeats to within 0.02%, and figures that moved by less
+than about 1% between images of the same code have come from code layout (section 8).
+
+1. **The response table is exact or nothing.** `Corner.ResponseTable_EveryWindowCount` holds
+   all 1,900 window counts and whole response rows to `minEigenValue`; on the board, `resp`
+   on matches the host reference in `dp` and `sp` images.
+2. **Its default.** `detect`, mean cycles a frame, `resp` off and on, in the `dp` and `sp`
+   images. If the table is no slower in `dp` (within the band) and faster in `sp` by more than
+   the band, it becomes the M-profile default. If it is slower in `dp` by more than the band
+   and faster in `sp` by more than the band, it becomes the default only where the compiler
+   reports no double FPU (`__ARM_FP` without bit 3). Otherwise it stays off. Its 4,000 bytes
+   of flash are reported beside the cycles.
+3. **The LK forms' accuracy** is `benchmark/lk_arith_accuracy.cpp`'s rule, at 752x480 and
+   376x240: a form passes if its count of answers different from `Double`'s (a status that
+   differs, or both tracked and more than `epsilon`, 0.03 px, apart) is no larger than a
+   control's, the `Double` form on the same points moved 2^-12 px.
+4. **The LK forms' speed.** `track` in the `dp`, `sp` and `none` images, `lkar` 0, 1 and 2,
+   as cycles per point handed to the tracker (the forms keep slightly different tracks, so
+   frames carry slightly different counts). A form is documented as the choice for a core
+   without a double FPU if it passes rule 3 and its `sp` cycles per point are below
+   `Double`'s by more than the band; for a core with no FPU, the same against `Double` in
+   the `none` image. `Double` stays the default everywhere. The `dp` figures are reported:
+   whether a narrow form also pays on this part is a question for a caller's own accuracy
+   rule, since the points change.
+5. **The five-point solver and the cheaper model**, reported as facts: `ESSENTIAL` and
+   `KNOWNROT` in the `dp` and `sp` images, per scene, so the known-rotation estimator's
+   price without a double FPU stands beside the five-point solver's.
+6. **The edge's partial last chunk, a width cut-off.** `TAILSWEEP` (bincv_m7_areahalf) times
+   the stream at every even width from 90 to 186 that is not a multiple of 8, the edge's
+   aligned rows on and off, after holding both to the portable arms. The cut-off is the
+   smallest width W such that at every measured width from W up, the aligned rows are faster
+   by more than the band; below W the edge row declines the partial chunk and takes the
+   unaligned arm. If the widths that pay do not form such a run from 186 down (a width above
+   W that does not pay), no cut-off is set, the tail stays on at every width, and the sweep is
+   reported for the owner.
+
+
+### What it measured
+
+Four sittings. The first ran every rule's measurement on the code the rules were written
+against; the second checked what the decisions changed (below, under rule 6 and "What the
+changes cost the `Double` form"); the third and fourth timed the fix that check called for
+(the fourth re-took rule 4 on it; the third was cut off after its first two runs). The host was busy with other work throughout (load 11 to
+25), which no figure here can see: each is a cycle count taken on the board. **Every
+`TRACK` run matched its host reference**: in every run of every sitting, 199 of 199 frames'
+integer digests equal and every point bit-identical
+([logs](../../docs/reports/logs/m7-track-ondemand-fpu-dp-lkar0-resp0-cortex-m7.log), one per
+image and setting, named `m7-track-ondemand-fpu-<image>-lkar<n>-resp<n>`).
+
+**1. The response table is exact: passes.** `Corner.ResponseTable_EveryWindowCount`: 0 of
+1,900 window counts and 0 response rows differ. On the board, `resp 1` matched the host
+reference in the `dp` and the `sp` image.
+
+**2. Its default: on, wherever the root table is.** `detect`, mean cycles a frame, first
+sitting ([logs](../../docs/reports/logs/m7-track-ondemand-fpu-sp-resp1-cortex-m7.log),
+`m7-track-ondemand-fpu-<image>-resp<n>`):
+
+| image | `resp 0` | `resp 1` | |
+|---|---|---|---|
+| `dp` | 911,037 | **838,277** | 8.0% fewer cycles |
+| `sp` | 1,967,090 | **878,552** | 2.24x faster |
+
+The table is no slower with the double FPU and faster without it, both by more than the
+band, so it is the M-profile default: `BINCV_CORNER_RESPONSE_TABLE_DEFAULT` now follows
+`BINCV_CORNER_ROOT_TABLE_DEFAULT`. Its 4,000 bytes of flash were already in every image that
+compiles the switch, on or off. With it, detection built for a single-precision FPU costs
+within 5% of what it costs with the double FPU.
+
+**3. The forms' accuracy: `Float` passes, `Fixed` fails.** `lk_arith_accuracy`, EuRoC V1_02,
+every fifth frame pair of 1,710 frames
+([log](../../docs/reports/logs/lk-arith-accuracy-x86_64.log)):
+
+| | points | different answers | status flips | median distance | p99.9 | largest |
+|---|---|---|---|---|---|---|
+| **752x480** | 31,794 | | | | | |
+| `Float` | | **0** | 0 | 0 px | 6.1e-5 px | 3.6e-4 px |
+| `Fixed` | | **4** | 0 | 3.1e-5 px | 6.6e-3 px | 0.11 px |
+| control, `Double` moved 2^-12 px | | 7 | 0 | 0 px | 0 px | 3.93 px |
+| **376x240** | 15,666 | | | | | |
+| `Float` | | **0** | 0 | 0 px | 3.1e-5 px | 1.3e-4 px |
+| `Fixed` | | **1** | 0 | 2.4e-5 px | 6.7e-3 px | 1.01 px |
+| control | | 0 | 0 | 0 px | 0 px | 8.6e-3 px |
+
+`Float` agrees with `Double` on every point at both sizes, 97% or more of them to the bit. `Fixed`
+has fewer different answers than the control at 752x480 and one more at 376x240, a point
+both forms tracked and left 1.01 px apart, where the control changed nothing. The rule asks
+for both sizes, so `Fixed` fails it. Its typical point is as close as `Float`'s (a median of
+3e-5 px); what it fails on is one point in 15,666 that settles somewhere else, which `Double`
+itself does for 7 points in 31,794 when its input moves by 2^-12 px.
+
+The same benchmark at `epsilon` 0.1 px (`--eps 0.1`, every form and the tracker, with a
+different answer then needing 0.1 px), reported and deciding nothing: `Float` 0 different
+answers at both sizes; `Fixed` 5 at 752x480 against the control's 2, and 1 at 376x240
+against 0. A coarser stopping step does not rescue `Fixed`.
+
+**4. The forms' speed: `Float` is the choice without a double FPU.** `track`, cycles per
+point handed to the tracker (28,942 points over the 199 frame pairs in every run: the forms
+kept the same tracks). These are the fourth sitting's, on the code as it now stands (the
+inlining change under "What the changes cost the `Double` form" moved them; the first
+sitting's figures are within 3.3% of these and gave every verdict below the same way):
+
+| image | `Double` | `Float` | `Fixed` |
+|---|---|---|---|
+| `dp` | 105,887 | 98,908 (6.6% fewer) | 103,121 (2.6% fewer) |
+| `sp` | 183,445 | **99,411 (45.8% fewer)** | 104,834 (42.9% fewer) |
+| `none` | 192,655 | **145,659 (24.4% fewer)** | 116,655 (39.4% fewer) |
+
+and the whole frame, mean cycles (ms at 480 MHz), `resp 0`:
+
+| image | `Double` | `Float` | `Fixed` |
+|---|---|---|---|
+| `dp` | 19,334,743 (40.3) | 18,320,044 (38.2) | 18,932,818 (39.4) |
+| `sp` | 31,728,099 (66.1) | 19,506,200 (40.6) | 20,295,757 (42.3) |
+| `none` | 33,017,316 (68.8) | 26,181,192 (54.5) | 21,963,213 (45.8) |
+
+`Float` passes rule 3 and is faster than `Double` by far more than the band in the `sp` and
+the `none` image, so it is **the documented choice for a core without a double FPU, with or
+without a single-precision one**. Without a double FPU, `Double` adds 64% to 71% to the
+frame. `Float` and the response table together bring the `sp` image to about the `dp`
+default build's own frame: 31.7 M cycles less 12.2 M for `Float` and 1.1 M for the table is
+18.4 M (38.4 ms), against 18.7 M (39.0 ms) for the `dp` build with the table on and the
+narrow forms compiled out; both are sums of savings measured in separate runs. `Fixed` is
+the fastest form with no FPU at all, 20% fewer cycles a point than `Float` there, but it
+failed rule 3 and is not documented as a choice: a caller whose own accuracy rule admits it
+may still select it. `Double` stays the default everywhere. In the `dp` image `Float` is
+6.6% faster, and since it changes points, that is for a caller's own rule. Stack: 7,668 to
+7,860 bytes in every run.
+
+Flash: the `bincv_m7_track_ondemand` image measured here is 135,080 bytes for `dp`, 143,016
+for `sp` and 145,224 for `none` (the software `double` and `float` routines). Against the
+image built from the code before this section (117,332 bytes of text), the `dp` one carried
+17.6 KB more: the 4,000-byte table and the `Float` and `Fixed` forms, which a program
+carries whether it selects them or not, because the form is chosen at run time. That is
+paid on a core that has no use for them, so after this sitting the narrow forms became a
+compile-time choice as well (`BINCV_LK_NARROW_FORMS`): compiled by default only where the
+compiler reports no double FPU (`__ARM_FP` without bit 3, or no FPU; RISC-V without D), and
+on request anywhere else; the tracking images request them so one image times all three.
+Built for `dp` without them, the image's text is 121,624 bytes, the 4,000-byte table and
+292 bytes over the earlier code; with them (and the inlining fix below), 141,284.
+
+**5. The five-point solver and the cheaper model.** `ESSENTIAL` and `KNOWNROT`, cycles for
+each scene's whole RANSAC ([dp](../../docs/reports/logs/m7-essential-dp-fpu-cortex-m7-launches.log),
+[sp](../../docs/reports/logs/m7-essential-sp-fpu-cortex-m7-launches.log)):
+
+| scene | five-point, real-root, `dp` | `sp` | known rotation, `dp` | `sp` |
+|---|---|---|---|---|
+| 200 points, 30% outliers | 14,414,118 (30.0 ms) | 88,723,435 (184.8 ms) | 239,945 (0.50 ms) | 651,178 (1.36 ms) |
+| 500 points, 30% outliers | 19,635,614 (40.9 ms) | 94,949,069 (197.8 ms) | 575,837 (1.20 ms) | 1,367,360 (2.85 ms) |
+| 1,000 points, 50% outliers | 147,038,130 (306.3 ms) | 534,597,441 (1,113.7 ms) | 2,550,006 (5.31 ms) | 3,560,623 (7.42 ms) |
+
+One solve: five-point real-root 419,629 cycles in `dp`, 3,276,261 in `sp` (7.8x); the
+two-point known-rotation solve 335 and 4,780. Without a double FPU the five-point RANSAC
+costs 3.6 to 6.2 times more and the known-rotation one 1.4 to 2.7 times more, so the gap
+between them widens from 34–60x to 69–150x. The `sp` image's models, masks and iteration
+counts are the host's to the bit in every scene (software `double` contracts nothing). The
+`dp` image's masks and iteration counts are the host's and its models are the ones section 6
+publishes, which differ from the host's by the multiply-adds GCC fuses (section 6).
+
+Two readings to leave alone: the published five-point solver's whole-scene figures at 1,000
+points in `sp` passed 2^32 cycles and wrapped the 32-bit cycle counter, so they are not
+given; and its single solve timed faster in `sp` (2,595,974 cycles) than in `dp` (3,385,486),
+which nothing here explains.
+
+**6. The edge's partial last chunk: a cut-off at 98.** `TAILSWEEP`, 3 launches, every width's
+median the same to within 0.1% between launches, every width exact against the portable arms
+([log](../../docs/reports/logs/m7-tailsweep-cortex-m7-launches.log)). The aligned rows'
+speed-up of the whole median-and-edge stream (off cycles / on cycles):
+
+| width | 90 | 92 | 94 | 98 | 100 | 102 | 106 to 186 |
+|---|---|---|---|---|---|---|---|
+| speed-up | **0.965** | 1.034 | **0.983** | 1.045 | 1.266 | 1.139 | 1.013 to 1.311 |
+
+Every width from 98 up pays by more than the band (the least, 1.013 at 122), and 94 does
+not, so **W = 98**: `impl::kEdgeAlignedPartialMinWidth`. A row whose width is not a multiple
+of 8 takes the aligned arm from 98 wide; below it, the unaligned one. 92 pays on its own and
+is given up; the rule asks for a run of widths, and a cut-off that skipped 94 would rest on
+one measured point. For the 94-wide eighth frame of section 8, this is the 3% the table
+there reported lost.
+
+The image with the cut-off, swept again in the second sitting
+([log](../../docs/reports/logs/m7-tailsweep-cutoff-cortex-m7-launches.log)): 90, 92 and 94
+now time 0.998, 0.996 and 0.998, the aligned arm declining them as intended (the
+check that the gate is where it is said to be), and 98 to 186 are each within 2.5% of the
+first sweep. One of them, 122, came in at 1.008, inside the band where the first sweep had
+1.013; the rule run on this sweep alone would have put the cut-off at 124. The cut-off stays
+at 98, as the sweep it was decided on gave it, and the closeness of 122 is reported here for
+the owner: widths whose gain is near the band move across it with code layout.
+
+### What the changes cost the `Double` form
+
+`Double` stays the default everywhere, so what this section's code costs a caller who never
+selects a narrow form is measured on its own: the tracking image built from the code before
+this section (commit 077dfbb) against the current one, 200 frames, in the same sitting, both
+matching the host reference on every frame.
+
+| `track`, cycles a frame | before | this section's code | |
+|---|---|---|---|
+| second sitting, both forms compiled in | 14,773,345 | 15,353,175 | 3.9% more |
+| third sitting, `dp` default (forms compiled out) | 14,773,177 | **14,860,585** | **0.6% more** |
+| fourth sitting, forms compiled in, inlined again | (14,773,177) | 15,399,879 | 4.2% more |
+
+The first row is a finding, not a price: moving the per-iteration window sums into a helper
+the three forms share gave the compiler three callers, and it stopped inlining them into the
+`Double` loop. They are inlined there again by request, the narrow forms share one
+out-of-line copy, and a `dp` build no longer compiles the narrow forms at all (above). The
+second row, the build a `dp` caller gets, is inside the band. The third is a build that
+compiles the forms in, as every build for a core without a double FPU does by default:
+inlining the sums again did not take it back (the base figure is the third sitting's; the
+base image read 14,773,345 and 14,773,177 in two sittings, so the sittings agree), and what
+else the forms' presence moves out of the `Double` form's body was not found here. On those
+cores `Float` is the documented choice, and `Double`'s 4.2% stands as an open cost (section
+10 found it and closed it). `detect` with the table switched off reads 911,235 cycles
+against 896,119 before, 1.7% more from the switch's test in the loop; with the table on, the
+default, it reads 838,151, 6.5% fewer than before.
+
+## 10. Code size, and the forms' loose ends
+
+A part with 512 KB for code and data together (a GAP8's L2, an ESP32-S3's SRAM) holds a
+tracking program only if its code is small. binVIO's image for a no-FPU core carries 203 KB of
+binCV at the commit it pins (a2b5d0a), most of it Lucas–Kanade and corner code compiled once
+per bit depth and level type. This section measures the tracking images' text by function and
+cuts what no configuration runs, and closes what section 9 left open.
+
+**Terms.** *Text* is the image's `.text` as `arm-none-eabi-size` reports it, code and
+read-only data. *binCV's text* is the sized symbols whose mangled name is in namespace
+`bincv`, aliases counted once. An *on-demand level* is one whose derivatives are made where
+they are read (`ops/opticalFlowOnDemand.hpp`); its entry points admit only windows that
+stage, one word wide and at most `kStagedMaxRows` tall. A *forms-in* build compiles the
+`Float` and `Fixed` forms beside `Double`; the *`dp` default* build is what a caller with a
+double FPU gets, `Double` alone. The *base* is fp-forms' last commit, face97d.
+
+### The rules, written before measuring
+
+1. **Exact, or nothing ships.** Every `TRACK` run matches its host reference
+   (`frontend_sequence --out`, the same `--lk`): 199 of 199 digests and every point
+   bit-identical. `verify.sh` green in all four configurations, `verify_cortex_m.sh` green.
+2. **A size cut ships if it moves no result and costs no time.** It must lower the text of
+   the `bincv_m7_track_ondemand` image in the `dp` default build or a forms-in build, and in
+   the same sitting the `dp` default build's `track` (mean cycles a frame, 200 frames of
+   V1_02) must be no more than the band, 1%, above the base's, and the `none` image's
+   `Double` `track` no more than the band above the base's (`Double` is what binVIO runs
+   there). A cut that fails either time test is taken out and reported. Reported beside it,
+   deciding nothing: the text of every tracking image, and of binVIO main's
+   `binvio_m7_mobile` for `nofpu-mono` and `h7-mono` built against each binCV.
+3. **The `Double` form where the narrow forms are compiled** (section 9 left it 4.2% slower):
+   closed if, in the same sitting, a forms-in `dp` image's `Double` `track` is within the
+   band of the `dp` default build of the same code. If it is not, the stage breakdown
+   (`BINCV_LK_STAGE_TIMING`) of the two is reported for the owner.
+4. **The `Fixed` form's one point.** The point (376x240, frame 1045, point 26) was traced
+   before this rule was written: at level 0 the `Double` form's first step is 0.029996 px and
+   stops under the 0.03 px test; `Fixed`'s is 0.030001 px, so it goes on, and on a window
+   whose smallest eigenvalue is small it walks 1.01 px over the next iterations. The two
+   steps differ by 5e-6 px, below the Q16 step's own rounding (7.6e-6 px). One candidate is
+   tried, chosen for its reason and not for this point: the four bilinear weights rounded
+   once from the exact Q16 fraction, as OpenCV rounds them, where the form rounded the
+   fraction to Q14 first and the products again. It is kept if it passes `lk_arith_accuracy`'s
+   rule (section 9, rule 3) at both sizes, and with it `Fixed` becomes the documented choice
+   for a core with no FPU if its `none` cycles a point are below `Float`'s by more than the
+   band. If it fails, it is taken out, `Fixed` stays undocumented, and the failure is
+   reported as a stopping-test flip.
+5. **The edge cut-off's 122.** `TAILSWEEP` taken twice more, 3 launches each, on the current
+   code. Each width's speed-up is the median of the four sweeps (section 9's two and these);
+   section 9's rule 6 is applied to those medians. The cut-off stays at 98 if it gives 98 and
+   moves to what it gives otherwise.
+
+### What it measured
+
+**Summary.** The on-demand tracking image is 19.3 KB smaller in the `dp` default build
+(121,624 to 102,280 bytes of text) and 19.6 KB smaller with the narrow forms compiled in, bit
+for bit, and its `Double` tracking is 0.2% faster. On-demand levels no longer compile the
+paths an unstaged window takes, and two functions the compiler had started to inline are
+kept out of line. Those two were also section 9's 4.2%: `Double` with the narrow forms in now
+times within the band of the build without them. `Fixed`'s one point is a stopping-test flip;
+the one principled fix failed the accuracy rule, so `Fixed` stays undocumented. The narrow
+forms are now compiled by default on Xtensa too, and the build that leaves them out and
+selects one is tested. Two more `TAILSWEEP`s move the edge's partial-chunk cut-off from 98 to
+124, as rule 5 says, at no frame width binCV or binVIO uses.
+
+All times below are `track`, mean cycles a frame over 199 frame pairs of V1_02 at 752x480,
+LK `Double` unless named, the response table off (`resp=0`); every run matched its host
+reference, 199 of 199 digests and every point bit-identical. The base and the variants that
+did not ship were timed in scratch sittings from copies of the tree; their figures are quoted
+here and their logs are not kept, because a log's `# sources:` line is taken from the
+repository's working tree and would not describe the copy that was built. The published logs
+are the head's, taken last.
+
+**1. Where the text was, and what came out.** binCV's sized symbols in the `dp` default
+on-demand image at the base, by function, all instantiations together: `trackOnePoint`
+13.6 KB, `cornerMinEigenValWordSliced` 11.4 KB, `sweepCornerResponses` 11.2 KB,
+`alignedResidualSums` 9.1 KB, `alignedResidualSumsImpl` 8.4 KB, `windowMeanAbsDiff` 7.0 KB,
+`stageWindow` 5.6 KB, `alignedResidualSumsWindowCount` 5.0 KB, the corner response table
+4.0 KB, `residualSums` 3.3 KB: 99.0 KB of binCV in 120.3 KB of sized symbols. An on-demand
+level stages every window (its entry points admit no other), yet each instantiation still
+compiled the paths for a window that does not stage: the residual's general path, for windows
+wider than a word, and the popcount arm's unstaged branch, both reading stored derivative
+planes such a level does not have. A trait (`LkLevelAlwaysStages`) now marks such a level, and
+the residual compiles only the staged path for it; the general path is a function of its own
+(`residualSumsSpans`) that stored levels still call.
+
+That change alone (change A, d6c7f94) failed rule 2: the `dp` default build's `Double` went
+from 14,860,582 to 15,426,542 cycles, 3.8% slower. With less code around them, GCC now inlined
+the staged popcount arm and the on-demand `stageWindow` into `Double`'s `trackOnePoint`, their
+only caller in that build. The popcount arm never runs there (the window-count arm is the
+default on M-profile), and `stageWindow` runs once a point and level, so neither belongs in
+the loop's function. Kept out of line by request, one at a time, in the second sitting:
+
+| `dp` default build | text | `track` | against base |
+|---|---|---|---|
+| base, face97d | 121,624 | 14,860,512 | |
+| change A | 106,280 | 15,426,542 (first sitting; base 14,860,582) | +3.81% |
+| A, the popcount arm out of line | 104,504 | 15,003,848 | +0.96% |
+| A, that and `stageWindow` out of line (**the head**) | **102,280** | **14,832,455** | **−0.19%** |
+
+The base read 14,860,492 at the end of the second sitting and the head 14,832,654: the sitting
+did not drift. Rule 2 passes on the head: text lower in both builds, the `dp` default within
+the band (faster), and the `none` image's `Double` 27,264,995 against the base's 28,019,532
+(2.7% faster). Two other things were tried and taken out. Kept out of line by request, the
+general path grew the stored-level image (`bincv_m7_track`) by 6.2 KB, as a separately
+optimized copy per depth; it is left to the compiler. And `floorToInteger` inlined in
+`Double`'s loop (to answer item 2) made the forms-in `Double` 0.8% slower (14,973,570 against
+change A's 14,861,082) and cost binVIO's no-FPU image 5 KB.
+
+Text in bytes (`arm-none-eabi-size`) of every tracking image, the base against the head:
+
+| image | build | base, face97d | head |
+|---|---|---|---|
+| `bincv_m7_track_ondemand` | `dp` default | 121,624 | **102,280** |
+| | `dp` forms-in | 141,284 | **121,716** |
+| | `none` | 151,252 | **132,260** |
+| `bincv_m7_track` (stored levels) | `dp` default | 118,700 | **118,716** |
+| | `dp` forms-in | 139,308 | **139,148** |
+| | `none` | 149,140 | **149,924** |
+| `bincv_m7_track_grid` | `dp` default | 127,616 | **107,840** |
+| | `dp` forms-in | 145,596 | **126,956** |
+| | `none` | 155,676 | **137,516** |
+
+binVIO main's board image (`binvio_m7_mobile`), built against each binCV. binVIO tracks
+stored-derivative levels beside three on-demand ladders, chosen at run time, so it keeps the
+general path; and in a build without a double FPU it carries the narrow forms although it
+never selects them (it runs `Double` everywhere):
+
+| profile | a2b5d0a (binVIO's pin) | face97d | head |
+|---|---|---|---|
+| `h7-mono` | 421,040 | 422,120 | **420,208** |
+| `nofpu-mono` | 497,168 | 537,560 | **534,328** |
+| `nofpu-mono`, `BINCV_LK_NARROW_FORMS=0` | (no forms) | 498,632 | **497,096** |
+
+What is left of binCV in binVIO's `nofpu-mono` image is binVIO's choice of what to compile,
+not code binCV carries for nothing: the narrow forms (37 KB, which `BINCV_LK_NARROW_FORMS=0`
+takes out, since binVIO selects `Double`), the stored-level tracker beside the on-demand one
+(the general path alone is 15.5 KB), `windowMeanAbsDiff` (about 8 KB, compiled because `err`
+and `maxResidual` are run-time arguments, though binVIO passes neither), the five-point
+solver beside the known-rotation one, and both corner sweeps (grid and
+`goodFeaturesToTrack`).
+
+**2. `Double` with the narrow forms compiled in: closed.** Section 9's 4.2% was the same
+mechanism seen from the other side. With the forms in, the popcount arm and `stageWindow`
+each had several callers, so the compiler kept them out of line in every form, and `Double`'s
+function was the smaller one: at change A the forms-in `Double` (14,861,082) matched the
+base's `dp` default to 0.003%, while the `dp` default itself had slowed. At the base, it was
+the other way round for the functions change A removed. Kept out of line in both builds, the
+head's forms-in `Double` reads 14,762,926 against its own `dp` default's 14,832,455: within
+the band, 0.5% faster. Rule 3 closes it. A stage breakdown (`bincv_m7_lkstages` built for
+on-demand levels, diagnostic only) was taken in the first sitting and was not needed.
+
+**3. `Fixed`'s one point: a stopping-test flip, and the fix failed.** The candidate (the four
+weights rounded once from the exact Q16 fraction, OpenCV's way) gave, under
+`lk_arith_accuracy` at 0.03 px: at 752x480, 4 different answers against the control's 7
+(pass); at 376x240, **2 against the control's 0 (fail)**: frame 1045 point 26 still walks
+1.01 px, and frame 1110 point 40 now differs by 0.042 px. It was taken out, and `Fixed` stays
+undocumented. Its point is a window whose smallest eigenvalue is small, where `Double`'s first
+step stops 4e-6 px under the 0.03 px test and `Fixed`'s, 5e-6 px longer, does not; any
+rounding of the step can land on either side of a test that close. The accuracy log, re-taken
+on the head, gives every figure section 9 gave
+([log](../../docs/reports/logs/lk-arith-accuracy-x86_64.log)), and `--list` now names each
+different answer.
+
+**4. Xtensa, and the build that leaves the forms out.** The default moved into a macro-only
+header (`bincv/impl/lkForms.hpp`) and now also compiles the narrow forms on Xtensa
+(`__XTENSA__`): GCC's Xtensa port emits single-precision floating point at most, so `double`
+is software on every Xtensa core, an ESP32-S3's LX7 included. `test_lk_forms_gate` includes
+that header under each core's predefined macros (Cortex-M7 `dp`, M4F, M33, M0 or soft float,
+AArch64, RV32IMC, RV32IMAFC, RV64GC, Xtensa with and without an FPU, x86-64), one object per
+case, and checks each default; with the Xtensa line removed it fails on both Xtensa cases.
+`test_lk_forms_off` is a build with the forms out that selects one: `Double` still tracks,
+and `Float` and `Fixed` lose every point (status 0, error 0) where asserts compile away.
+`test_assert_abort lk-form-not-compiled` is the same call in a checked build, which must die
+with the "not compiled in" message.
+
+**5. The edge cut-off: 124.** Two more sweeps of 3 launches
+([1](../../docs/reports/logs/m7-tailsweep-recheck1-cortex-m7-launches.log),
+[2](../../docs/reports/logs/m7-tailsweep-recheck2-cortex-m7-launches.log)), each within 0.2%
+of section 9's second sweep at every width. The median speed-up of the four sweeps:
+
+| width | 90 to 94 | 98 | 100 | 102 to 118 | 122 | 124 | 126 to 186 |
+|---|---|---|---|---|---|---|---|
+| median | declined (section 9's first sweep: 0.965 to 1.034) | 1.042 | 1.248 | 1.035 to 1.181 | **1.009** | 1.104 | 1.022 to 1.302 |
+
+122 does not pay by more than the band, so the unbroken run of widths that pay starts at 124,
+and the rule moves `kEdgeAlignedPartialMinWidth` there. Widths 98 to 118 that are not a
+multiple of 8 now take the unaligned arm and give up 3.5% to 25% each. No frame width binCV
+or binVIO tracks is among them: 752, 376 and 188 take the aligned arm either way, 94 the
+unaligned one. The committed image, swept
+([log](../../docs/reports/logs/m7-tailsweep-cutoff124-cortex-m7-launches.log)): 90 to 122
+read 0.987 to 0.999, the aligned arm declining them as intended, and 124 to 186 are each
+within 0.3% of the four sweeps' medians.
+
+The head's published logs: `dp` default
+([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-noforms-cortex-m7.log)), forms-in
+`Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-lkar0-resp0-cortex-m7.log)),
+`none` `Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-none-lkar0-resp0-cortex-m7.log)),
+taken in a third sitting on f643592: 14,832,712, 14,763,106 and 27,264,815 cycles, each
+within 0.002% of the second sitting's figure for the same code.
+
+## 11. The sensor stage toward 1.5 ms a camera
+
+A caller binarizing two 752x480 cameras on this board, each in its camera's band interrupt,
+needs the stage at about 1.5 ms a camera (720,000 cycles) to keep up at 20 frames a second.
+Section 4 left it at 2,523,370 cycles a frame in the tracker (5.26 ms), and that caller
+measured 5.56 ms a camera in its interrupt. This section profiles the stage by pass, in the
+shape a camera hands it over, and measures the forms the profile points to.
+
+**Terms.** A *band* is 16 rows of both cameras, line by line (a line is the left camera's
+row, then the right camera's), in one of two band slots in AXI SRAM, as a camera's DMA
+writes them; each camera's rows are pushed as one push of 16 rows at a stride of two rows.
+A band is *cold* when it was written and then cleaned and invalidated from the D-cache
+before it is pushed, as a DMA leaves it. *Polluted* means 32 KB of unrelated reads between
+bands, which is what the caller's main loop does to the 16 KB D-cache between band
+interrupts. The *placement* is where the stream's scratch lives: AXI SRAM (the default
+benchmark's), DTCM or D2 SRAM.
+
+### The rule, written before measuring
+
+The benchmark is a new image, `bincv_m7_sensorband`, command `BAND`: 30 cold bands a frame,
+cycles a camera a frame, median of 5 frames. It also times, deciding nothing, the profile:
+the medians alone and the edge rows alone over the same bands, the same bands read word by
+word with no compute (the *read floor*), warm and polluted variants, and each placement.
+
+1. **Exact, or nothing ships.** The host suites green (the DSP emulation suites included),
+   `verify_cortex_m.sh` green; on the board, every form's bits over a whole frame of both
+   cameras, pushed as above, equal the portable arms' (0 words differ), and section 4's
+   `SENSOR` comparisons at 0 differences. A change to a default arm also needs the tracker
+   bit-identical to the host over the full sequence, as section 4's did.
+2. **A form becomes a default if it is faster than the arm it replaces by more than the 1%
+   band** on `BAND` (cold, unpolluted, scratch in AXI SRAM), timed in the same image, and a
+   case its gate excludes times within the band with its switch on and off. A form that is
+   not faster is dropped and stays in the history.
+3. **Memory does not grow by default.** The default stream's scratch stays 3,008 bytes at 752
+   wide, and nothing is allocated in a push. A form that needs more scratch, and any
+   placement other than the caller's, is an option reported with its bytes, never a default.
+   Flash and stack are reported as facts.
+4. **Hand-written assembly is an opt-in form, never a default by this rule.** Only the board
+   can check it (the host suites run the C forms), so an assembly loop keeps its C form as
+   the reference and the switched-off arm, passes rule 1 on the board, and is reported for
+   the owner to promote or not.
+5. **Judged against the ask** in `BAND`'s cycles a camera a frame, the best default and the
+   best option: at or under 720,000 meets it; above, the result is partial and is reported
+   with (a) the read floor, (b) the best form's instructions per four pixels against the
+   core's two instructions a cycle, and (c) what the caller would get, from its own
+   real-time model (binVIO's `rtsim.py` on the runs its stage cost was measured with) at
+   those camera costs.
+
+### What it measured
+
+**Summary.** The best form reaches **2,367,737 cycles a camera a frame (4.93 ms)**:
+the median by hand-written assembly with the stream's scratch in DTCM. That is 3.3× the
+720,000 asked, so by rule 5 the result is partial. No default changed. The one form faster
+than the C arms is assembly, which rule 4 keeps opt-in, and the C forms tried (the median's
+difference form, an edge loop by hand) were slower and are dropped. The stage is bound by
+its instructions, not by memory: a cold band costs 1.5% over a hot one, pollution between
+bands costs nothing, and reading the band alone takes a tenth of the stage. The medians take
+about a third of the stage and the edge rows the rest. At the fewest instructions found for
+the two passes, the core's two instructions a cycle put the stage at no less than about
+1.64 million cycles a camera, and its one SIMD instruction a cycle at no less than about
+0.77 million even for an edge test that was not built. In binVIO's real-time model, the best
+form would drop 4.70% of frames instead of 5.73%: full-resolution stereo at 20 Hz still
+does not keep up.
+
+All figures below are `BAND`, cycles a camera a frame (median of 5 frames, left camera; the
+right camera's stream is within 0.7%), 752x480 in 30 bands of 16 rows
+([log](../../docs/reports/logs/m7-sensorband-cortex-m7-launches.log), three launches, head
+`5482b5f`). The forms that were dropped were timed in sitting 4 of `9efc4e7`, the commit that
+still holds them; their figures are quoted from that sitting and have no log.
+
+**Rule 1, exactness.** Every form, at every placement, computed the portable arms' bits over
+both whole frames (0 words differ), in every sitting and in every launch of the log.
+`SENSOR` matches at 0 differences on the head's `bincv_m7_sensor`
+([log](../../docs/reports/logs/m7-sensor-head-cortex-m7-launches.log); section 4's figures
+stay with their own log), whose code is byte-identical to the base's: the median assembly is
+compiled only where `BINCV_SENSOR_ASM` is defined, and only this bench defines it. The host suites, the DSP emulation suite
+included, and `verify_cortex_m.sh` are green. The host cannot run the assembly; the C
+identity it is built on, `med3WordDiff`, is tested on the host for every triple of byte
+values, and the loop itself only on this board.
+
+**1. The profile.** The default C arms (the DSP arms, the median's `sel` form):
+
+| pass or case | cycles | against the stream, cold |
+|---|---|---|
+| the stream, scratch in AXI SRAM, band cold (**the rule's case**) | 2,533,746 | |
+| the same, band hot (read just before the push) | 2,496,970 | −1.45% |
+| the same, band cold, 32 KB read between bands | 2,534,569 | +0.03% |
+| the stream, scratch in DTCM | 2,498,192 | −1.40% |
+| the stream, scratch in D2 SRAM | 2,543,005 | +0.37% |
+| the medians alone, band cold | 933,217 | 37% of it |
+| the edge rows alone, medians in the cache | 1,473,301 | 58% of it |
+| reading the band, word by word, cold | 258,031 | 10% of it |
+| the same, with a `pld` two cache lines ahead | 173,548 | |
+| the portable arms (no DSP instructions) | 12,736,781 | 5.0× |
+
+The medians and the edge rows alone add up to about the stream; the rest is the stream's
+bookkeeping. Where the band is in the cache barely matters, and where the scratch is matters
+little: DTCM saves 1.4%, and D2 SRAM, which the core reaches over a slower bus, costs
+0.4%. A `pld` ahead of the reads cuts the read floor by a third on the left camera (a tenth on
+the right), but
+the read floor is a tenth of the stage, so prefetching could save at most about
+84,000 cycles, under 4%, and was not built into the stream. The camera's DMA cannot write
+DTCM on this part (only the MDMA reaches it), so the band stays in AXI SRAM.
+
+**2. The forms tried.**
+
+| form | stream, AXI, cold | stream, DTCM, cold | medians alone, cold | edge rows alone | rule 2 |
+|---|---|---|---|---|---|
+| the C arms (default) | 2,533,746 | 2,498,192 | 933,217 | 1,473,301 | |
+| the median by assembly | **2,407,911** | **2,367,737** | 801,405 | 1,473,082 | −5.0%; opt-in (rule 4) |
+| *sitting 4, `9efc4e7`:* the C arms | 2,573,069 | 2,535,530 | 976,520 | 1,478,786 | |
+| the median's difference form, C | 2,605,013 | 2,563,447 | 1,009,117 | 1,478,528 | +1.2%; dropped |
+| the median by assembly | 2,427,364 | 2,388,101 | 846,801 | 1,478,768 | −5.7% |
+| the edge by assembly | 2,812,238 | 2,755,922 | 976,515 | 1,708,223 | +9.3%; dropped |
+| the median and the edge by assembly | 2,675,903 | 2,622,281 | 846,980 | 1,708,368 | +4.0%; dropped |
+
+The same C arms timed 1.5% faster in the log's image than in sitting 4's, whose median and
+edge row functions also carried the dropped forms' switches (its medians alone were 4.6%
+slower). Each sitting's forms are compared with that sitting's C arms.
+
+- **The median's difference form** computes the same median from three saturating
+  differences and four plain adds (`d = uqsub8(a, b)` makes `a - d` the minimum and `b + d`
+  the maximum, with no lane carrying). That is three DSP instructions a word instead of the
+  `sel` form's seven, and the M7 issues one DSP instruction a cycle beside one plain one. In
+  C it was 3.3% slower on the medians: GCC kept each word's chain together, and on this core a
+  saturating subtract's result is ready only two cycles later.
+- **The median by assembly** uses the same identities, two words a step, ordered by hand so
+  that each `uqsub8`'s result is read two instructions later and each DSP instruction has a
+  plain one beside it: 13 instructions for four pixels. It takes the medians from
+  933,217 to 801,405 cycles (−14.1%) and the stream −5.0%. Its gate sends rows
+  with no row above to the C arm, and the medians of such rows time 831,891 with the
+  switch off and 831,891 with it on. It costs 300 bytes of flash and no stack or
+  scratch.
+- **The edge by assembly** made 32 pixels a step in two phases (the vertical difference
+  first, then the horizontal) to keep the twelve registers it needs. It came out 15.5% slower
+  than GCC's code for the C arm. Each phase is a chain of dependent instructions, and the
+  core's measured pairing rules (below) leave many of them unpaired. Writing it again around
+  those rules is listed under what is left.
+- **Placement.** DTCM scratch saves 1.4% with the C arms and 1.7% with the median by
+  assembly (1.5–2.0% for every form in sitting 4); the scratch is 3,008 bytes whichever bank
+  holds it. It is an option for the caller, which owns the buffer.
+
+**3. What the core pairs.** Timed by the bench's `MICRO` command in sitting 4 (no log
+kept), in blocks of 32 instructions: a DSP SIMD instruction issues once a cycle and pairs
+with a plain ALU instruction, a load, a store or a multiply, but never with another DSP
+instruction. A `uqsub8` whose result is read by the very next instruction stalls it, because
+the result arrives two cycles after issue. `ldrd` and `strd` do not pair
+with DSP instructions. Two loads pair only within one doubleword or two adjacent ones. A `sel`
+whose result feeds the next `orr`, and a load whose result feeds a shifted `orr`, stall.
+
+**4. The floor (rule 5).** The ask, 720,000 cycles, is 8.0 cycles for each 4 pixels of a
+camera (90,240 groups of 4 a frame).
+- **(a) The read floor.** Reading the band alone takes 258,031 cycles cold, and
+  173,548 with a `pld` ahead: from a quarter to over a third of the ask, before anything
+  is computed.
+- **(b) Instructions per 4 pixels against two a cycle.** The median by assembly is 13
+  instructions for 4 pixels, 3 of them DSP. GCC's edge loop is 187 instructions for 32
+  pixels, 23.4 for 4, of which 8.5 are DSP. That is 36.4 for 4 pixels, which at the core's two
+  a cycle is at least 18.2 cycles: **at least 1.64 million cycles a camera (3.4 ms) for these
+  formulations**, before the stream's bookkeeping. They ran at about 1.45 instructions a
+  cycle. Counting only DSP instructions, which issue once a cycle, gives 11.5 cycles for 4
+  pixels, 1.04 million. An edge test written with fewer DSP instructions, which was not
+  built, could bring the edge to about 5.5 (add the threshold to each median row once with
+  `uqadd8`, test the four differences with one `uqsub8` each, and pack the bits with one
+  `uqadd8` and a multiply). That makes 8.5 DSP cycles for 4 pixels, 767,000 cycles, still
+  over the ask, with no loads, shifts or stores counted. With the core's measured pairing,
+  this argument puts 1.5 ms out of reach of word-parallel code on this core.
+- **(c) What the caller would get.** binVIO's real-time model (`tools/embedded/rtsim.py`), on
+  the eleven real-time runs it used for this question (`--cut 3.42`, two cameras, a 15 ms
+  readout), reproduces the caller's own measurement at 5.56 ms a camera (5.73% of frames
+  dropped, p95 116.3 ms). The caller ran the C arms, so each form's cost in the caller is
+  5.56 ms scaled by its cycles over the C arms' here; that assumes the interrupt's own
+  overhead scales with the stage, which overstates the gain slightly:
+
+| a camera's stage | cycles (`BAND`) | in the caller, ms | dropped | worst run | p95 ms |
+|---|---|---|---|---|---|
+| the C arms, AXI scratch (as the caller measured) | 2,533,746 | 5.56 | 5.73% | 2 | 116.3 |
+| the median by assembly, AXI scratch | 2,407,911 | 5.28 | 4.90% | 2 | 115.3 |
+| the median by assembly, DTCM scratch | 2,367,737 | 5.20 | 4.70% | 2 | 114.9 |
+| the instruction floor of (b) | 1,640,000 | 3.60 | 1.23% | 2 | 98.6 |
+| the ask | 720,000 | 1.5 | 0.19% | 1 | 80.8 |
+
+Even the instruction floor of (b) drops 1.23% of frames, with runs that drop two in a row.
+At the ask, the model's worst run drops one frame in a row; above about 1.5 ms, `mh-02`
+drops two in a row.
+
+**What is left.**
+- An edge loop written around the pairing rules in section 3, perhaps with the threshold
+  added to the median rows as they are made: at most about a third off the edge rows, by the
+  instruction counts in (b), which would bring the stage to about 1.9 million cycles (4 ms),
+  still well short of the ask.
+- Promoting the median assembly is the owner's call (rule 4): 5.0% off the stream (5.7% in
+  sitting 4), 26 hand-scheduled instructions that only this board can check.
+- The ask needs about 3.5× less work than the C arms do, which no change to the loops in this
+  section can give. Ways around it: fewer pixels (a 376-wide binned camera costs 1.70 ms, the
+  caller's own measurement), a part with a vector unit, or doing the median and edge test
+  outside the core.
+
+## 12. A stereo rig with one camera binned on its sensor
+
+A stereo rig can bin its right camera 2x2 on the sensor (376x240, as the MT9V034 can) and
+keep its left camera at full resolution, so that the board binarizes a quarter of the right
+camera's pixels. Matching the right camera's half-size edge map against the left camera's
+needs the left camera's half-size map in the same representation: the left camera's rows
+binned by the sensor's own rule, then binarized at 376x240. binVIO measured that matching the
+right camera against a half-size map made any other way (the full-size map's 2x2 reduction)
+costs most of what the second camera buys, and against the left camera's own sensor-binned
+map almost none of it.
+
+So the board runs three stages a band instead of two full ones: the left camera at full
+size (section 11's stage), the left camera binned by the sensor's rule and binarized at half
+size, and the right camera at half size. The second is new: `sensorBinHalf`
+(ops/sensorBinHalf.hpp) is the binning rule, and `SensorBinMedianEdgeStream`
+(ops/areaHalfMedianEdgeStream.hpp) streams it ahead of the median and the edge test, as
+`AreaHalfMedianEdgeStream` streams the box (section 8).
+
+**The rule** (the MT9V034's, onsemi MT9V034/D Rev. 7, "Pixel Binning", as binVIO's dataset
+tool models it): each column's two rows averaged unless they differ by 50 or more of 255,
+where the darker is kept; then each row's two columns averaged; every mean rounded half up.
+
+**Terms.** The *rig's lines* are what the one camera interface carries: each line is the
+left camera's 752-byte row and half of the right camera's 376-byte row, after the left row on
+an even line and before it on an odd one, so right row r lies whole across lines 2r and 2r + 1
+(binVIO's stand-in for this rig). A *band* is 16 such lines in one of two slots in AXI SRAM,
+cleaned and invalidated before it is pushed, as section 11's. The left camera's rows are
+pushed one at a time to its full-size stage, a pair at a time to the binning stage, and the
+right camera's 8 rows in one push.
+
+### The rule, written before measuring
+
+The benchmark is `BIN3` in `bincv_m7_sensorband`: 30 cold bands a frame, cycles a frame by
+stage and the dearest band's three stages together, median of 5 frames, for the C arms and the
+median by assembly (section 11's opt-in), with the three streams' scratch in AXI SRAM and in
+DTCM, the stages staged (the left camera's band at full size, then binned) or interleaved
+(each line pair at full size, then binned). It also times the binning row alone, the sensor's
+rule against the box, each with its DSP arm and with the portable one.
+
+1. **Exact, or nothing ships.** The host suites green, the DSP emulation suites included
+   (`test_sensor_bin_half` holds every arm to a definition written in the test for every pair
+   of byte values and five limits, and `test_area_half_median_edge_stream` holds the stream
+   to the three whole-frame calls over every chunking); `verify_cortex_m.sh` green; on the
+   board, every form's three stages over a whole frame equal the portable arms' (0 words
+   differ).
+2. **The DSP arm of the binning is its default on this core** if it is faster than the
+   portable arm by more than the 1% band on `BIN3`'s binning row alone; otherwise the
+   portable arm is, and the DSP arm is dropped. On a host, the vector arm is the default if
+   it is faster than the scalar body by more than the larger spread (`sensor_bin_benchmark`).
+3. **Memory.** The binning stream's scratch is the box stream's, 5 rows of 376 bytes
+   (1,880) at 752 wide in, nothing allocated in a push, and the binning row holds no state.
+4. **Reported, no bar:** cycles a frame by stage; the dearest band against its 500 µs slot
+   (240,000 cycles) at a 15 ms readout; staged against interleaved; AXI against DTCM scratch;
+   the sensor's rule's cost a row against the box's. Whether three stages keep up is the
+   caller's question, answered by its own real-time model and board runs (binVIO T8.Y).
+5. **The role comparison.** Nothing existing computes this rule: OpenCV has no sensor
+   binning, and the existing option a caller has is a scalar loop (binVIO's host tool), which
+   is the portable arm here. The DSP arm is judged against it by rule 2.
+
+### What it measured
+
+One sitting, 3 launches, every row within 0.1% between launches
+([BIN3 log](../../docs/reports/logs/m7-bin3-cortex-m7-launches.log)). `BIN3` runs in an image
+of its own, `bincv_m7_sensorbin3`: the same source as `bincv_m7_sensorband` with
+`BINCV_M7_BIN3` defined, so that section 11's image stays byte-identical to the one its figures
+were taken on. The host
+([log](../../docs/reports/logs/sensor_bin-x86_64-launches.log)) is the x86-64 desktop, 5
+launches pinned to one core.
+
+**1. Exact: passes.** `verify.sh` green in all four configurations, `verify_cortex_m.sh`
+green, and on the board both forms' three stages over a whole frame equal the portable arms'
+(0 words differ, every launch).
+
+**2. The DSP arm of the binning is the default: passes.** The binning row alone, 240 rows of
+376 out from cold line pairs:
+
+| the row | portable arm | DSP arm | |
+|---|---|---|---|
+| the sensor's rule | 2,109,218 (8,788 a row) | **765,752 (3,190 a row)** | DSP 2.75× faster |
+| the box (`resizeAreaHalf`) | 621,631 (2,590 a row) | 609,909 (2,541 a row) | |
+
+With its DSP arm the sensor's rule costs 1.26× the box a row (the portable arm, 3.39×). On
+the host the AVX2 arm takes 12.1 µs a frame against the scalar body's 99.9 µs (8.3×, the
+launches' scatter 5%), so it is the host's default; the box takes 6.7 µs.
+
+**3. Memory: passes.** The binning stream's scratch is 1,880 bytes (5 rows of 376, a
+`static_assert` in the image), the box stream's; a push allocates nothing; `sensorBinRow`
+holds no state. The whole command's stack: 1,580 bytes. On the host the fused stream takes
+29.6 µs a frame against 28.4 µs for the frame binned and then streamed, which holds 91,744
+bytes besides its output against the fused stream's 1,880.
+
+**4. Reported.** Cycles a frame by stage, 30 cold bands, median of 5 frames:
+
+| form | scratch | order | left, full size | left, binned | right | all three | dearest band |
+|---|---|---|---|---|---|---|---|
+| C arms | AXI | staged | 2,865,994 | 1,425,516 | 684,868 | **4,976,378** | 172,037 |
+| C arms | AXI | interleaved | 2,846,524 | 1,421,089 | 688,224 | 4,955,837 | 171,251 |
+| C arms | DTCM | staged | 2,820,920 | 1,385,657 | 668,845 | 4,875,422 | 168,855 |
+| C arms | DTCM | interleaved | 2,793,936 | 1,396,240 | 671,085 | 4,861,261 | 168,205 |
+| median assembly | AXI | staged | 2,693,413 | 1,393,039 | 675,213 | 4,761,665 | 165,030 |
+| median assembly | AXI | interleaved | 2,706,281 | 1,391,908 | 674,349 | 4,772,538 | 165,585 |
+| median assembly | DTCM | staged | 2,646,050 | 1,354,853 | 657,692 | **4,658,595** | 161,714 |
+| median assembly | DTCM | interleaved | 2,652,539 | 1,368,530 | 656,125 | 4,677,194 | 162,131 |
+
+- Three stages take 4,976,378 cycles a frame (10.37 ms) with the C arms, against 5,067,492
+  for two cameras at full size (twice section 11's 2,533,746): **1.8% fewer**. The best form
+  takes 4,658,595 (9.71 ms), 8.1% fewer.
+- The binned stage costs about the binning row plus a half-size stage: 1,425,516 against
+  765,752 + 684,868 = 1,450,620.
+- The full-size stage costs 13% more here than in section 11 (2,865,994 against 2,533,746):
+  the rig's left rows are 752 and 1,128 bytes apart in turn, so they are pushed one at a time
+  rather than 16 at a stride.
+- The dearest band's three stages take 172,037 cycles, 72% of the 240,000-cycle slot a band
+  has at a 15 ms readout (16 rows of 480 in 15 ms is 500 µs).
+- Interleaved against staged: 0.4% fewer with the C arms, 0.2-0.4% more with the median
+  assembly.
+  DTCM against AXI scratch: 2.0% fewer with the C arms, 2.2% with the median assembly.
+
+**5. The role comparison: passes.** The DSP arm against the portable arm, a caller's scalar
+loop: 2.75× faster on the board, and AVX2 8.3× on the host.
+
+**What it means for the caller.** Three stages cost 1.8% less than two full ones, so a rig
+that bins its right camera on its sensor frees almost none of the band interrupt's time: the
+right camera's quarter-size stage is cheap, but binning the left camera's rows for it costs
+nearly as much as the stage it replaces. binVIO's real-time model, scaled from its own
+measured interrupt, predicts the same drops as two full cameras (4.90% against 5.17%).

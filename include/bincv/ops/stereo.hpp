@@ -430,9 +430,11 @@ inline StereoStagedPlan stereoStagedPlan(size_t width, size_t height, long long 
     const long long stripW = static_cast<long long>(winW) + (hi - lo) + 2;
     if (stripW > 32) return p;
     if (anchorY < 0 || anchorY + winH > static_cast<long long>(height)) return p;
-    if (anchorX + winW > w) return p;
+    // The window's own left edge is checked, not inferred from the strip's: the
+    // strip starts `hi + 1` columns left of the window, which is to its RIGHT when
+    // the whole scan is below zero, so a strip inside the frame says nothing then.
+    if (anchorX < 0 || anchorX + winW > w) return p;
     if (stripX0 < 0 || stripX0 + stripW > w) return p;
-    // stripX0 >= 0 puts the window's first column at hi + 1 >= 1 or beyond.
     p.ok = true;
     p.x0 = static_cast<size_t>(anchorX);
     p.y0 = static_cast<size_t>(anchorY);
