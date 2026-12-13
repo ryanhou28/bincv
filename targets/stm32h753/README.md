@@ -1395,7 +1395,8 @@ compiles the forms in, as every build for a core without a double FPU does by de
 inlining the sums again did not take it back (the base figure is the third sitting's; the
 base image read 14,773,345 and 14,773,177 in two sittings, so the sittings agree), and what
 else the forms' presence moves out of the `Double` form's body was not found here. On those
-cores `Float` is the documented choice, and `Double`'s 4.2% stands as an open cost. `detect` with the table switched off reads 911,235 cycles
+cores `Float` is the documented choice, and `Double`'s 4.2% stands as an open cost (section
+10 found it and closed it). `detect` with the table switched off reads 911,235 cycles
 against 896,119 before, 1.7% more from the switch's test in the loop; with the table on, the
 default, it reads 838,151, 6.5% fewer than before.
 
@@ -1449,3 +1450,151 @@ double FPU gets, `Double` alone. The *base* is fp-forms' last commit, face97d.
    section 9's rule 6 is applied to those medians. The cut-off stays at 98 if it gives 98 and
    moves to what it gives otherwise.
 
+### What it measured
+
+**Summary.** The on-demand tracking image is 19.3 KB smaller in the `dp` default build
+(121,624 to 102,280 bytes of text) and 19.6 KB smaller with the narrow forms compiled in, bit
+for bit, and its `Double` tracking is 0.2% faster. On-demand levels no longer compile the
+paths an unstaged window takes, and two functions the compiler had started to inline are
+kept out of line. Those two were also section 9's 4.2%: `Double` with the narrow forms in now
+times within the band of the build without them. `Fixed`'s one point is a stopping-test flip;
+the one principled fix failed the accuracy rule, so `Fixed` stays undocumented. The narrow
+forms are now compiled by default on Xtensa too, and the build that leaves them out and
+selects one is tested. Two more `TAILSWEEP`s move the edge's partial-chunk cut-off from 98 to
+124, as rule 5 says, at no frame width binCV or binVIO uses.
+
+All times below are `track`, mean cycles a frame over 199 frame pairs of V1_02 at 752x480,
+LK `Double` unless named, the response table off (`resp=0`); every run matched its host
+reference, 199 of 199 digests and every point bit-identical. The base and the variants that
+did not ship were timed in scratch sittings from copies of the tree; their figures are quoted
+here and their logs are not kept, because a log's `# sources:` line is taken from the
+repository's working tree and would not describe the copy that was built. The published logs
+are the head's, taken last.
+
+**1. Where the text was, and what came out.** binCV's sized symbols in the `dp` default
+on-demand image at the base, by function, all instantiations together: `trackOnePoint`
+13.6 KB, `cornerMinEigenValWordSliced` 11.4 KB, `sweepCornerResponses` 11.2 KB,
+`alignedResidualSums` 9.1 KB, `alignedResidualSumsImpl` 8.4 KB, `windowMeanAbsDiff` 7.0 KB,
+`stageWindow` 5.6 KB, `alignedResidualSumsWindowCount` 5.0 KB, the corner response table
+4.0 KB, `residualSums` 3.3 KB: 99.0 KB of binCV in 120.3 KB of sized symbols. An on-demand
+level stages every window (its entry points admit no other), yet each instantiation still
+compiled the paths for a window that does not stage: the residual's general path, for windows
+wider than a word, and the popcount arm's unstaged branch, both reading stored derivative
+planes such a level does not have. A trait (`LkLevelAlwaysStages`) now marks such a level, and
+the residual compiles only the staged path for it; the general path is a function of its own
+(`residualSumsSpans`) that stored levels still call.
+
+That change alone (change A, d6c7f94) failed rule 2: the `dp` default build's `Double` went
+from 14,860,582 to 15,426,542 cycles, 3.8% slower. With less code around them, GCC now inlined
+the staged popcount arm and the on-demand `stageWindow` into `Double`'s `trackOnePoint`, their
+only caller in that build. The popcount arm never runs there (the window-count arm is the
+default on M-profile), and `stageWindow` runs once a point and level, so neither belongs in
+the loop's function. Kept out of line by request, one at a time, in the second sitting:
+
+| `dp` default build | text | `track` | against base |
+|---|---|---|---|
+| base, face97d | 121,624 | 14,860,512 | |
+| change A | 106,280 | 15,426,542 (first sitting; base 14,860,582) | +3.81% |
+| A, the popcount arm out of line | 104,504 | 15,003,848 | +0.96% |
+| A, that and `stageWindow` out of line (**the head**) | **102,280** | **14,832,455** | **−0.19%** |
+
+The base read 14,860,492 at the end of the second sitting and the head 14,832,654: the sitting
+did not drift. Rule 2 passes on the head: text lower in both builds, the `dp` default within
+the band (faster), and the `none` image's `Double` 27,264,995 against the base's 28,019,532
+(2.7% faster). Two other things were tried and taken out. Kept out of line by request, the
+general path grew the stored-level image (`bincv_m7_track`) by 6.2 KB, as a separately
+optimized copy per depth; it is left to the compiler. And `floorToInteger` inlined in
+`Double`'s loop (to answer item 2) made the forms-in `Double` 0.8% slower (14,973,570 against
+change A's 14,861,082) and cost binVIO's no-FPU image 5 KB.
+
+Text in bytes (`arm-none-eabi-size`) of every tracking image, the base against the head:
+
+| image | build | base, face97d | head |
+|---|---|---|---|
+| `bincv_m7_track_ondemand` | `dp` default | 121,624 | **102,280** |
+| | `dp` forms-in | 141,284 | **121,716** |
+| | `none` | 151,252 | **132,260** |
+| `bincv_m7_track` (stored levels) | `dp` default | 118,700 | **118,716** |
+| | `dp` forms-in | 139,308 | **139,148** |
+| | `none` | 149,140 | **149,924** |
+| `bincv_m7_track_grid` | `dp` default | 127,616 | **107,840** |
+| | `dp` forms-in | 145,596 | **126,956** |
+| | `none` | 155,676 | **137,516** |
+
+binVIO main's board image (`binvio_m7_mobile`), built against each binCV. binVIO tracks
+stored-derivative levels beside three on-demand ladders, chosen at run time, so it keeps the
+general path; and in a build without a double FPU it carries the narrow forms although it
+never selects them (it runs `Double` everywhere):
+
+| profile | a2b5d0a (binVIO's pin) | face97d | head |
+|---|---|---|---|
+| `h7-mono` | 421,040 | 422,120 | **420,208** |
+| `nofpu-mono` | 497,168 | 537,560 | **534,328** |
+| `nofpu-mono`, `BINCV_LK_NARROW_FORMS=0` | (no forms) | 498,632 | **497,096** |
+
+What is left of binCV in binVIO's `nofpu-mono` image is binVIO's choice of what to compile,
+not code binCV carries for nothing: the narrow forms (37 KB, which `BINCV_LK_NARROW_FORMS=0`
+takes out, since binVIO selects `Double`), the stored-level tracker beside the on-demand one
+(the general path alone is 15.5 KB), `windowMeanAbsDiff` (about 8 KB, compiled because `err`
+and `maxResidual` are run-time arguments, though binVIO passes neither), the five-point
+solver beside the known-rotation one, and both corner sweeps (grid and
+`goodFeaturesToTrack`).
+
+**2. `Double` with the narrow forms compiled in: closed.** Section 9's 4.2% was the same
+mechanism seen from the other side. With the forms in, the popcount arm and `stageWindow`
+each had several callers, so the compiler kept them out of line in every form, and `Double`'s
+function was the smaller one: at change A the forms-in `Double` (14,861,082) matched the
+base's `dp` default to 0.003%, while the `dp` default itself had slowed. At the base, it was
+the other way round for the functions change A removed. Kept out of line in both builds, the
+head's forms-in `Double` reads 14,762,926 against its own `dp` default's 14,832,455: within
+the band, 0.5% faster. Rule 3 closes it. A stage breakdown (`bincv_m7_lkstages` built for
+on-demand levels, diagnostic only) was taken in the first sitting and was not needed.
+
+**3. `Fixed`'s one point: a stopping-test flip, and the fix failed.** The candidate (the four
+weights rounded once from the exact Q16 fraction, OpenCV's way) gave, under
+`lk_arith_accuracy` at 0.03 px: at 752x480, 4 different answers against the control's 7
+(pass); at 376x240, **2 against the control's 0 (fail)**: frame 1045 point 26 still walks
+1.01 px, and frame 1110 point 40 now differs by 0.042 px. It was taken out, and `Fixed` stays
+undocumented. Its point is a window whose smallest eigenvalue is small, where `Double`'s first
+step stops 4e-6 px under the 0.03 px test and `Fixed`'s, 5e-6 px longer, does not; any
+rounding of the step can land on either side of a test that close. The accuracy log, re-taken
+on the head, gives every figure section 9 gave
+([log](../../docs/reports/logs/lk-arith-accuracy-x86_64.log)), and `--list` now names each
+different answer.
+
+**4. Xtensa, and the build that leaves the forms out.** The default moved into a macro-only
+header (`bincv/impl/lkForms.hpp`) and now also compiles the narrow forms on Xtensa
+(`__XTENSA__`): GCC's Xtensa port emits single-precision floating point at most, so `double`
+is software on every Xtensa core, an ESP32-S3's LX7 included. `test_lk_forms_gate` includes
+that header under each core's predefined macros (Cortex-M7 `dp`, M4F, M33, M0 or soft float,
+AArch64, RV32IMC, RV32IMAFC, RV64GC, Xtensa with and without an FPU, x86-64), one object per
+case, and checks each default; with the Xtensa line removed it fails on both Xtensa cases.
+`test_lk_forms_off` is a build with the forms out that selects one: `Double` still tracks,
+and `Float` and `Fixed` lose every point (status 0, error 0) where asserts compile away.
+`test_assert_abort lk-form-not-compiled` is the same call in a checked build, which must die
+with the "not compiled in" message.
+
+**5. The edge cut-off: 124.** Two more sweeps of 3 launches
+([1](../../docs/reports/logs/m7-tailsweep-recheck1-cortex-m7-launches.log),
+[2](../../docs/reports/logs/m7-tailsweep-recheck2-cortex-m7-launches.log)), each within 0.2%
+of section 9's second sweep at every width. The median speed-up of the four sweeps:
+
+| width | 90 to 94 | 98 | 100 | 102 to 118 | 122 | 124 | 126 to 186 |
+|---|---|---|---|---|---|---|---|
+| median | declined (section 9's first sweep: 0.965 to 1.034) | 1.042 | 1.248 | 1.035 to 1.181 | **1.009** | 1.104 | 1.022 to 1.302 |
+
+122 does not pay by more than the band, so the unbroken run of widths that pay starts at 124,
+and the rule moves `kEdgeAlignedPartialMinWidth` there. Widths 98 to 118 that are not a
+multiple of 8 now take the unaligned arm and give up 3.5% to 25% each. No frame width binCV
+or binVIO tracks is among them: 752, 376 and 188 take the aligned arm either way, 94 the
+unaligned one. The committed image, swept
+([log](../../docs/reports/logs/m7-tailsweep-cutoff124-cortex-m7-launches.log)): 90 to 122
+read 0.987 to 0.999, the aligned arm declining them as intended, and 124 to 186 are each
+within 0.3% of the four sweeps' medians.
+
+The head's published logs: `dp` default
+([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-noforms-cortex-m7.log)), forms-in
+`Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-lkar0-resp0-cortex-m7.log)),
+`none` `Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-none-lkar0-resp0-cortex-m7.log)),
+taken in a third sitting on f643592: 14,832,712, 14,763,106 and 27,264,815 cycles, each
+within 0.002% of the second sitting's figure for the same code.
