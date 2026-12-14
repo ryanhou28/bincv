@@ -207,12 +207,28 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
             Stream st(scratch.data(), scratch.size(), pat, BinMatView<W>(sb.data(), w, h, stride),
                       threshold);
             st.reset();
-            const bool staged = (which++ % 2) == 1;
+            // Rows in place, staged at another stride, or as line pairs (pushPairs:
+            // the odd row of each pair after a gap, as a rig's lines interleave two
+            // cameras); the pairs get chunkings 3 and 99, odd counts included.
+            const size_t layout = which++ % 3;
+            const bool staged = layout == 1, pairs = layout == 2;
             const size_t sstride = w + 3;
-            std::vector<T> staging(sstride * h);
+            const size_t pairStride = 2 * w + 7, oddOffset = w + 5;
+            std::vector<T> staging(pairs ? pairStride * (h / 2 + 1) : sstride * h,
+                                   static_cast<T>(0x5A5A));
             size_t row = 0, lastDone = 0;
             for (size_t n : chunks(h, mode)) {
-                if (staged) {
+                if (pairs) {
+                    for (size_t r = 0; r < n; ++r) {
+                        std::copy(img.begin() + static_cast<std::ptrdiff_t>((row + r) * w),
+                                  img.begin() + static_cast<std::ptrdiff_t>((row + r + 1) * w),
+                                  staging.begin() + static_cast<std::ptrdiff_t>(
+                                      (r / 2) * pairStride + (r % 2) * oddOffset));
+                    }
+                    st.pushPairs(staging.data(), n, pairStride,
+                                 static_cast<std::ptrdiff_t>(oddOffset));
+                    std::fill(staging.begin(), staging.end(), static_cast<T>(0x5A5A));
+                } else if (staged) {
                     for (size_t r = 0; r < n; ++r) {
                         std::copy(img.begin() + static_cast<std::ptrdiff_t>((row + r) * w),
                                   img.begin() + static_cast<std::ptrdiff_t>((row + r + 1) * w),

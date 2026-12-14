@@ -1,0 +1,48 @@
+flashed ../../../../tmp/claude-1000/-home-ryan/63855b2f-e141-5e08-8493-b3a3d9c3c3f3/scratchpad/p8-binarize/build-m7/targets/stm32h753/bincv_m7_sensorbin3.bin (87524 bytes)
+HELLO bincv-m7 image=sensorbin3 proto=1 clock_hz=480000000 baud=4000000 stack_bytes=16384 caches=ID
+-- each form's bits, the three stages, whole frame, against the portable arms --
+  DSP arms (the default): 0 words differ
+  DSP arms, median assembly: 0 words differ
+  DSP arms, bit-7 edge in C: 0 words differ
+  DSP arms, bit-7 edge in C, two passes: 0 words differ
+  DSP arms, median and bit-7 edge by assembly: 0 words differ
+  DSP arms, median assembly, bit-7 edge in C, two passes: 0 words differ
+-- cycles a frame: left at 752x480, left binned to 376x240, right at 376x240; the dearest band, all three; 30 cold bands, median of 5 --
+ DSP arms (the default):
+  staged, AXI scratch  3019706  1533919  751373  band 184007 cyc
+  interleaved, AXI scratch  3051338  1442682  750214  band 182219 cyc
+  staged, DTCM scratch  2973011  1496076  740659  band 181099 cyc
+  interleaved, DTCM scratch  3004102  1420771  738637  band 179545 cyc
+ DSP arms, median assembly:
+  staged, AXI scratch  2893036  1552064  726180  band 179441 cyc
+  interleaved, AXI scratch  2884379  1389107  723508  band 173977 cyc
+  staged, DTCM scratch  2845349  1517757  715378  band 176569 cyc
+  interleaved, DTCM scratch  2835734  1367469  709996  band 171313 cyc
+ DSP arms, bit-7 edge in C:
+  staged, AXI scratch  3176026  1532319  794353  band 191199 cyc
+  interleaved, AXI scratch  3164449  1478126  794480  band 189281 cyc
+  staged, DTCM scratch  3126687  1494798  779651  band 187813 cyc
+  interleaved, DTCM scratch  3113618  1454883  779008  band 186057 cyc
+ DSP arms, bit-7 edge in C, two passes:
+  staged, AXI scratch  3380835  1591045  849211  band 202637 cyc
+  interleaved, AXI scratch  3406399  1537599  852456  band 202263 cyc
+  staged, DTCM scratch  3330612  1554602  836149  band 199317 cyc
+  interleaved, DTCM scratch  3354906  1511731  840346  band 199183 cyc
+ DSP arms, median and bit-7 edge by assembly:
+  staged, AXI scratch  2926327  1483616  736605  band 178869 cyc
+  interleaved, AXI scratch  2870047  1395828  740597  band 173839 cyc
+  staged, DTCM scratch  2877273  1446230  721164  band 175191 cyc
+  interleaved, DTCM scratch  2816838  1373213  724252  band 170923 cyc
+ DSP arms, median assembly, bit-7 edge in C, two passes:
+  staged, AXI scratch  3251893  1567436  823529  band 196739 cyc
+  interleaved, AXI scratch  3242605  1484181  825247  band 193987 cyc
+  staged, DTCM scratch  3202130  1532158  809406  band 193551 cyc
+  interleaved, DTCM scratch  3191124  1460619  812283  band 190921 cyc
+-- the binning row alone, 240 rows of 376 from cold line pairs, cycles a frame, median of 5 --
+ portable arms:
+  the sensor's rule (MT9V034)  2023708 cyc, 8432 a row
+  the box (resizeAreaHalf)  610553 cyc, 2543 a row
+ DSP arms (the default):
+  the sensor's rule (MT9V034)  744745 cyc, 3103 a row
+  the box (resizeAreaHalf)  542709 cyc, 2261 a row
+OK

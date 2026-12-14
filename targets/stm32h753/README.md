@@ -2244,7 +2244,7 @@ timed alone and under the median assembly.
 
 ### What it measured
 
-On the board (`bincv_m7_sensorband` and `bincv_m7_sensorbin3` at `sensor-cut` 4a1f7f2's tree,
+On the board (`bincv_m7_sensorband` and `bincv_m7_sensorbin3` at `sensor-cut` bcd19da,
 480 MHz; logs `docs/reports/logs/m7-sensorband-bit7.txt`, `m7-sensorbin3-bit7.txt`), every form
 gave 0 words differ on both benchmarks. Cycles a camera a frame, `BAND` cold, AXI scratch, two
 runs:
@@ -2299,3 +2299,24 @@ row bodies, so it cannot change a bit.
 3. **Reported, no bar:** `BIN3`'s three stages with the left camera pushed as line pairs, under
    the default arms and the median assembly, and the dearest band. Whether binVIO's rig uses it
    is binVIO's question (its T8.Z); its own tracker results cannot move, by rule 1.
+
+### What it measured
+
+On the board (`sensor-cut` with `pushPairs`; log `docs/reports/logs/m7-sensorbin3-pairs.txt`,
+which holds `BIN3` and then `BAND`), every form and order gave 0 words differ (rule 1, the board
+half). **Rule 2 passes:** `BAND`'s stream with the default arms took 2,551,657 and 2,548,262
+cycles, +0.3% on section 14's 2,544,089.
+
+Cycles a frame of `BIN3`, left at full size, left binned, right; and the dearest band:
+
+| form, order, scratch | left full | left binned | right | all three | dearest band |
+|---|---:|---:|---:|---:|---:|
+| default arms, interleaved, AXI (the rig's form today) | 3,051,338 | 1,442,682 | 750,214 | 5,244,234 | 182,219 |
+| default arms, line pairs, DTCM | 2,678,878 | 1,395,502 | 729,994 | 4,804,374 | 167,211 |
+| median assembly, line pairs, DTCM | 2,650,688 | 1,376,558 | 701,407 | 4,728,653 | 164,727 |
+| median and bit-7 edge by assembly, line pairs, DTCM | 2,582,481 | 1,402,446 | 732,905 | 4,717,832 | 164,531 |
+
+(The interleaved row is from section 14's run; the others from this one.) A push of line pairs
+takes the left camera's full-size stage from 3,051,338 to 2,678,878 cycles (−12%) with the arms
+unchanged; with the median assembly and DTCM scratch the three stages fall from 5,244,234 to
+4,728,653 cycles a frame (−9.8%), 9.85 ms at 480 MHz.

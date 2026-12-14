@@ -598,6 +598,7 @@ uint8_t* arrive3(size_t k, Cache c) {
 enum class Order {
     Staged,       // the left camera's whole band at full size, then binned, then the right
     Interleaved,  // each line pair at full size then binned, then the right camera's band
+    Pairs,        // Staged, the left camera's band one push of line pairs (section 15)
 };
 
 /// One frame of the rig into `bits` (BAND's two frames: the left camera's in the first,
@@ -618,10 +619,14 @@ void rigFrame(uint8_t* scr, uint32_t (*bits)[kFrameWords], Order order, uint32_t
         const uint8_t* slot = arrive3(k, Cache::Cold);
         uint32_t a = 0, b = 0;
         const uint32_t t0 = boardCycles();
-        if (order == Order::Staged) {
-            for (size_t i = 0; i < kBand; i += 2) {
-                full.push(slot + i * kLine3, 1, kW);
-                full.push(slot + (i + 1) * kLine3 + kHalfRow, 1, kW);
+        if (order != Order::Interleaved) {
+            if (order == Order::Pairs) {
+                full.pushPairs(slot, kBand, 2 * kLine3, static_cast<ptrdiff_t>(kLine3 + kHalfRow));
+            } else {
+                for (size_t i = 0; i < kBand; i += 2) {
+                    full.push(slot + i * kLine3, 1, kW);
+                    full.push(slot + (i + 1) * kLine3 + kHalfRow, 1, kW);
+                }
             }
             const uint32_t t1 = boardCycles();
             for (size_t i = 0; i < kBand; i += 2) bin.push(slot + i * kLine3, 2, kLine3 + kHalfRow);
@@ -687,7 +692,7 @@ void cmdBin3(const char*) {
     size_t bad = 0;
     for (const Form* f : kForms) {
         for (uint8_t* scr : {&g_scr3Axi[0], &g_scr3Dtcm[0]}) {
-            for (Order o : {Order::Staged, Order::Interleaved}) {
+            for (Order o : {Order::Staged, Order::Interleaved, Order::Pairs}) {
                 setForm(*f);
                 std::memset(g_bits, 0xA5, sizeof g_bits);
                 rigFrame(scr, g_bits, o, c);
@@ -714,7 +719,9 @@ void cmdBin3(const char*) {
     const Case cases[] = {{"staged, AXI scratch", g_scr3Axi, Order::Staged},
                           {"interleaved, AXI scratch", g_scr3Axi, Order::Interleaved},
                           {"staged, DTCM scratch", g_scr3Dtcm, Order::Staged},
-                          {"interleaved, DTCM scratch", g_scr3Dtcm, Order::Interleaved}};
+                          {"interleaved, DTCM scratch", g_scr3Dtcm, Order::Interleaved},
+                          {"line pairs, AXI scratch", g_scr3Axi, Order::Pairs},
+                          {"line pairs, DTCM scratch", g_scr3Dtcm, Order::Pairs}};
     for (const Form* f : kForms) {
         setForm(*f);
         boardPuts(" ");
