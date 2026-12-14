@@ -581,9 +581,11 @@ inline uint32_t edgeByteBit7(uint32_t p, uint32_t c, uint32_t q, uint32_t n, uin
 #if defined(BINCV_SENSOR_ASM) && defined(BINCV_DSP_NATIVE) && defined(__thumb2__)
 #define BINCV_EDGE_ASM 1
 /// @brief Use the assembly loop below where it serves (on), or the C forms (off).
-/// **INTERNAL.** Compiled only where `BINCV_SENSOR_ASM` asks for it.
+/// **INTERNAL.** Compiled only where `BINCV_SENSOR_ASM` asks for it, and off unless
+/// switched on: on the board it is slower than the default arms (M7 README section 14),
+/// so `BINCV_SENSOR_ASM` alone means section 11's median assembly.
 inline bool& edgeAsmEnabled() {
-    static bool on = true;
+    static bool on = false;
     return on;
 }
 
