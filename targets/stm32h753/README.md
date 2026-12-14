@@ -2064,6 +2064,10 @@ table says why: the bit-7 step takes 40 instructions for 8 pixels where the defa
 saturating-subtract step takes fewer per pixel, and the DSP instructions it adds never dual-issue
 with each other. The bit-7 forms stay as tested, switched-off definitions.
 
+Since the assembly edge row loses too, `impl::edgeAsmEnabled()` is off by default, so
+`BINCV_SENSOR_ASM` alone means section 11's median assembly (benches switch it per form). It
+was on by default before this, and binVIO's first sitting of the cut (its T8.Z3) ran with it on.
+
 The stage's best form on this board is the median assembly with the default edge rows: 2,425,432
 cycles a camera a frame (−4.7%), 2,385,893 with DTCM scratch (−6.2%). The edge rows, 1,480,000
 cycles, are now 61% of it; no form here moved them. In `BIN3` (three stages, interleaved, DTCM
