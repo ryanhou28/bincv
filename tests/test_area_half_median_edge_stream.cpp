@@ -148,6 +148,7 @@ void setSensorArms(bool on, bool aligned) {
     impl::edgeAlignedRowEnabled() = aligned;
     // The bit-7 edge row rides on the aligned arms here: every aligned case runs it.
     impl::edgeBit7Enabled() = aligned;
+    impl::edgeBit7SplitEnabled() = aligned;
 #endif
 #if defined(BINCV_MEDIAN_DSP)
     impl::medianAlignedRowEnabled() = aligned;

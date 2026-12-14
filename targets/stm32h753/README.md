@@ -2033,3 +2033,11 @@ assembly.
    three stages of `BIN3` with the dearest band against its 240,000-cycle slot; and what the
    caller's own model (binVIO's `rtsim.py`) says at those costs. Whether a caller keeps up is
    its own question, answered on its board runs (binVIO T8.Z).
+
+*Added before its first timing, after the first `BAND` (the one-pass C row 2,035,202 cycles
+for the edge rows against the default's 1,482,000, the one-pass assembly 1,595,929; all four
+forms 0 words differ):* the bit-7 row in C has a second form, **two passes** over chunks of up
+to 32 steps (`impl::edgeBit7SplitEnabled`): the vertical tests into a buffer on the stack,
+then the horizontal ones, combined and gathered. Rule 2 applies to it as to the one-pass form;
+if both pass, the faster becomes the default. Its stack (a 256-byte buffer) is reported. It is
+timed alone and under the median assembly.

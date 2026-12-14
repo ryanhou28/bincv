@@ -140,17 +140,19 @@ void setAlignedArms(bool on) {
 }
 
 /// The edge row with its threshold in bit 7 (DSP builds only), on or off.
-void setBit7Arm(bool on) {
+void setBit7Arm(bool on, bool split = false) {
 #if defined(BINCV_EDGE_DSP)
     impl::edgeBit7Enabled() = on;
+    impl::edgeBit7SplitEnabled() = split;
 #endif
     (void)on;
+    (void)split;
 }
 
-/// How many arm settings sweepOne runs: all on with the bit-7 edge row, all on, the
-/// aligned DSP rows off (DSP builds only), all off.
+/// How many arm settings sweepOne runs: all on with the bit-7 edge row in two passes,
+/// in one pass, all on, the aligned DSP rows off (DSP builds only), all off.
 #if defined(BINCV_EDGE_DSP) || defined(BINCV_MEDIAN_DSP)
-constexpr int kArmSettings = 4;
+constexpr int kArmSettings = 5;
 #else
 constexpr int kArmSettings = 2;
 #endif
@@ -183,8 +185,8 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
 
     for (int arms = kArmSettings - 1; arms >= 0; --arms) {
         setVectorArms(arms != 0);
-        setAlignedArms(arms >= kArmSettings - 2 && arms != 0);
-        setBit7Arm(kArmSettings == 4 && arms == kArmSettings - 1);
+        setAlignedArms(arms >= kArmSettings - 3 && arms != 0);
+        setBit7Arm(kArmSettings == 5 && arms >= kArmSettings - 2, arms == kArmSettings - 1);
         std::vector<T> med(w * h);
         std::vector<W> bits(stride * h, ~W{0});   // padding must be CLEARED, not left
         medianWide<K, T>(img.data(), w, h, w, med.data(), w, pat);

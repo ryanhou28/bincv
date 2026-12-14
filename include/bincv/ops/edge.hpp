@@ -650,6 +650,54 @@ inline void edgeStepsBit7Asm(const uint8_t* up, const uint8_t* mid, const uint8_
 }
 #endif
 
+/// @brief Choose the two-pass form of the bit-7 row below (on) or one pass (off).
+/// **INTERNAL.**
+inline bool& edgeBit7SplitEnabled() {
+    static bool on = false;
+    return on;
+}
+
+/// @brief Every step of a row in two passes over chunks of up to 32 steps: the vertical
+/// tests into a buffer on the stack, then the horizontal ones, combined and gathered.
+/// **INTERNAL.** The same function as `edgeByteBit7` step by step: each pass holds a
+/// third of the one-pass step's words, which GCC keeps in registers. Words before
+/// column 0 and after the last are taken as zero, as the one-pass form does.
+template <EdgeCombine C, bool kAdd>
+inline void edgeStepsBit7Split(const uint8_t* u, const uint8_t* m, const uint8_t* d,
+                               uint8_t* o, size_t steps, uint32_t k4) {
+    constexpr size_t kChunk = 32;
+    uint32_t vbuf[2 * kChunk];
+    const auto t = [k4](uint32_t x) { return kAdd ? dsp::uqadd8(x, k4) : dsp::uqsub8(x, k4); };
+    uint32_t p = 0, c = dsp::loadWord(m);
+    for (size_t j0 = 0; j0 < steps; j0 += kChunk) {
+        const size_t n = steps - j0 < kChunk ? steps - j0 : kChunk;
+        for (size_t i = 0; i < n; ++i) {
+            const size_t x = 8 * (j0 + i);
+            const uint32_t u0 = dsp::loadWord(u + x), u1 = dsp::loadWord(u + x + 4);
+            const uint32_t d0 = dsp::loadWord(d + x), d1 = dsp::loadWord(d + x + 4);
+            vbuf[2 * i] = t(dsp::uqsub8(d0, u0) | dsp::uqsub8(u0, d0));
+            vbuf[2 * i + 1] = t(dsp::uqsub8(d1, u1) | dsp::uqsub8(u1, d1));
+        }
+        for (size_t i = 0; i < n; ++i) {
+            const size_t x = 8 * (j0 + i);
+            const uint32_t q = dsp::loadWord(m + x + 4);
+            const uint32_t nn = j0 + i + 1 < steps ? dsp::loadWord(m + x + 8) : 0u;
+            const uint32_t a0 = (c >> 8) | (q << 24), b0 = (c << 8) | (p >> 24);
+            const uint32_t a1 = (q >> 8) | (nn << 24), b1 = (q << 8) | (c >> 24);
+            const uint32_t h0 = t(dsp::uqsub8(a0, b0) | dsp::uqsub8(b0, a0));
+            const uint32_t h1 = t(dsp::uqsub8(a1, b1) | dsp::uqsub8(b1, a1));
+            const uint32_t g0 = (C == EdgeCombine::Or) ? (h0 | vbuf[2 * i]) : (h0 & vbuf[2 * i]);
+            const uint32_t g1 =
+                (C == EdgeCombine::Or) ? (h1 | vbuf[2 * i + 1]) : (h1 & vbuf[2 * i + 1]);
+            const uint32_t g = ((g0 & 0x80808080u) >> 4) | (g1 & 0x80808080u);
+            o[j0 + i] = static_cast<uint8_t>(
+                static_cast<uint32_t>((static_cast<uint64_t>(g) * kEdgeGather8) >> 32));
+            p = q;
+            c = nn;
+        }
+    }
+}
+
 /// @brief One output row from 4-byte-aligned rows, the threshold in bit 7, eight pixels
 /// a step, each step's byte stored. **INTERNAL.**
 /// @pre The three rows and `out` 4-byte aligned, `width % 8 == 0`, `width >= 16`, the
@@ -673,6 +721,9 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowBit7(const SrcT* up, const SrcT* mid, const S
                                      dsp::loadWord(u + x), dsp::loadWord(u + x + 4),
                                      dsp::loadWord(d + x), dsp::loadWord(d + x + 4), k4);
     };
+    if (edgeBit7SplitEnabled()) {
+        edgeStepsBit7Split<C, kAdd>(u, m, d, o, steps, k4);
+    } else {
     o[0] = static_cast<uint8_t>(step(0, 0u, dsp::loadWord(m + 8)));
     size_t j = 1;
 #if defined(BINCV_EDGE_ASM)
@@ -688,6 +739,7 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowBit7(const SrcT* up, const SrcT* mid, const S
             step(j, dsp::loadWord(m + 8 * j - 4), dsp::loadWord(m + 8 * j + 8)));
     }
     o[steps - 1] = static_cast<uint8_t>(step(steps - 1, dsp::loadWord(m + 8 * steps - 12), 0u));
+    }
     // The last word's bytes past the row: padding, zero.
     const size_t words = (width + 31) / 32;
     for (size_t b = steps; b < 4 * words; ++b) o[b] = 0;

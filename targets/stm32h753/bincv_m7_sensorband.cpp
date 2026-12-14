@@ -144,6 +144,7 @@ struct Form {
     bool medAsm;   // the median's assembly loop
     bool bit7;     // the edge row with its threshold in bit 7, in C
     bool edgeAsm;  // the same edge row by assembly
+    bool split;    // the bit-7 row in C, in two passes
 };
 
 void setForm(const Form& f) {
@@ -158,6 +159,7 @@ void setForm(const Form& f) {
 #endif
 #if defined(BINCV_EDGE_DSP)
     bincv::impl::edgeBit7Enabled() = f.bit7;
+    bincv::impl::edgeBit7SplitEnabled() = f.split;
 #endif
 #if defined(BINCV_EDGE_ASM)
     bincv::impl::edgeAsmEnabled() = f.edgeAsm;
@@ -171,12 +173,15 @@ void setForm(const Form& f) {
     (void)f;
 }
 
-const Form kPortable{"portable arms", false, false, false, false};
-const Form kSel{"DSP arms (the default)", true, false, false, false};
-const Form kMedAsm{"DSP arms, median assembly", true, true, false, false};
-const Form kBit7{"DSP arms, bit-7 edge in C", true, false, true, false};
-const Form kBit7Asm{"DSP arms, median and bit-7 edge by assembly", true, true, false, true};
-const Form* const kForms[] = {&kSel, &kMedAsm, &kBit7, &kBit7Asm};
+const Form kPortable{"portable arms", false, false, false, false, false};
+const Form kSel{"DSP arms (the default)", true, false, false, false, false};
+const Form kMedAsm{"DSP arms, median assembly", true, true, false, false, false};
+const Form kBit7{"DSP arms, bit-7 edge in C", true, false, true, false, false};
+const Form kBit7Split{"DSP arms, bit-7 edge in C, two passes", true, false, true, false, true};
+const Form kBit7Asm{"DSP arms, median and bit-7 edge by assembly", true, true, false, true, false};
+const Form kAsmSplit{"DSP arms, median assembly, bit-7 edge in C, two passes", true, true, true,
+                     false, true};
+const Form* const kForms[] = {&kSel, &kMedAsm, &kBit7, &kBit7Split, &kBit7Asm, &kAsmSplit};
 
 /// One frame of both cameras through two streams with scratch at `scr`; cycles a camera
 /// in `cyc`.
