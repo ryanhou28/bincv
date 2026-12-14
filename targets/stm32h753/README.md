@@ -2041,3 +2041,61 @@ to 32 steps (`impl::edgeBit7SplitEnabled`): the vertical tests into a buffer on 
 then the horizontal ones, combined and gathered. Rule 2 applies to it as to the one-pass form;
 if both pass, the faster becomes the default. Its stack (a 256-byte buffer) is reported. It is
 timed alone and under the median assembly.
+
+### What it measured
+
+On the board (`bincv_m7_sensorband` and `bincv_m7_sensorbin3` at `sensor-cut` 4a1f7f2's tree,
+480 MHz; logs `docs/reports/logs/m7-sensorband-bit7.txt`, `m7-sensorbin3-bit7.txt`), every form
+gave 0 words differ on both benchmarks. Cycles a camera a frame, `BAND` cold, AXI scratch, two
+runs:
+
+| form | stream | edge rows alone | medians alone |
+|---|---:|---:|---:|
+| default DSP arms | 2,544,089 / 2,541,588 | 1,480,639 | 934,769 |
+| median assembly | 2,425,432 / 2,427,655 | 1,480,136 | 802,896 |
+| bit-7 edge in C, one pass | 2,958,804 / 2,955,504 | 1,878,089 | 934,830 |
+| bit-7 edge in C, two passes | 3,136,986 / 3,131,449 | 2,042,961 | 934,821 |
+| median and bit-7 edge by assembly | 2,573,063 / 2,574,452 | 1,601,560 | 802,948 |
+
+**Rule 2 fails for both bit-7 C forms:** each is slower than the default (the edge rows by 27%
+and 38%), so neither becomes the default and the default arms are unchanged. The one-pass
+assembly is 8% slower than the default edge rows too. Counting cycles under `MICRO`'s pairing
+table says why: the bit-7 step takes 40 instructions for 8 pixels where the default arm's
+saturating-subtract step takes fewer per pixel, and the DSP instructions it adds never dual-issue
+with each other. The bit-7 forms stay as tested, switched-off definitions.
+
+The stage's best form on this board is the median assembly with the default edge rows: 2,425,432
+cycles a camera a frame (−4.7%), 2,385,893 with DTCM scratch (−6.2%). The edge rows, 1,480,000
+cycles, are now 61% of it; no form here moved them. In `BIN3` (three stages, interleaved, DTCM
+scratch) the median assembly takes 4,913,199 cycles a frame against the default's 5,163,511
+(−4.8%), its dearest band 171,313 cycles of the 240,000-cycle slot.
+
+`BIN3` shows a larger cost outside the kernels: the left camera's full-size stage takes
+3,019,706 cycles there (staged, AXI) against `BAND`'s 2,544,089 for the same 752x480 frame. Its
+rows are pushed one at a time, since they are 752 bytes apart on one side of a line pair and
+1,128 on the other, and a one-row push copies every row into the held slot and pays a call per
+row. Section 15 takes that up.
+
+## 15. A push of line pairs
+
+**Why.** In the rig of section 12 the left camera's rows are not at one stride, so its
+full-size stage is pushed a row at a time, and `BIN3` measures it 19% dearer than the same frame
+pushed sixteen rows at a time in `BAND` (3,019,706 cycles against 2,544,089, section 14). A push
+that takes a band whose rows alternate two offsets reads them all in place and copies one row in
+sixteen, as `BAND`'s push does.
+
+**What.** `MedianEdgeStream::pushPairs(rows, count, pairStride, oddOffset)`: row `2j` of the
+chunk at `rows + j * pairStride`, row `2j + 1` at `rows + j * pairStride + oddOffset`. `push`
+is the case `pairStride = 2 * srcStride`, `oddOffset = srcStride`. The same rows reach the same
+row bodies, so it cannot change a bit.
+
+### The rule, written before measuring
+
+1. **Exact.** The host suites green, with `test_median_edge_stream` holding `pushPairs` to the
+   whole-frame calls over every chunking of a line-pair layout, odd counts included;
+   `verify_cortex_m.sh` green; on the board `BIN3`'s new order gives 0 words differ.
+2. **No cost to `push`.** `BAND`'s stream with the default arms stays inside the 1% band of
+   section 14's 2,544,089 cycles (cold, AXI scratch).
+3. **Reported, no bar:** `BIN3`'s three stages with the left camera pushed as line pairs, under
+   the default arms and the median assembly, and the dearest band. Whether binVIO's rig uses it
+   is binVIO's question (its T8.Z); its own tracker results cannot move, by rule 1.
