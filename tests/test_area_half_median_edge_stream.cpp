@@ -149,6 +149,8 @@ void setSensorArms(bool on, bool aligned) {
     // default minimum, so the small widths here reach them.
     impl::edgeAlignedRowEnabled() = aligned;
     impl::edgeAlignedTailMinWidth() = aligned ? 0 : impl::kEdgeAlignedTailMinWidth;
+    // The bit-7 edge row rides on the aligned arms here: every aligned case runs it.
+    impl::edgeBit7Enabled() = aligned;
 #endif
 #if defined(BINCV_MEDIAN_DSP)
     impl::medianAlignedRowEnabled() = aligned;

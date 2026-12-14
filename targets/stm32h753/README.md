@@ -2188,3 +2188,48 @@ that bins its right camera on its sensor frees almost none of the band interrupt
 right camera's quarter-size stage is cheap, but binning the left camera's rows for it costs
 nearly as much as the stage it replaces. binVIO's real-time model, scaled from its own
 measured interrupt, predicts the same drops as two full cameras (4.90% against 5.17%).
+
+## 14. The edge test with its threshold in bit 7
+
+Section 11 left the sensor stage at 2,367,737 cycles a camera a frame at best, and a caller
+binarizing two 752x480 cameras at 20 frames a second still drops frames. Its edge rows are
+58% of the stage, and they spend seventeen DSP instructions on eight pixels where the core
+issues one DSP instruction a cycle and never two together. This section measures an edge
+row that spends twelve.
+
+**Terms.** *The bit-7 edge row* (`impl::edgeRowBit7`, ops/edge.hpp) tests each axis's
+absolute difference against the threshold with one saturating add, `uqadd8(d, 128 - tp)`,
+whose bit 7 is set exactly when `d >= tp` (`uqsub8(d, tp - 128)` above 128), combines the
+axes with a plain OR, and gathers eight pixels' bit 7s into one byte with one `umull`,
+storing the byte. It serves 4-byte-aligned rows whose width is a multiple of 8 (752 and 376
+are; 188 is not and keeps the arm it had). *Its C form* is switched by
+`impl::edgeBit7Enabled()`; *its assembly form* (`impl::edgeStepsBit7Asm`, every step but a
+row's first and last) is compiled only under `BINCV_SENSOR_ASM`, as section 11's median
+assembly is, and switched by `impl::edgeAsmEnabled()`.
+
+### The rule, written before measuring
+
+The benchmark is section 11's `BAND` and section 12's `BIN3`, with two more forms each: the
+bit-7 edge row in C beside the default C arms, and the median and the bit-7 edge row by
+assembly.
+
+1. **Exact, or nothing ships.** The host suites green, the DSP emulation suites included
+   (`test_median_edge_stream_dsp` holds the bit-7 C row to the oracle at every threshold
+   from 0 to 255, both relations and both combinations, on full-range pixels);
+   `verify_cortex_m.sh` green; on the board every form's bits over whole frames (`BAND`, both
+   cameras; `BIN3`, the three stages) equal the portable arms' (0 words differ). A change of
+   a default also needs the tracker (`bincv_m7_track`) bit-identical to the host over the
+   full sequence.
+2. **The bit-7 C row becomes the default** if, in one image, the stream with it is faster
+   than with the default arms by more than the 1% band on `BAND` (cold, AXI scratch, both
+   cameras), and the edge rows alone are faster by more than 1%. Otherwise it stays off,
+   kept as the host-tested definition the assembly is written from.
+3. **The assembly is an opt-in form** (section 11's rule 4): it keeps its C form as the
+   reference and the switched-off arm, passes rule 1 on the board, and is reported for the
+   owner to promote or not.
+4. **Memory does not grow:** no scratch, no allocation in a push. Flash and stack are
+   reported.
+5. **Reported, no bar:** cycles a camera a frame for each form, the edge rows alone, and the
+   three stages of `BIN3` with the dearest band against its 240,000-cycle slot; and what the
+   caller's own model (binVIO's `rtsim.py`) says at those costs. Whether a caller keeps up is
+   its own question, answered on its board runs (binVIO T8.Z).
