@@ -1,0 +1,62 @@
+flashed ../../../../tmp/claude-1000/-home-ryan/63855b2f-e141-5e08-8493-b3a3d9c3c3f3/scratchpad/p8-binarize/build-m7/targets/stm32h753/bincv_m7_sensorband.bin (39740 bytes)
+HELLO bincv-m7 image=sensorband proto=1 clock_hz=480000000 baud=4000000 stack_bytes=16384 caches=ID
+-- each form's bits, both cameras, whole frame, against the portable arms --
+  DSP arms (the default): 0 words differ
+  DSP arms, median assembly: 0 words differ
+  DSP arms, bit-7 edge in C: 0 words differ
+  DSP arms, bit-7 edge in C, two passes: 0 words differ
+  DSP arms, median and bit-7 edge by assembly: 0 words differ
+  DSP arms, median assembly, bit-7 edge in C, two passes: 0 words differ
+-- cycles a camera a frame (left right), 752x480, 30 bands of 16 rows, median of 5 --
+  stream, portable arms, AXI scratch, cold  12734168 12732078 cyc
+ DSP arms (the default):
+  stream, AXI scratch, cold  2544089 2541588 cyc
+  stream, DTCM scratch, cold  2508248 2503442 cyc
+  stream, AXI scratch, hot  2507736 2495224 cyc
+  stream, AXI scratch, cold, polluted  2545154 2542083 cyc
+  stream, DTCM scratch, cold, polluted  2509772 2504725 cyc
+  stream, D2 scratch, cold  2555379 2552268 cyc
+  medians alone, cold  934769 947027 cyc
+  medians alone, hot  859819 839841 cyc
+  medians alone, hot, no row above (the assembly's gate excludes it)  831487 809400 cyc
+  edge rows alone, warm  1480639 1480022 cyc
+ DSP arms, median assembly:
+  stream, AXI scratch, cold  2425432 2427655 cyc
+  stream, DTCM scratch, cold  2385893 2376551 cyc
+  medians alone, cold  802896 791972 cyc
+  medians alone, hot  780404 763222 cyc
+  medians alone, hot, no row above (the assembly's gate excludes it)  832183 811105 cyc
+  edge rows alone, warm  1480136 1480455 cyc
+ DSP arms, bit-7 edge in C:
+  stream, AXI scratch, cold  2958804 2955504 cyc
+  stream, DTCM scratch, cold  2923966 2916427 cyc
+  medians alone, cold  934830 946257 cyc
+  medians alone, hot  859369 839081 cyc
+  medians alone, hot, no row above (the assembly's gate excludes it)  831858 812320 cyc
+  edge rows alone, warm  1878089 1877896 cyc
+ DSP arms, bit-7 edge in C, two passes:
+  stream, AXI scratch, cold  3136986 3131449 cyc
+  stream, DTCM scratch, cold  3103935 3095547 cyc
+  medians alone, cold  934821 946440 cyc
+  medians alone, hot  859999 838185 cyc
+  medians alone, hot, no row above (the assembly's gate excludes it)  831487 809400 cyc
+  edge rows alone, warm  2042961 2042918 cyc
+ DSP arms, median and bit-7 edge by assembly:
+  stream, AXI scratch, cold  2573063 2574452 cyc
+  stream, DTCM scratch, cold  2537726 2534059 cyc
+  medians alone, cold  802948 790592 cyc
+  medians alone, hot  781209 761891 cyc
+  medians alone, hot, no row above (the assembly's gate excludes it)  831686 810373 cyc
+  edge rows alone, warm  1601560 1601409 cyc
+ DSP arms, median assembly, bit-7 edge in C, two passes:
+  stream, AXI scratch, cold  3013375 3013711 cyc
+  stream, DTCM scratch, cold  2973147 2969143 cyc
+  medians alone, cold  802820 789799 cyc
+  medians alone, hot  781041 761195 cyc
+  medians alone, hot, no row above (the assembly's gate excludes it)  831713 811334 cyc
+  edge rows alone, warm  2043427 2042686 cyc
+ the read floor:
+  read, cold  258031 257464 cyc
+  read, cold, pld two lines ahead  173548 232187 cyc
+  read, warm  258224 257491 cyc
+OK

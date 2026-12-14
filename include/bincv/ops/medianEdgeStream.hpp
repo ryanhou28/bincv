@@ -105,11 +105,22 @@ public:
     /// every edge row they complete.
     /// @note The rows are read in place and only for the duration of the call.
     void push(const SrcT* rows, size_t count, size_t srcStride) {
+        pushPairs(rows, count, 2 * srcStride, static_cast<ptrdiff_t>(srcStride));
+    }
+
+    /// @brief Feeds the next `count` input rows laid out as line pairs: row `2j` of the
+    /// chunk at `rows + j * pairStride`, row `2j + 1` at `rows + j * pairStride +
+    /// oddOffset` (elements). For a camera whose lines interleave this stream's rows with
+    /// another's at two offsets, so a band is still one push. `push` is the case
+    /// `pairStride = 2 * srcStride`, `oddOffset = srcStride`.
+    /// @note The rows are read in place and only for the duration of the call.
+    void pushPairs(const SrcT* rows, size_t count, size_t pairStride, ptrdiff_t oddOffset) {
         const size_t w = dst_.width, h = dst_.height;
         BINCV_ASSERT(pushed_ + count <= h, "MedianEdgeStream: more rows than the frame has");
         if (count == 0) return;
         chunk_ = rows;
-        chunkStride_ = srcStride;
+        chunkPair_ = pairStride;
+        chunkOdd_ = oddOffset;
         chunkFirst_ = pushed_;
         pushed_ += count;
         // Median rows whose lowest sample row has now arrived -- or, once the frame is
@@ -128,7 +139,7 @@ public:
         // push are already held.
         const size_t keep = pushed_ > held_ ? pushed_ - held_ : 0;
         for (size_t r = keep > chunkFirst_ ? keep : chunkFirst_; r < pushed_; ++r) {
-            std::memcpy(heldSlot(r), rows + (r - chunkFirst_) * srcStride, w * sizeof(SrcT));
+            std::memcpy(heldSlot(r), chunkRow(r - chunkFirst_), w * sizeof(SrcT));
         }
         chunk_ = nullptr;
     }
@@ -163,8 +174,13 @@ private:
 
     /// Input row `row`, in the caller's chunk if this push delivered it, else held.
     const SrcT* inputRow(size_t row) const {
-        if (row >= chunkFirst_) return chunk_ + (row - chunkFirst_) * chunkStride_;
+        if (row >= chunkFirst_) return chunkRow(row - chunkFirst_);
         return heldSlot(row);
+    }
+
+    /// Row `i` of this push's chunk.
+    const SrcT* chunkRow(size_t i) const {
+        return chunk_ + (i >> 1) * chunkPair_ + ((i & 1u) ? chunkOdd_ : 0);
     }
 
     void computeMedian(size_t r) {
@@ -194,7 +210,8 @@ private:
     size_t held_ = 0;  // input rows kept between pushes
     size_t slot_ = 0;  // elements per held row
     const SrcT* chunk_ = nullptr;
-    size_t chunkStride_ = 0, chunkFirst_ = 0;
+    size_t chunkPair_ = 0, chunkFirst_ = 0;
+    ptrdiff_t chunkOdd_ = 0;
     size_t pushed_ = 0, medians_ = 0, edges_ = 0;
 };
 
