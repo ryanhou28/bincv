@@ -139,10 +139,18 @@ void setAlignedArms(bool on) {
     (void)on;
 }
 
-/// How many arm settings sweepOne runs: all on, the aligned DSP rows off (DSP builds
-/// only), all off.
+/// The edge row with its threshold in bit 7 (DSP builds only), on or off.
+void setBit7Arm(bool on) {
+#if defined(BINCV_EDGE_DSP)
+    impl::edgeBit7Enabled() = on;
+#endif
+    (void)on;
+}
+
+/// How many arm settings sweepOne runs: all on with the bit-7 edge row, all on, the
+/// aligned DSP rows off (DSP builds only), all off.
 #if defined(BINCV_EDGE_DSP) || defined(BINCV_MEDIAN_DSP)
-constexpr int kArmSettings = 3;
+constexpr int kArmSettings = 4;
 #else
 constexpr int kArmSettings = 2;
 #endif
@@ -175,7 +183,8 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
 
     for (int arms = kArmSettings - 1; arms >= 0; --arms) {
         setVectorArms(arms != 0);
-        setAlignedArms(arms == kArmSettings - 1);
+        setAlignedArms(arms >= kArmSettings - 2 && arms != 0);
+        setBit7Arm(kArmSettings == 4 && arms == kArmSettings - 1);
         std::vector<T> med(w * h);
         std::vector<W> bits(stride * h, ~W{0});   // padding must be CLEARED, not left
         medianWide<K, T>(img.data(), w, h, w, med.data(), w, pat);
@@ -217,6 +226,7 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
     }
     setVectorArms(true);
     setAlignedArms(true);
+    setBit7Arm(false);
     return wrong;
 }
 
@@ -255,6 +265,30 @@ BINCV_TEST(MedianEdgeStream, ReferenceFrameSize) {
                 0);
     BINCV_CHECK((sweepOne<3, uint8_t>(94, 60, kMedianReferenceL, uint8_t{17}, 0xD0D0ULL, 40)) ==
                 0);
+}
+
+BINCV_TEST(MedianEdgeStream, EveryThresholdOnRowsTheBit7FormServes) {
+    // The bit-7 edge row tests `d >= tp` with a saturating add below 129 and a
+    // saturating subtract above it, so every threshold is swept, both relations (Gt
+    // moves tp one up, to 256 at t = 255, where no vector row serves), on full-range
+    // pixels so that 0 and 255 meet every threshold, at widths of 24 to 48 (the fewest
+    // steps the hand-written loop takes, and either side) and the frame's own.
+    size_t cases = 0;
+    for (size_t w : {size_t{40}, size_t{48}, size_t{752}}) {
+        const size_t h = w == 752 ? 3 : 4;
+        for (unsigned t = 0; t < 256; t += (w == 752 ? 15 : 1)) {
+            const uint8_t tt = static_cast<uint8_t>(t);
+            BINCV_CHECK((sweepOne<3, uint8_t>(w, h, kMedianReferenceL, tt, 41 + w + t, 256)) == 0);
+            BINCV_CHECK((sweepOne<3, uint8_t, EdgeCombine::Or, EdgeRelation::Gt,
+                                  EdgeSpatial::Wide>(w, h, kMedianReferenceL, tt, 43 + w + t,
+                                                     256)) == 0);
+            BINCV_CHECK((sweepOne<3, uint8_t, EdgeCombine::And, EdgeRelation::Ge,
+                                  EdgeSpatial::Wide>(w, h, kMedianReferenceL, tt, 47 + w + t,
+                                                     256)) == 0);
+            cases += 3;
+        }
+    }
+    std::printf(" %zu thresholds x predicates x widths, all paths agree with the oracle\n", cases);
 }
 
 BINCV_TEST(MedianEdgeStream, PatternsThatReachBelow) {
