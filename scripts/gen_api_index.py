@@ -29,6 +29,7 @@ DECL = re.compile(
     r"^(?:template\s*<[^>]*>\s*)?"
     r"(?:inline\s+|constexpr\s+|static\s+)*"
     r"(?:(?P<kind>struct|class|enum\s+class)\s+(?P<type>\w+)"
+    r"|using\s+(?P<alias>\w+)\s*="
     r"|[\w:<>,&*\s]+?\b(?P<var>k[A-Z]\w*)\s*(?:\[[^\]]*\])?\s*="
     r"|[\w:<>,&*\s]+?\b(?P<fn>\w+)\s*\()"
 )
@@ -92,11 +93,12 @@ def briefs(path):
             d = DECL.match(decl)
         if d is None:
             continue
-        name = d.group("type") or d.group("var") or d.group("fn")
+        name = d.group("type") or d.group("alias") or d.group("var") or d.group("fn")
         if (not name or name.startswith("operator") or name.startswith("__")
                 or name in ("if", "for", "return")):
             continue
-        kind = (d.group("kind") or ("constant" if d.group("var") else "function"))
+        kind = (d.group("kind") or ("alias" if d.group("alias") else None)
+                or ("constant" if d.group("var") else "function"))
         kind = kind.replace("enum class", "enum")
         key = (name, kind)
         if key in seen:

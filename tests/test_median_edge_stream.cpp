@@ -196,12 +196,28 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
             Stream st(scratch.data(), scratch.size(), pat, BinMatView<W>(sb.data(), w, h, stride),
                       threshold);
             st.reset();
-            const bool staged = (which++ % 2) == 1;
+            // Rows in place, staged at another stride, or as line pairs (pushPairs:
+            // the odd row of each pair after a gap, as a rig's lines interleave two
+            // cameras); the pairs get chunkings 3 and 99, odd counts included.
+            const size_t layout = which++ % 3;
+            const bool staged = layout == 1, pairs = layout == 2;
             const size_t sstride = w + 3;
-            std::vector<T> staging(sstride * h);
+            const size_t pairStride = 2 * w + 7, oddOffset = w + 5;
+            std::vector<T> staging(pairs ? pairStride * (h / 2 + 1) : sstride * h,
+                                   static_cast<T>(0x5A5A));
             size_t row = 0, lastDone = 0;
             for (size_t n : chunks(h, mode)) {
-                if (staged) {
+                if (pairs) {
+                    for (size_t r = 0; r < n; ++r) {
+                        std::copy(img.begin() + static_cast<std::ptrdiff_t>((row + r) * w),
+                                  img.begin() + static_cast<std::ptrdiff_t>((row + r + 1) * w),
+                                  staging.begin() + static_cast<std::ptrdiff_t>(
+                                      (r / 2) * pairStride + (r % 2) * oddOffset));
+                    }
+                    st.pushPairs(staging.data(), n, pairStride,
+                                 static_cast<std::ptrdiff_t>(oddOffset));
+                    std::fill(staging.begin(), staging.end(), static_cast<T>(0x5A5A));
+                } else if (staged) {
                     for (size_t r = 0; r < n; ++r) {
                         std::copy(img.begin() + static_cast<std::ptrdiff_t>((row + r) * w),
                                   img.begin() + static_cast<std::ptrdiff_t>((row + r + 1) * w),
@@ -289,6 +305,30 @@ BINCV_TEST(MedianEdgeStream, ReferenceFrameSize) {
                 0);
 }
 
+BINCV_TEST(MedianEdgeStream, EveryThresholdOnAlignedRows) {
+    // Every threshold, both relations (Gt moves tp one up, to 256 at t = 255, where no
+    // vector row serves) and both combinations, on full-range pixels so that 0 and 255
+    // meet every threshold: at 40 and 48 wide, a multiple of 8 and at least the 34 the
+    // vector rows need, so the DSP build's whole-step aligned rows serve them, and at
+    // the frame's 752.
+    size_t cases = 0;
+    for (size_t w : {size_t{40}, size_t{48}, size_t{752}}) {
+        const size_t h = w == 752 ? 3 : 4;
+        for (unsigned t = 0; t < 256; t += (w == 752 ? 15 : 1)) {
+            const uint8_t tt = static_cast<uint8_t>(t);
+            BINCV_CHECK((sweepOne<3, uint8_t>(w, h, kMedianReferenceL, tt, 41 + w + t, 256)) == 0);
+            BINCV_CHECK((sweepOne<3, uint8_t, EdgeCombine::Or, EdgeRelation::Gt,
+                                  EdgeSpatial::Wide>(w, h, kMedianReferenceL, tt, 43 + w + t,
+                                                     256)) == 0);
+            BINCV_CHECK((sweepOne<3, uint8_t, EdgeCombine::And, EdgeRelation::Ge,
+                                  EdgeSpatial::Wide>(w, h, kMedianReferenceL, tt, 47 + w + t,
+                                                     256)) == 0);
+            cases += 3;
+        }
+    }
+    std::printf(" %zu thresholds x predicates x widths, all paths agree with the oracle\n", cases);
+}
+
 BINCV_TEST(MedianEdgeStream, PatternsThatReachBelow) {
     // The plus reaches the row below, so median rows complete one push later; the
     // diagonal reaches both ways; the last reaches two rows down.
@@ -366,5 +406,30 @@ BINCV_TEST(MedianEdgeStream, ScratchIsTheNeighbourhood) {
     BINCV_CHECK((MedianEdgeStream<3, uint16_t>::scratchElements(33, kMedianReferenceL)) ==
                 4 * 34);
 }
+
+#if defined(BINCV_MEDIAN_DSP)
+BINCV_TEST(MedianEdgeStream, DifferenceFormMedianIsExhaustivelyTheMedian) {
+    // med3WordDiff, the M7's assembly median step for step (medianPairsAsm) and the C
+    // that finishes its rows, against the median of three by sorting, for every triple
+    // of byte values: each word carries four of them, one a lane. The host cannot run
+    // the assembly itself; the board's BAND command holds it to the portable arms.
+    size_t bad = 0;
+    for (uint32_t a = 0; a < 256; ++a) {
+        for (uint32_t b = 0; b < 256; ++b) {
+            for (uint32_t c = 0; c < 256; c += 4) {
+                const uint32_t va = a * 0x01010101u, vb = b * 0x01010101u;
+                const uint32_t vc = c | (c + 1) << 8 | (c + 2) << 16 | (c + 3) << 24;
+                const uint32_t m = impl::med3WordDiff(va, vb, vc);
+                for (uint32_t k = 0; k < 4; ++k) {
+                    const uint32_t x = c + k;
+                    const uint32_t want = std::max(std::min(a, b), std::min(std::max(a, b), x));
+                    bad += ((m >> (8 * k)) & 0xFFu) != want;
+                }
+            }
+        }
+    }
+    BINCV_CHECK(bad == 0);
+}
+#endif
 
 BINCV_TEST_MAIN("test_median_edge_stream")

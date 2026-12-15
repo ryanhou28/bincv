@@ -179,6 +179,23 @@ inline bool& medianAlignedRowEnabled() {
     return on;
 }
 
+/// @brief The same four medians from three saturating differences and four plain adds
+/// and subtracts, in the order `medianPairsAsm` computes them. **INTERNAL.**
+/// @note `d = uqsub8(a, b)` is `a - b` in each lane where that is positive and 0 where it
+/// is not, so `lo = a - d` is `min(a, b)` and `hi = b + d` is `max(a, b)`. Then
+/// `c + uqsub8(lo, c)` is `max(c, lo)`, and subtracting `uqsub8(c, hi)` brings it down to
+/// `hi` where `c` is above it: `c` clamped to `[lo, hi]`, which is the median. No lane
+/// borrows or carries, because every partial result is a byte. Seven instructions as
+/// `med3Word`, but only three are DSP instructions, which issue one a cycle on the M7; the
+/// four others issue beside them. In C it measured slower than `med3Word` on the M7 (GCC
+/// schedules its chains badly), so it finishes the assembly's rows and is the host's check
+/// of the assembly's arithmetic, step for step.
+inline uint32_t med3WordDiff(uint32_t a, uint32_t b, uint32_t c) {
+    const uint32_t d = dsp::uqsub8(a, b);
+    const uint32_t lo = a - d, hi = b + d;
+    return c + dsp::uqsub8(lo, c) - dsp::uqsub8(c, hi);
+}
+
 // ==================================================================
 // ON ALIGNED ROWS, THE RIGHT-HAND SAMPLE IS SHIFTED, NOT LOADED.
 //
@@ -221,6 +238,66 @@ inline bool medianAlignedShape(const MedianPattern<K>& pattern, size_t& a, size_
     }
 }
 
+#if defined(BINCV_SENSOR_ASM) && defined(BINCV_DSP_NATIVE) && defined(__thumb2__)
+#define BINCV_MEDIAN_ASM 1
+/// @brief Use the assembly loop below on aligned rows with a row above (on), or the C
+/// forms (off). **INTERNAL.** Compiled only where `BINCV_SENSOR_ASM` asks for it.
+inline bool& medianAsmEnabled() {
+    static bool on = true;
+    return on;
+}
+
+/// @brief The first `2 * pairs` words of an aligned row of medians, two words a step,
+/// scheduled by hand for the Cortex-M7. **INTERNAL.**
+/// @pre `a`, `b` and `out` 4-byte aligned, `pairs >= 1`, and the row `b` has at least
+/// `2 * pairs + 1` words: the step's last right-hand word is read, never past it.
+/// @note Each word is `med3WordDiff(a, s, c)`, instruction for instruction: with
+/// `d = uqsub8(a, s)`, `lo = a - d` and `hi = s + d` are `min(a, s)` and `max(a, s)`, and
+/// `c + uqsub8(lo, c) - uqsub8(c, hi)` is `c` clamped to `[lo, hi]`, which is
+/// `med3(a, s, c)`. The host tests that sequence for every triple of byte values; the loop
+/// itself runs only on the M7. Three DSP instructions a word, which issue one a cycle,
+/// and nine others, which issue beside them; each `uqsub8`'s result is read two
+/// instructions on, because it takes two cycles to deliver.
+inline void medianPairsAsm(const uint8_t* a, const uint8_t* b, uint8_t* out, size_t pairs) {
+    uint32_t s = dsp::loadWord(b);
+    uint32_t n0, n1, a0, a1, d0, d1, c0, c1;
+    __asm__ volatile(
+        "1:\n\t"
+        "ldr     %[n0], [%[pb], #4]\n\t"
+        "ldr     %[a0], [%[pa]], #8\n\t"
+        "lsr     %[c0], %[s], #8\n\t"
+        "ldr     %[n1], [%[pb], #8]!\n\t"
+        "uqsub8  %[d0], %[a0], %[s]\n\t"
+        "orr     %[c0], %[c0], %[n0], lsl #24\n\t"
+        "ldr     %[a1], [%[pa], #-4]\n\t"
+        "lsr     %[c1], %[n0], #8\n\t"
+        "uqsub8  %[d1], %[a1], %[n0]\n\t"
+        "orr     %[c1], %[c1], %[n1], lsl #24\n\t"
+        "sub     %[a0], %[a0], %[d0]\n\t"
+        "add     %[d0], %[s], %[d0]\n\t"
+        "sub     %[a1], %[a1], %[d1]\n\t"
+        "add     %[d1], %[n0], %[d1]\n\t"
+        "uqsub8  %[a0], %[a0], %[c0]\n\t"
+        "mov     %[s], %[n1]\n\t"
+        "uqsub8  %[d0], %[c0], %[d0]\n\t"
+        "uqsub8  %[a1], %[a1], %[c1]\n\t"
+        "add     %[c0], %[c0], %[a0]\n\t"
+        "uqsub8  %[d1], %[c1], %[d1]\n\t"
+        "sub     %[c0], %[c0], %[d0]\n\t"
+        "add     %[c1], %[c1], %[a1]\n\t"
+        "str     %[c0], [%[po]], #8\n\t"
+        "sub     %[c1], %[c1], %[d1]\n\t"
+        "str     %[c1], [%[po], #-4]\n\t"
+        "subs    %[k], %[k], #1\n\t"
+        "bne     1b\n\t"
+        : [pa] "+r"(a), [pb] "+r"(b), [po] "+r"(out), [k] "+r"(pairs), [s] "+r"(s),
+          [n0] "=&r"(n0), [n1] "=&r"(n1), [a0] "=&r"(a0), [a1] "=&r"(a1), [d0] "=&r"(d0),
+          [d1] "=&r"(d1), [c0] "=&r"(c0), [c1] "=&r"(c1)
+        :
+        : "cc", "memory");
+}
+#endif
+
 /// @brief One row of medians from aligned rows, sixteen pixels a step. **INTERNAL.**
 /// @param a The row of the second column-0 sample, or null (reads as zero).
 /// @param b The row holding both the column-0 and the column-+1 sample.
@@ -246,6 +323,25 @@ inline void medianRowAlignedL(const uint8_t* __restrict a, const uint8_t* __rest
     for (; i + 1 < words; ++i) word(i, dsp::loadWord(b + 4 * i + 4));
     word(i, 0u);
 }
+
+#if defined(BINCV_MEDIAN_ASM)
+/// @brief `medianRowAlignedL` with a row above, its words but the last one or two through
+/// `medianPairsAsm`. **INTERNAL.**
+/// @pre As `medianRowAlignedL`, and `width >= 12`.
+inline void medianRowAlignedAsm(const uint8_t* __restrict a, const uint8_t* __restrict b,
+                                size_t width, uint8_t* __restrict out) {
+    const size_t words = width / 4;
+    const size_t pairs = (words - 1) / 2;
+    medianPairsAsm(a, b, out, pairs);
+    uint32_t s = dsp::loadWord(b + 8 * pairs);
+    for (size_t j = 2 * pairs; j < words; ++j) {
+        const uint32_t n = j + 1 < words ? dsp::loadWord(b + 4 * j + 4) : 0u;
+        const uint32_t m = med3WordDiff(dsp::loadWord(a + 4 * j), s, (s >> 8) | (n << 24));
+        std::memcpy(out + 4 * j, &m, 4);
+        s = n;
+    }
+}
+#endif
 #endif
 
 /// @brief The pattern's horizontal reach: every `x` in `[lo, hi)` has all its samples
@@ -315,6 +411,12 @@ inline void medianRow(const SrcT* const (&rows)[K], size_t width, SrcT* out,
             const uint8_t* ra = reinterpret_cast<const uint8_t*>(rows[ka]);
             const uint8_t* rb = reinterpret_cast<const uint8_t*>(rows[kb]);
             uint8_t* o = reinterpret_cast<uint8_t*>(out);
+#if defined(BINCV_MEDIAN_ASM)
+            if (ra != nullptr && medianAsmEnabled() && width >= 12) {
+                medianRowAlignedAsm(ra, rb, width, o);
+                return;
+            }
+#endif
             if (ra == nullptr) {
                 medianRowAlignedL<true>(nullptr, rb, width, o);
             } else {

@@ -4,7 +4,8 @@
  * 752x480 BinMat pair plus a pyramid does not fit there, so measuring out of DTCM
  * would measure a configuration a real frame cannot use. The stack is the
  * exception -- it is small, hot, and the tracker's staging buffers live on it, so
- * it gets DTCM.
+ * it gets DTCM. An image can also ask for a buffer there by name (.dtcm, below the
+ * stack), as the sensor-stage bench does to time a stream's scratch in each bank.
  */
 ENTRY(Reset_Handler)
 
@@ -80,6 +81,16 @@ SECTIONS
     _esram2 = .;
   } > RAM_D2
 
+  /* Data an image asks to keep in the DTCM: zero wait states and not behind the
+   * D-cache. Below the stack, which grows down from the DTCM's top. */
+  .dtcm (NOLOAD) : ALIGN(32)
+  {
+    _sdtcm = .;
+    *(.dtcm .dtcm.*)
+    . = ALIGN(4);
+    _edtcm = .;
+  } > DTCM
+
   .heap (NOLOAD) : ALIGN(8)
   {
     _sheap = .;
@@ -92,3 +103,4 @@ SECTIONS
 }
 
 ASSERT(_stack_size >= 16K, "stack below the staging budget the tracker asserts against")
+ASSERT(_edtcm <= _stack_limit, "the DTCM's data runs into the stack")
