@@ -144,20 +144,10 @@ void setAlignedArms(bool on) {
     (void)on;
 }
 
-/// The edge row with its threshold in bit 7 (DSP builds only), on or off.
-void setBit7Arm(bool on, bool split = false) {
-#if defined(BINCV_EDGE_DSP)
-    impl::edgeBit7Enabled() = on;
-    impl::edgeBit7SplitEnabled() = split;
-#endif
-    (void)on;
-    (void)split;
-}
-
-/// How many arm settings sweepOne runs: all on with the bit-7 edge row in two passes,
-/// in one pass, all on, the aligned DSP rows off (DSP builds only), all off.
+/// How many arm settings sweepOne runs: all on, the aligned DSP rows off (DSP builds
+/// only), all off.
 #if defined(BINCV_EDGE_DSP) || defined(BINCV_MEDIAN_DSP)
-constexpr int kArmSettings = 5;
+constexpr int kArmSettings = 3;
 #else
 constexpr int kArmSettings = 2;
 #endif
@@ -190,8 +180,7 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
 
     for (int arms = kArmSettings - 1; arms >= 0; --arms) {
         setVectorArms(arms != 0);
-        setAlignedArms(arms >= kArmSettings - 3 && arms != 0);
-        setBit7Arm(kArmSettings == 5 && arms >= kArmSettings - 2, arms == kArmSettings - 1);
+        setAlignedArms(arms == kArmSettings - 1);
         std::vector<T> med(w * h);
         std::vector<W> bits(stride * h, ~W{0});   // padding must be CLEARED, not left
         medianWide<K, T>(img.data(), w, h, w, med.data(), w, pat);
@@ -249,7 +238,6 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
     }
     setVectorArms(true);
     setAlignedArms(true);
-    setBit7Arm(false);
     return wrong;
 }
 
@@ -317,12 +305,12 @@ BINCV_TEST(MedianEdgeStream, ReferenceFrameSize) {
                 0);
 }
 
-BINCV_TEST(MedianEdgeStream, EveryThresholdOnRowsTheBit7FormServes) {
-    // The bit-7 edge row tests `d >= tp` with a saturating add below 129 and a
-    // saturating subtract above it, so every threshold is swept, both relations (Gt
-    // moves tp one up, to 256 at t = 255, where no vector row serves), on full-range
-    // pixels so that 0 and 255 meet every threshold, at widths of 24 to 48 (the fewest
-    // steps the hand-written loop takes, and either side) and the frame's own.
+BINCV_TEST(MedianEdgeStream, EveryThresholdOnAlignedRows) {
+    // Every threshold, both relations (Gt moves tp one up, to 256 at t = 255, where no
+    // vector row serves) and both combinations, on full-range pixels so that 0 and 255
+    // meet every threshold: at 40 and 48 wide, a multiple of 8 and at least the 34 the
+    // vector rows need, so the DSP build's whole-step aligned rows serve them, and at
+    // the frame's 752.
     size_t cases = 0;
     for (size_t w : {size_t{40}, size_t{48}, size_t{752}}) {
         const size_t h = w == 752 ? 3 : 4;
@@ -421,9 +409,10 @@ BINCV_TEST(MedianEdgeStream, ScratchIsTheNeighbourhood) {
 
 #if defined(BINCV_MEDIAN_DSP)
 BINCV_TEST(MedianEdgeStream, DifferenceFormMedianIsExhaustivelyTheMedian) {
-    // med3WordDiff, which the M7's assembly median takes its identities from and
-    // finishes a row with, against the median of three by sorting, for every triple
-    // of byte values: each word carries four of them, one a lane.
+    // med3WordDiff, the M7's assembly median step for step (medianPairsAsm) and the C
+    // that finishes its rows, against the median of three by sorting, for every triple
+    // of byte values: each word carries four of them, one a lane. The host cannot run
+    // the assembly itself; the board's BAND command holds it to the portable arms.
     size_t bad = 0;
     for (uint32_t a = 0; a < 256; ++a) {
         for (uint32_t b = 0; b < 256; ++b) {

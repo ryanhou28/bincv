@@ -179,20 +179,21 @@ inline bool& medianAlignedRowEnabled() {
     return on;
 }
 
-/// @brief The same four medians from three saturating differences and four plain adds.
-/// **INTERNAL.**
+/// @brief The same four medians from three saturating differences and four plain adds
+/// and subtracts, in the order `medianPairsAsm` computes them. **INTERNAL.**
 /// @note `d = uqsub8(a, b)` is `a - b` in each lane where that is positive and 0 where it
-/// is not, so `a - d` is `min(a, b)` and `b + d` is `max(a, b)`, and neither borrows or
-/// carries out of its lane: every lane's result is a byte. The other two steps are the
-/// same identity. Seven instructions as `med3Word`, but only three are DSP instructions,
-/// which issue one a cycle on the M7; the four adds issue beside them. In C it measured
-/// slower than `med3Word` on the M7 (GCC schedules its chains badly); the assembly loop
-/// below uses the same identities.
+/// is not, so `lo = a - d` is `min(a, b)` and `hi = b + d` is `max(a, b)`. Then
+/// `c + uqsub8(lo, c)` is `max(c, lo)`, and subtracting `uqsub8(c, hi)` brings it down to
+/// `hi` where `c` is above it: `c` clamped to `[lo, hi]`, which is the median. No lane
+/// borrows or carries, because every partial result is a byte. Seven instructions as
+/// `med3Word`, but only three are DSP instructions, which issue one a cycle on the M7; the
+/// four others issue beside them. In C it measured slower than `med3Word` on the M7 (GCC
+/// schedules its chains badly), so it finishes the assembly's rows and is the host's check
+/// of the assembly's arithmetic, step for step.
 inline uint32_t med3WordDiff(uint32_t a, uint32_t b, uint32_t c) {
     const uint32_t d = dsp::uqsub8(a, b);
     const uint32_t lo = a - d, hi = b + d;
-    const uint32_t mn = hi - dsp::uqsub8(hi, c);
-    return lo + dsp::uqsub8(mn, lo);
+    return c + dsp::uqsub8(lo, c) - dsp::uqsub8(c, hi);
 }
 
 // ==================================================================
@@ -250,11 +251,12 @@ inline bool& medianAsmEnabled() {
 /// scheduled by hand for the Cortex-M7. **INTERNAL.**
 /// @pre `a`, `b` and `out` 4-byte aligned, `pairs >= 1`, and the row `b` has at least
 /// `2 * pairs + 1` words: the step's last right-hand word is read, never past it.
-/// @note Each word is the median by clamping: with `d = uqsub8(a, s)`, `lo = a - d` and
-/// `hi = s + d` are `min(a, s)` and `max(a, s)`, and `c + uqsub8(lo, c) - uqsub8(c, hi)`
-/// is `c` clamped to `[lo, hi]`, which is `med3(a, s, c)`; no lane borrows or carries,
-/// because every partial result is a byte. Three DSP instructions a word, which issue one
-/// a cycle, and nine others, which issue beside them; each `uqsub8`'s result is read two
+/// @note Each word is `med3WordDiff(a, s, c)`, instruction for instruction: with
+/// `d = uqsub8(a, s)`, `lo = a - d` and `hi = s + d` are `min(a, s)` and `max(a, s)`, and
+/// `c + uqsub8(lo, c) - uqsub8(c, hi)` is `c` clamped to `[lo, hi]`, which is
+/// `med3(a, s, c)`. The host tests that sequence for every triple of byte values; the loop
+/// itself runs only on the M7. Three DSP instructions a word, which issue one a cycle,
+/// and nine others, which issue beside them; each `uqsub8`'s result is read two
 /// instructions on, because it takes two cycles to deliver.
 inline void medianPairsAsm(const uint8_t* a, const uint8_t* b, uint8_t* out, size_t pairs) {
     uint32_t s = dsp::loadWord(b);

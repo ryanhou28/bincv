@@ -50,7 +50,6 @@ inline uint32_t usub8(uint32_t a, uint32_t b) { return __usub8(a, b); }
 inline uint32_t uadd8(uint32_t a, uint32_t b) { return __uadd8(a, b); }
 inline uint32_t sel(uint32_t a, uint32_t b) { return __sel(a, b); }
 inline uint32_t uqsub8(uint32_t a, uint32_t b) { return __uqsub8(a, b); }
-inline uint32_t uqadd8(uint32_t a, uint32_t b) { return __uqadd8(a, b); }
 inline uint32_t usad8(uint32_t a, uint32_t b) { return __usad8(a, b); }
 inline uint32_t usada8(uint32_t a, uint32_t b, uint32_t acc) { return __usada8(a, b, acc); }
 inline uint32_t uxtab16(uint32_t acc, uint32_t x) { return __uxtab16(acc, x); }
@@ -114,16 +113,6 @@ inline uint32_t uqsub8(uint32_t a, uint32_t b) {
     for (unsigned i = 0; i < 4; ++i) {
         const uint32_t x = lane(a, i), y = lane(b, i);
         r |= (x > y ? x - y : 0u) << (8u * i);
-    }
-    return r;
-}
-
-/// Lane-wise `a + b`, saturating at 255.
-inline uint32_t uqadd8(uint32_t a, uint32_t b) {
-    uint32_t r = 0;
-    for (unsigned i = 0; i < 4; ++i) {
-        const uint32_t s = lane(a, i) + lane(b, i);
-        r |= (s > 255u ? 255u : s) << (8u * i);
     }
     return r;
 }

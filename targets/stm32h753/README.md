@@ -1935,9 +1935,10 @@ does not keep up.
 
 All figures below are `BAND`, cycles a camera a frame (median of 5 frames, left camera; the
 right camera's stream is within 0.7%), 752x480 in 30 bands of 16 rows
-([log](../../docs/reports/logs/m7-sensorband-cortex-m7-launches.log), three launches, head
-`5482b5f`). The forms that were dropped were timed in sitting 4 of `9efc4e7`, the commit that
-still holds them; their figures are quoted from that sitting and have no log.
+([log](../../docs/reports/logs/m7-sensorband-cortex-m7-launches.log), three launches, on the
+code with the dropped forms taken out). The forms that were dropped were timed in sitting 4,
+on the code that still held them (in PR #PRNUM's history); their figures are quoted from that
+sitting and have no log.
 
 **Rule 1, exactness.** Every form, at every placement, computed the portable arms' bits over
 both whole frames (0 words differ), in every sitting and in every launch of the log.
@@ -1945,9 +1946,9 @@ both whole frames (0 words differ), in every sitting and in every launch of the 
 ([log](../../docs/reports/logs/m7-sensor-head-cortex-m7-launches.log); section 4's figures
 stay with their own log), whose code is byte-identical to the base's: the median assembly is
 compiled only where `BINCV_SENSOR_ASM` is defined, and only this bench defines it. The host suites, the DSP emulation suite
-included, and `verify_cortex_m.sh` are green. The host cannot run the assembly; the C
-identity it is built on, `med3WordDiff`, is tested on the host for every triple of byte
-values, and the loop itself only on this board.
+included, and `verify_cortex_m.sh` are green. The host cannot run the assembly. Its
+arithmetic, step for step, is `med3WordDiff`, which the host tests for every triple of byte
+values; the loop itself is checked only on this board.
 
 **1. The profile.** The default C arms (the DSP arms, the median's `sel` form):
 
@@ -1979,7 +1980,7 @@ DTCM on this part (only the MDMA reaches it), so the band stays in AXI SRAM.
 |---|---|---|---|---|---|
 | the C arms (default) | 2,533,746 | 2,498,192 | 933,217 | 1,473,301 | |
 | the median by assembly | **2,407,911** | **2,367,737** | 801,405 | 1,473,082 | −5.0%; opt-in (rule 4) |
-| *sitting 4, `9efc4e7`:* the C arms | 2,573,069 | 2,535,530 | 976,520 | 1,478,786 | |
+| *sitting 4:* the C arms | 2,573,069 | 2,535,530 | 976,520 | 1,478,786 | |
 | the median's difference form, C | 2,605,013 | 2,563,447 | 1,009,117 | 1,478,528 | +1.2%; dropped |
 | the median by assembly | 2,427,364 | 2,388,101 | 846,801 | 1,478,768 | −5.7% |
 | the edge by assembly | 2,812,238 | 2,755,922 | 976,515 | 1,708,223 | +9.3%; dropped |
@@ -2073,10 +2074,10 @@ A stereo rig can bin its right camera 2x2 on the sensor (376x240, as the MT9V034
 keep its left camera at full resolution, so that the board binarizes a quarter of the right
 camera's pixels. Matching the right camera's half-size edge map against the left camera's
 needs the left camera's half-size map in the same representation: the left camera's rows
-binned by the sensor's own rule, then binarized at 376x240. binVIO measured that matching the
-right camera against a half-size map made any other way (the full-size map's 2x2 reduction)
-costs most of what the second camera buys, and against the left camera's own sensor-binned
-map almost none of it.
+binned by a model of the sensor's own rule, then binarized at 376x240. binVIO measured that
+matching the right camera against a half-size map made any other way (the full-size map's
+2x2 reduction) costs most of what the second camera buys, and against the left camera's own
+sensor-binned map almost none of it.
 
 So the board runs three stages a band instead of two full ones: the left camera at full
 size (section 13's stage), the left camera binned by the sensor's rule and binarized at half
@@ -2088,6 +2089,9 @@ size, and the right camera at half size. The second is new: `sensorBinHalf`
 **The rule** (the MT9V034's, onsemi MT9V034/D Rev. 7, "Pixel Binning", as binVIO's dataset
 tool models it): each column's two rows averaged unless they differ by 50 or more of 255,
 where the darker is kept; then each row's two columns averaged; every mean rounded half up.
+It is an 8-bit model: the sensor applies the rule to 10-bit values and then delivers 8 bits,
+so the two agree to within 1 LSB except on a column pair that differs by exactly the limit,
+which can fall on the other side of the sensor's (ops/sensorBinHalf.hpp works the cases).
 
 **Terms.** The *rig's lines* are what the one camera interface carries: each line is the
 left camera's 752-byte row and half of the right camera's 376-byte row, after the left row on
@@ -2199,18 +2203,19 @@ measured interrupt, predicts the same drops as two full cameras (4.90% against 5
 Section 13 left the sensor stage at 2,367,737 cycles a camera a frame at best, and a caller
 binarizing two 752x480 cameras at 20 frames a second still drops frames. Its edge rows are
 58% of the stage, and they spend seventeen DSP instructions on eight pixels where the core
-issues one DSP instruction a cycle and never two together. This section measures an edge
-row that spends twelve.
+issues one DSP instruction a cycle and never two together. This section measured an edge
+row that spends twelve, in C and in assembly. Every form of it was slower than the default
+edge row, so by section 13's rule 2 all of them were removed from the library; they are in
+PR #PRNUM's history, and what follows is the record of why.
 
-**Terms.** *The bit-7 edge row* (`impl::edgeRowBit7`, ops/edge.hpp) tests each axis's
-absolute difference against the threshold with one saturating add, `uqadd8(d, 128 - tp)`,
-whose bit 7 is set exactly when `d >= tp` (`uqsub8(d, tp - 128)` above 128), combines the
-axes with a plain OR, and gathers eight pixels' bit 7s into one byte with one `umull`,
-storing the byte. It serves 4-byte-aligned rows whose width is a multiple of 8 (752 and 376
-are; 188 is not and keeps the arm it had). *Its C form* is switched by
-`impl::edgeBit7Enabled()`; *its assembly form* (`impl::edgeStepsBit7Asm`, every step but a
-row's first and last) is compiled only under `BINCV_SENSOR_ASM`, as section 13's median
-assembly is, and switched by `impl::edgeAsmEnabled()`.
+**Terms.** *The bit-7 edge row* tested each axis's absolute difference against the
+threshold with one saturating add, `uqadd8(d, 128 - tp)`, whose bit 7 is set exactly when
+`d >= tp` (`uqsub8(d, tp - 128)` above 128), combined the axes with a plain OR, and gathered
+eight pixels' bit 7s into one byte with one `umull`, storing the byte. It served
+4-byte-aligned rows whose width is a multiple of 8 (752 and 376 are; 188 is not and kept the
+arm it had). *Its C form* had a run-time switch; *its assembly form* (every step but a row's
+first and last) was compiled only under `BINCV_SENSOR_ASM`, as section 13's median assembly
+is, and had a switch of its own.
 
 ### The rule, written before measuring
 
@@ -2219,8 +2224,9 @@ bit-7 edge row in C beside the default C arms, and the median and the bit-7 edge
 assembly.
 
 1. **Exact, or nothing ships.** The host suites green, the DSP emulation suites included
-   (`test_median_edge_stream_dsp` holds the bit-7 C row to the oracle at every threshold
-   from 0 to 255, both relations and both combinations, on full-range pixels);
+   (`test_median_edge_stream_dsp` held the bit-7 C row to the oracle at every threshold
+   from 0 to 255, both relations and both combinations, on full-range pixels; the same
+   sweep now holds the default aligned row);
    `verify_cortex_m.sh` green; on the board every form's bits over whole frames (`BAND`, both
    cameras; `BIN3`, the three stages) equal the portable arms' (0 words differ). A change of
    a default also needs the tracker (`bincv_m7_track`) bit-identical to the host over the
@@ -2242,14 +2248,14 @@ assembly.
 *Added before its first timing, after the first `BAND` (the one-pass C row 2,035,202 cycles
 for the edge rows against the default's 1,482,000, the one-pass assembly 1,595,929; all four
 forms 0 words differ):* the bit-7 row in C has a second form, **two passes** over chunks of up
-to 32 steps (`impl::edgeBit7SplitEnabled`): the vertical tests into a buffer on the stack,
+to 32 steps, with a switch of its own: the vertical tests into a buffer on the stack,
 then the horizontal ones, combined and gathered. Rule 2 applies to it as to the one-pass form;
 if both pass, the faster becomes the default. Its stack (a 256-byte buffer) is reported. It is
 timed alone and under the median assembly.
 
 ### What it measured
 
-On the board (`bincv_m7_sensorband` and `bincv_m7_sensorbin3` at `sensor-cut` bcd19da,
+On the board (`bincv_m7_sensorband` and `bincv_m7_sensorbin3` with the bit-7 forms in, at
 480 MHz; logs `docs/reports/logs/m7-sensorband-bit7.txt`, `m7-sensorbin3-bit7.txt`), every form
 gave 0 words differ on both benchmarks. Cycles a camera a frame, `BAND` cold, AXI scratch, two
 runs:
@@ -2267,11 +2273,17 @@ and 38%), so neither becomes the default and the default arms are unchanged. The
 assembly is 8% slower than the default edge rows too. Counting cycles under `MICRO`'s pairing
 table says why: the bit-7 step takes 40 instructions for 8 pixels where the default arm's
 saturating-subtract step takes fewer per pixel, and the DSP instructions it adds never dual-issue
-with each other. The bit-7 forms stay as tested, switched-off definitions.
+with each other.
 
-Since the assembly edge row loses too, `impl::edgeAsmEnabled()` is off by default, so
-`BINCV_SENSOR_ASM` alone means section 13's median assembly (benches switch it per form). It
-was on by default before this, and binVIO's first sitting of the cut (its T8.Z3) ran with it on.
+**All three forms were removed**, by section 13's rule 2: a form that is not faster is
+dropped and stays in the history. The C forms lost by 27% and 38% on the edge rows, the
+assembly by 8%, and the assembly's one gain, in section 16's line-pair push, is inside the
+band (section 16 says why it is not counted). Section 13 dropped its own losing edge
+assembly by the same rule. Rule 2 above would have kept the one-pass C form, switched off,
+as the assembly's host-tested reference; with the assembly gone it has nothing to be the
+reference of. `BINCV_SENSOR_ASM` means section 13's median assembly and nothing else.
+(Before the removal, the edge assembly was briefly on by default under that define, and
+binVIO's first sitting of its stereo-rig cut ran with it.)
 
 The stage's best form on this board is the median assembly with the default edge rows: 2,425,432
 cycles a camera a frame (−4.7%), 2,385,893 with DTCM scratch (−6.2%). The edge rows, 1,480,000
@@ -2311,7 +2323,8 @@ row bodies, so it cannot change a bit.
 
 ### What it measured
 
-On the board (`sensor-cut` with `pushPairs`; log `docs/reports/logs/m7-sensorbin3-pairs.txt`,
+On the board (with `pushPairs`, the bit-7 forms still in; log
+`docs/reports/logs/m7-sensorbin3-pairs.txt`,
 which holds `BIN3` and then `BAND`), every form and order gave 0 words differ (rule 1, the board
 half). **Rule 2 passes:** `BAND`'s stream with the default arms took 2,551,657 and 2,548,262
 cycles, +0.3% on section 15's 2,544,089.
@@ -2328,4 +2341,13 @@ Cycles a frame of `BIN3`, left at full size, left binned, right; and the dearest
 (The interleaved row is from section 15's run; the others from this one.) A push of line pairs
 takes the left camera's full-size stage from 3,051,338 to 2,678,878 cycles (−12%) with the arms
 unchanged; with the median assembly and DTCM scratch the three stages fall from 5,244,234 to
-4,728,653 cycles a frame (−9.8%), 9.85 ms at 480 MHz.
+4,728,653 cycles a frame (−9.8%), 9.85 ms at 480 MHz. That is the best form the library
+keeps.
+
+The last row disagrees with section 15. There the bit-7 edge assembly was 8% slower than the
+default edge rows (`BAND`'s edge rows alone); here, under the median assembly, it makes the
+left camera's full-size stage 2.6% faster (2,582,481 against 2,650,688) and the two
+half-size stages 1.9% and 4.5% slower, so the three stages come out 0.2% faster (4,717,832
+against 4,728,653). These runs do not say why the full-size stage differs between the two
+benches. The three stages' 0.2% is inside the 1% band, and section 15's rule judges an edge
+form on `BAND`, where it lost, so the form was removed with the other two.

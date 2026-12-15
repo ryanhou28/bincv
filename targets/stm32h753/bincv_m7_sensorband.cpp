@@ -9,13 +9,14 @@
 ///            - the stream, each form and placement, cold, warm and polluted;
 ///            - the profile: the medians alone, the edge rows alone, and the band read
 ///              word by word with no compute (the read floor), cold and warm.
-///   BIN3     (image bincv_m7_sensorbin3) a stereo rig whose right camera bins 2x2 on its sensor: lines of the left
-///            camera's 752-byte row and half of the right camera's binned 376-byte row,
-///            through three stages a band -- the left camera at full size, the left
-///            camera binned by the sensor's rule and binarized at half size
-///            (`SensorBinMedianEdgeStream`), and the right camera at half size -- each
-///            form's bits against the portable arms', then cycles a frame by stage and the
-///            dearest band, and the binning row alone, each arm, against the box's.
+///   BIN3     (image bincv_m7_sensorbin3) a stereo rig whose right camera bins 2x2 on
+///            its sensor: lines of the left camera's 752-byte row and half of the right
+///            camera's binned 376-byte row, through three stages a band -- the left
+///            camera at full size, the left camera binned by the sensor's rule and
+///            binarized at half size (`SensorBinMedianEdgeStream`), and the right camera
+///            at half size -- each form's bits against the portable arms', then cycles a
+///            frame by stage and the dearest band, and the binning row alone, each arm,
+///            against the box's.
 ///
 /// A line is the left camera's row, then the right camera's, so each camera's rows are
 /// pushed 16 at a time at a stride of two rows, as a caller binarizing both cameras of a
@@ -140,11 +141,8 @@ uint8_t* arrive(size_t k, Cache c) {
 
 struct Form {
     const char* name;
-    bool simd;     // the DSP arms at all
-    bool medAsm;   // the median's assembly loop
-    bool bit7;     // the edge row with its threshold in bit 7, in C
-    bool edgeAsm;  // the same edge row by assembly
-    bool split;    // the bit-7 row in C, in two passes
+    bool simd;    // the DSP arms at all
+    bool medAsm;  // the median's assembly loop
 };
 
 void setForm(const Form& f) {
@@ -157,13 +155,6 @@ void setForm(const Form& f) {
 #if defined(BINCV_MEDIAN_ASM)
     bincv::impl::medianAsmEnabled() = f.medAsm;
 #endif
-#if defined(BINCV_EDGE_DSP)
-    bincv::impl::edgeBit7Enabled() = f.bit7;
-    bincv::impl::edgeBit7SplitEnabled() = f.split;
-#endif
-#if defined(BINCV_EDGE_ASM)
-    bincv::impl::edgeAsmEnabled() = f.edgeAsm;
-#endif
 #if defined(BINCV_M7_BIN3) && defined(BINCV_SENSORBIN_DSP)
     bincv::impl::sensorBinDspEnabled() = f.simd;
 #endif
@@ -173,15 +164,10 @@ void setForm(const Form& f) {
     (void)f;
 }
 
-const Form kPortable{"portable arms", false, false, false, false, false};
-const Form kSel{"DSP arms (the default)", true, false, false, false, false};
-const Form kMedAsm{"DSP arms, median assembly", true, true, false, false, false};
-const Form kBit7{"DSP arms, bit-7 edge in C", true, false, true, false, false};
-const Form kBit7Split{"DSP arms, bit-7 edge in C, two passes", true, false, true, false, true};
-const Form kBit7Asm{"DSP arms, median and bit-7 edge by assembly", true, true, false, true, false};
-const Form kAsmSplit{"DSP arms, median assembly, bit-7 edge in C, two passes", true, true, true,
-                     false, true};
-const Form* const kForms[] = {&kSel, &kMedAsm, &kBit7, &kBit7Split, &kBit7Asm, &kAsmSplit};
+const Form kPortable{"portable arms", false, false};
+const Form kSel{"DSP arms (the default)", true, false};
+const Form kMedAsm{"DSP arms, median assembly", true, true};
+const Form* const kForms[] = {&kSel, &kMedAsm};
 
 /// One frame of both cameras through two streams with scratch at `scr`; cycles a camera
 /// in `cyc`.
@@ -481,16 +467,17 @@ void cmdBand(const char*) {
     size_t bad = 0;
     boardPuts("-- each form's bits, both cameras, whole frame, against the portable arms --\n");
     for (const Form* f : kForms) {
+        size_t b = 0;
         for (uint8_t (*scr)[kScratch] : {g_scrAxi, g_scrDtcm, g_scrD2}) {
             setForm(*f);
             std::memset(g_bits, 0xA5, sizeof g_bits);
             streamFrame(scr, g_bits, Cache::Cold, c);
-            const size_t b = wordsDiffer(&g_bits[0][0], &g_ref[0][0], 2 * kFrameWords);
-            bad += b;
+            b += wordsDiffer(&g_bits[0][0], &g_ref[0][0], 2 * kFrameWords);
         }
+        bad += b;
         boardPuts("  ");
         boardPuts(f->name);
-        boardPuts(bad == 0 ? ": 0 words differ\n" : ": words DIFFER\n");
+        boardPuts(b == 0 ? ": 0 words differ\n" : ": words DIFFER\n");
     }
     if (bad != 0) {
         boardPuts("ERR a form does not compute what the portable arms do\n");
@@ -545,7 +532,8 @@ void cmdBand(const char*) {
 #if defined(BINCV_M7_BIN3)
 // ------------------------------------------------------------------------------- BIN3
 // Built into an image of its own (bincv_m7_sensorbin3, which also serves BAND and MICRO),
-// so bincv_m7_sensorband and its figures stay as they were. The binning's own DSP arm goes with the stage's form (setForm).
+// so bincv_m7_sensorband and its figures stay as they were. The binning's own DSP arm
+// goes with the stage's form (setForm).
 
 // The rig: the left camera at 752x480, the right binned 2x2 on its sensor to 376x240, both
 // through one camera interface. Each line is the left camera's row and half of the right
@@ -569,8 +557,9 @@ constexpr size_t kScratchHalf = HalfStream::scratchElements(kW2, bincv::kMedianR
 static_assert(kScratchBin == 5 * kW2 && kScratchHalf == 4 * kW2, "the half streams' scratch");
 
 __attribute__((section(".frames"), aligned(32))) uint8_t g_ring3[2 * kSlot3];
-__attribute__((section(".frames"), aligned(32))) uint8_t g_scr3Axi[kScratch + kScratchBin + kScratchHalf];
-__attribute__((section(".dtcm"), aligned(32))) uint8_t g_scr3Dtcm[kScratch + kScratchBin + kScratchHalf];
+constexpr size_t kScratch3 = kScratch + kScratchBin + kScratchHalf;
+__attribute__((section(".frames"), aligned(32))) uint8_t g_scr3Axi[kScratch3];
+__attribute__((section(".dtcm"), aligned(32))) uint8_t g_scr3Dtcm[kScratch3];
 __attribute__((section(".frames"), aligned(32))) uint8_t g_binOut[kW2];
 
 /// Band `k` into slot `k & 1`, laid out as the rig's lines, cold or warm.
@@ -691,18 +680,20 @@ void cmdBin3(const char*) {
     boardPuts("-- each form's bits, the three stages, whole frame, against the portable arms --\n");
     size_t bad = 0;
     for (const Form* f : kForms) {
+        size_t b = 0;
         for (uint8_t* scr : {&g_scr3Axi[0], &g_scr3Dtcm[0]}) {
             for (Order o : {Order::Staged, Order::Interleaved, Order::Pairs}) {
                 setForm(*f);
                 std::memset(g_bits, 0xA5, sizeof g_bits);
                 rigFrame(scr, g_bits, o, c);
-                bad += wordsDiffer(&g_bits[0][0], &g_ref[0][0], kFrameWords);
-                bad += wordsDiffer(&g_bits[1][0], &g_ref[1][0], 2 * kFrameWords2);
+                b += wordsDiffer(&g_bits[0][0], &g_ref[0][0], kFrameWords);
+                b += wordsDiffer(&g_bits[1][0], &g_ref[1][0], 2 * kFrameWords2);
             }
         }
+        bad += b;
         boardPuts("  ");
         boardPuts(f->name);
-        boardPuts(bad == 0 ? ": 0 words differ\n" : ": words DIFFER\n");
+        boardPuts(b == 0 ? ": 0 words differ\n" : ": words DIFFER\n");
     }
     if (bad != 0) {
         boardPuts("ERR a form does not compute what the portable arms do\n");
