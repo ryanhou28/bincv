@@ -120,7 +120,10 @@ public:
     template <HalfBin B2 = B, std::enable_if_t<B2 == HalfBin::AREA, int> = 0>
     HalfMedianEdgeStream(SrcT* scratch, size_t scratchCount, const MedianPattern<K>& pattern,
                          BinMatView<WordType> dst, SrcT threshold)
-        : HalfMedianEdgeStream(scratch, scratchCount, pattern, dst, threshold, Limit{0}) {}
+        : impl::HalfBinLimit<B>(0), scratch_(scratch), pattern_(pattern), dst_(dst),
+          threshold_(threshold) {
+        setUp(scratchCount, pattern, dst.width);
+    }
 
     /// @param scratch, scratchCount, pattern, dst, threshold As above.
     /// @param binLimit The binning's limit, as `sensorBinHalf`'s; by default the
@@ -129,8 +132,10 @@ public:
     HalfMedianEdgeStream(SrcT* scratch, size_t scratchCount, const MedianPattern<K>& pattern,
                          BinMatView<WordType> dst, SrcT threshold,
                          uint8_t binLimit = kMt9v034BinLimit)
-        : HalfMedianEdgeStream(scratch, scratchCount, pattern, dst, threshold,
-                               Limit{binLimit}) {}
+        : impl::HalfBinLimit<B>(binLimit), scratch_(scratch), pattern_(pattern), dst_(dst),
+          threshold_(threshold) {
+        setUp(scratchCount, pattern, dst.width);
+    }
 
     /// @brief Starts a new frame; `dst` is written again from row 0.
     void reset() {
@@ -178,24 +183,16 @@ public:
 private:
     static constexpr size_t kMedianRows = 3;
 
-    /// The limit, wrapped so that the constructor both public ones delegate to never
-    /// takes a caller's sixth argument: the box's stream has no limit to give.
-    struct Limit {
-        uint8_t value;
-    };
-
-    HalfMedianEdgeStream(SrcT* scratch, size_t scratchCount, const MedianPattern<K>& pattern,
-                         BinMatView<WordType> dst, SrcT threshold, Limit binLimit)
-        : impl::HalfBinLimit<B>(binLimit.value), scratch_(scratch), pattern_(pattern),
-          dst_(dst), threshold_(threshold) {
-        BINCV_ASSERT(scratchCount >= scratchElements(dst.width, pattern),
+    /// The constructors' common part, once the members are set.
+    void setUp(size_t scratchCount, const MedianPattern<K>& pattern, size_t width) {
+        BINCV_ASSERT(scratchCount >= scratchElements(width, pattern),
                      "half-size stream: scratch smaller than scratchElements()");
         (void)scratchCount;
         for (size_t k = 0; k < K; ++k) {
             dyMax_ = pattern.offset[k].dy > dyMax_ ? pattern.offset[k].dy : dyMax_;
         }
         ring_ = inputRows(pattern);
-        slot_ = slotElements(dst.width);
+        slot_ = slotElements(width);
     }
 
     /// Every boxed row one median reads, its own row included.
