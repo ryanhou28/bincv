@@ -10,13 +10,15 @@
 /// runs the tests, so the default is checked for cores no test host is.
 ///
 /// The form is chosen at run time (`LKParams::arithmetic`), so a program carries every
-/// form it compiles whether it selects it or not: the two narrow forms are 16.4 KB of a
-/// Cortex-M7 tracking image built with the double FPU. So they are compiled by default
-/// only where the compiler reports no double-precision FPU, the cores they are for:
+/// form it compiles whether it selects it or not: the two narrow forms are about 19 KB of
+/// a Cortex-M7 tracking image built with the double FPU (targets/stm32h753/README.md
+/// section 10). So they are compiled by default only where the compiler reports no
+/// double-precision FPU, the cores they are for:
 ///   - Arm without bit 3 of `__ARM_FP` (a single-precision FPU: Cortex-M4F, M33) or with
 ///     no `__ARM_FP` at all (no FPU: Cortex-M0, M3, or `-mfloat-abi=soft`);
 ///   - RISC-V without the D extension (`__riscv_flen` below 64, or absent: a GAP8's
-///     RV32IMC cores, an ESP32-C3);
+///     RV32IMC cores, an ESP32-C3), unless it has Zdinx, which computes `double` in
+///     hardware in the integer registers and defines no `__riscv_flen`;
 ///   - Xtensa (`__XTENSA__`). GCC's Xtensa port emits single-precision floating-point
 ///     instructions at most, so `double` is software on every Xtensa core: an ESP32-S3's
 ///     LX7 has a single-precision FPU, an ESP32's LX6 likewise, and some cores have none.
@@ -32,8 +34,9 @@
 /// Like BINCV_LK_WINDOW_COUNT, it changes inline bodies, so it must be the same in every
 /// translation unit of a program.
 
-#if (defined(__ARM_ARCH) && (!defined(__ARM_FP) || !(__ARM_FP & 8))) || \
-    (defined(__riscv) && (!defined(__riscv_flen) || __riscv_flen < 64)) || \
+#if (defined(__ARM_ARCH) && (!defined(__ARM_FP) || !(__ARM_FP & 8))) ||  \
+    (defined(__riscv) && (!defined(__riscv_flen) || __riscv_flen < 64) && \
+     !defined(__riscv_zdinx)) ||                                           \
     defined(__XTENSA__)
 #define BINCV_LK_NARROW_FORMS_DEFAULT 1
 #else

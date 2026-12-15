@@ -10,6 +10,7 @@
 #undef __ARM_FP
 #undef __riscv
 #undef __riscv_flen
+#undef __riscv_zdinx
 #undef __XTENSA__
 #undef __XTENSA_HARD_FLOAT__
 #undef __XTENSA_SOFT_FLOAT__
@@ -43,6 +44,9 @@
 #define __XTENSA__ 1
 #define __XTENSA_SOFT_FLOAT__ 1
 #elif BINCV_GATE_CASE == 11     // x86-64: none of the above
+#elif BINCV_GATE_CASE == 12     // RISC-V RV32IMC_Zdinx: double in hardware, in the x registers
+#define __riscv 1
+#define __riscv_zdinx 1000000
 #else
 #error "BINCV_GATE_CASE names no case"
 #endif

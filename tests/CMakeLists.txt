@@ -246,7 +246,7 @@ set(BINCV_CORE_TESTS test_binMat test_quantMat test_storage test_error test_erro
 # The default of BINCV_LK_NARROW_FORMS on cores no test host is: the gate header is
 # included under each core's predefined macros, one object per case
 # (tests/lk_forms_gate_case.cpp), and the suite reads what each one decided.
-set(BINCV_LK_FORMS_GATE_CASES 1 2 3 4 5 6 7 8 9 10 11)
+set(BINCV_LK_FORMS_GATE_CASES 1 2 3 4 5 6 7 8 9 10 11 12)
 set(BINCV_LK_FORMS_GATE_OBJECTS)
 foreach(GATE_CASE ${BINCV_LK_FORMS_GATE_CASES})
     add_library(lk_forms_gate_case_${GATE_CASE} OBJECT lk_forms_gate_case.cpp)

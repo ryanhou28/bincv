@@ -139,7 +139,7 @@ inline void checkLevelPlanes(const LKLevelOnDemandImpl<N, WordType>& lv) {
 /// (no narrow forms), the form's tracking measured 1.2% slower on the Cortex-M7, and the
 /// image 2.2 KB larger.
 template <size_t N, typename WordType>
-BINCV_LK_NOINLINE inline bool stageWindow(const LKLevelOnDemandImpl<N, WordType>& lv,
+BINCV_LK_OUT_OF_LINE inline bool stageWindow(const LKLevelOnDemandImpl<N, WordType>& lv,
                         const RegionWords<WordType>& r, StagedWindow<N, WordType>& s) {
     constexpr size_t kBits = bitsPerWord<WordType>();
     const size_t width = r.x1 - r.x0;

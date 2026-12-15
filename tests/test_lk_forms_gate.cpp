@@ -21,6 +21,7 @@ int lkFormsGateCase8();
 int lkFormsGateCase9();
 int lkFormsGateCase10();
 int lkFormsGateCase11();
+int lkFormsGateCase12();
 
 namespace {
 
@@ -48,6 +49,7 @@ BINCV_TEST(LkFormsGate, NarrowFormsExactlyWhereThereIsNoDoubleFpu) {
         {"Xtensa LX7 (ESP32-S3), single-precision FPU", lkFormsGateCase9, kIn},
         {"Xtensa, no FPU", lkFormsGateCase10, kIn},
         {"x86-64", lkFormsGateCase11, kOut},
+        {"RISC-V RV32IMC with Zdinx", lkFormsGateCase12, kOut},
     };
     for (const GateCase& c : cases) {
         const int got = c.forms();

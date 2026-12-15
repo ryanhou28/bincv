@@ -285,7 +285,8 @@
 // every target, so the tests hold it to the arm a hardware count takes.
 // The window-count arms are kept OUT OF LINE: one call per window is nothing beside
 // the window's counting, and inlined they would grow the residual's dispatch past the
-// point the compiler goes on inlining it into the tracker.
+// point the compiler goes on inlining it into the tracker. BINCV_LK_OUT_OF_LINE is also
+// what keeps the other functions out of line that say so where they are defined.
 #if defined(__GNUC__) || defined(__clang__)
 #define BINCV_LK_OUT_OF_LINE __attribute__((noinline))
 #else
@@ -313,10 +314,8 @@
 // out-of-line copy (`LkWindowSums::getShared`) rather than taking two more.
 #if defined(__GNUC__) || defined(__clang__)
 #define BINCV_LK_ALWAYS_INLINE __attribute__((always_inline)) inline
-#define BINCV_LK_NOINLINE __attribute__((noinline))
 #else
 #define BINCV_LK_ALWAYS_INLINE inline
-#define BINCV_LK_NOINLINE
 #endif
 
 // The window-count arms: selected by default where a population count is software,
@@ -421,29 +420,53 @@ enum class LKEntryLevel {
 /// right-hand side, the 2x2 solve and the stopping tests. **API TIER 3** -- OpenCV's
 /// tracker has one (single-precision solve, 14-bit fixed-point interpolation weights).
 /// @note The window sums are exact integers in every form; only what is done with
-/// them per iteration differs. `Double` is the one form that gives the same points on
-/// every target, bit for bit. The other two are for cores where `double` is not in
-/// hardware: there each `Double` iteration is about 50 calls into the compiler's
-/// software floating point. They give different points, so they are a caller's
-/// choice, never a silent default.
+/// them per iteration differs. `Double` gives the same points on every target whose
+/// `double` arithmetic is IEEE and correctly rounded -- in hardware, or in a software
+/// routine that rounds correctly -- where the compiler fuses none of its multiplies and
+/// adds. Neither is a given. GCC's default, `-ffp-contract=fast`, fuses them wherever the
+/// target has a fused multiply-add (an x86-64 build with `-mfma` or `-march=haswell`,
+/// AArch64), and the `Double` form does not ask otherwise. And not every software
+/// `double` rounds correctly: the Cortex-M7 board's images built without a double FPU
+/// link their own add, because the toolchain's is a unit in the last place off in one
+/// case (targets/stm32h753/board_dadd.c). The other two forms are for cores where
+/// `double` is not in hardware: there each `Double` iteration is about 50 calls into the
+/// compiler's software floating point. They give different points, so they are a
+/// caller's choice, never a silent default.
+/// @note **Measured on a Cortex-M7 (targets/stm32h753/README.md sections 9 and 10):
+/// `Float` is the choice for a core without a double FPU, with a single-precision FPU
+/// or with none.** It agreed with `Double` on every point of a 1,710-frame sequence at
+/// two sizes, and took 46% fewer cycles a point without a double FPU and 24% fewer with
+/// no FPU. `Fixed` was faster still with no FPU (39% fewer than `Double`) but failed the
+/// accuracy rule there -- one point in 15,666 settled 1 px away from `Double`'s answer
+/// where a control moved none -- so it is not recommended; a caller whose own accuracy
+/// rule admits it may select it.
 /// @note `Float` and `Fixed` are compiled where the compiler reports no double FPU
 /// (`BINCV_LK_NARROW_FORMS`, bincv/impl/lkForms.hpp); elsewhere a translation unit
 /// defines it to 1 to have them. Without them, selecting either loses every point (and
 /// asserts in a debug build).
+/// @note **Their integers have a bound.** A window's sums are at most
+/// `M = winWidth * winHeight * (2^N - 1)^2` in magnitude at an `N`-bit level. `Float`
+/// converts each through 32 bits and needs `M < 2^31`; `Fixed` forms its solve's
+/// numerator in 64 bits and needs `M < 2^22`. Every depth up to 6 meets both at the
+/// default 31x31 window (`N = 6` up to 32x32 for `Fixed`); `N = 7` meets `Float`'s
+/// there and not `Fixed`'s. A level that does not meet its form's bound loses every point (and asserts
+/// in a debug build) rather than overflow.
 enum class LKArithmetic {
-    /// IEEE `double` throughout. **What ships**: bit-identical across targets, and
-    /// what every published tracker figure measures.
+    /// IEEE `double` throughout. **What ships**: the same points on every target that
+    /// computes `double` as the note above says, and what every published tracker
+    /// figure measures.
     Double,
     /// IEEE `float` throughout, for a core whose FPU is single precision (Cortex-M4F,
-    /// M33, Xtensa LX7). The determinant and the eigenvalue gate start from exact
-    /// integers; the eigenvalue is formed as `2 det / (S + sqrt(D))`, which keeps its
-    /// precision in `float` where `(S - sqrt(D)) / 2` would cancel.
+    /// M33, Xtensa LX7) or that has none: the measured choice for both. The determinant
+    /// and the eigenvalue gate start from exact integers; the eigenvalue is formed as
+    /// `2 det / (S + sqrt(D))`, which keeps its precision in `float` where
+    /// `(S - sqrt(D)) / 2` would cancel. Needs `M < 2^31` (above).
     Float,
     /// Integers, for a core with no FPU at all. OpenCV's 14-bit bilinear weights
-    /// (`W_BITS`), an exact integer right-hand side, the displacement in 16-bit
-    /// fixed point and one rounded integer division per component per iteration.
-    /// The eigenvalue gate and the final write of each point are `float`, once per
-    /// point and level.
+    /// (`W_BITS`), an exact integer right-hand side, the displacement in 16-bit fixed
+    /// point and one rounded integer division per component per iteration. The
+    /// eigenvalue gate and the final write of each point are `float`, once per point
+    /// and level. Failed the accuracy rule `Float` passed (above). Needs `M < 2^22`.
     Fixed,
 };
 
@@ -2032,7 +2055,7 @@ inline void alignedResidualSumsImpl(const LKLevelN<N, WordType>& lv,
 /// not compiled, it made that form's tracking 2.8% slower on the Cortex-M7 although it
 /// never executed there.
 template <size_t N, typename WordType, bool UseNeon>
-BINCV_LK_NOINLINE inline void alignedResidualSumsStaged(
+BINCV_LK_OUT_OF_LINE inline void alignedResidualSumsStaged(
     const LKLevelN<N, WordType>& lv, const RegionWords<WordType>& r, long long tapX,
     long long tapY, TapSums& sumsX, TapSums& sumsY, const StagedWindow<N, WordType>* staged,
     TapCache<N, WordType>* taps) {
@@ -2872,7 +2895,7 @@ struct LkWindowSums {
     bool have = false;
 
     /// The narrow forms' entry: one out-of-line copy for both.
-    BINCV_LK_NOINLINE void getShared(long long tapX, long long tapY, TapSums& sumsX,
+    BINCV_LK_OUT_OF_LINE void getShared(long long tapX, long long tapY, TapSums& sumsX,
                                      TapSums& sumsY) {
         get(tapX, tapY, sumsX, sumsY);
     }
@@ -2958,9 +2981,48 @@ inline long long roundDiv(long long n, long long d) {
     return n >= 0 ? q : -q;
 }
 
-/// @brief `v` in pixels as a Q16 fixed-point integer, rounded. **INTERNAL.**
+/// @brief `v` in pixels as a Q16 fixed-point integer, rounded to nearest, halves up.
+/// **INTERNAL.** `v * 2^16` is exact, and the fraction `s - floor(s)` is exact wherever
+/// it decides the result, so the comparison is the one rounding. `floor(v * 2^16 + 0.5f)`
+/// would round the sum in `float` first, and comes out one unit high for half the floats
+/// in [128, 256) px and for the float just below 2^-17.
 inline long long toQ16(float v) {
-    return static_cast<long long>(std::floor(v * 65536.0f + 0.5f));
+    const float s = v * 65536.0f;
+    const float f = std::floor(s);
+    return static_cast<long long>(f) + (s - f >= 0.5f ? 1 : 0);
+}
+
+/// @brief Whether the `Float` or `Fixed` form's integers fit at an `N`-bit level with
+/// this window (`LKArithmetic`'s bound). **INTERNAL.** A window's sums are at most
+/// `M = w h (2^N - 1)^2` in magnitude, the right-hand side `|b| <= 2^15 M` in `Fixed`'s
+/// units of 2^-14, so its numerator `8 (a12 b2 - a22 b1)` is below `2^19 M^2`: 64 bits
+/// while `M < 2^22`. `Float` converts each sum through 32 bits: `M < 2^31`.
+inline bool narrowFormFits(LKArithmetic arith, size_t bits, int winW, int winH) {
+    const unsigned long long g = (1ULL << bits) - 1;
+    const unsigned long long m = static_cast<unsigned long long>(winW) *
+                                 static_cast<unsigned long long>(winH) * g * g;
+    return m < (arith == LKArithmetic::Fixed ? (1ULL << 22) : (1ULL << 31));
+}
+
+/// @brief Loss rule 3's test, and rule 1's: a window origin outside the range the
+/// reference allows, which admits a window almost entirely outside the level.
+/// **INTERNAL.**
+inline bool originOutOfRange(long long x, long long y, const LKContext& c,
+                             long long levelWidth, long long levelHeight) {
+    return x < -static_cast<long long>(c.winW) || x >= levelWidth ||
+           y < -static_cast<long long>(c.winH) || y >= levelHeight;
+}
+
+/// @brief One iteration counted, where the diagnostic histogram is compiled.
+/// **INTERNAL.**
+inline void countIteration(size_t li, size_t p) {
+#ifdef BINCV_LK_ITERATION_HISTOGRAM
+    const IterationTrace& tr = iterationTrace();
+    if (tr.counts != nullptr) ++tr.counts[li * tr.pointCount + p];
+#else
+    (void)li;
+    (void)p;
+#endif
 }
 
 /// @brief The eigenvalue gate for the `Float` and `Fixed` forms. **INTERNAL.**
@@ -2979,32 +3041,25 @@ inline bool narrowGateAccepts(const GradientCovariance& a, long long det, float 
     return !(minEig < minEigLevel);
 }
 
-/// @brief `trackOnePoint`'s gate and iterations in the `Float` or `Fixed` form.
-/// **INTERNAL.** The same loop as the `Double` form's -- the loss rules, the two
-/// stopping tests and the oscillation back-off, in the same order -- spelled in
-/// `float` or in integers. `trackOnePoint` does what comes before (staging, the
-/// covariance) and after (the final pass) for every form.
-/// @return false when the window failed the eigenvalue gate (its status written).
+/// @brief `trackOnePoint`'s iterations in the `Float` or `Fixed` form, for a window
+/// that passed the eigenvalue gate. **INTERNAL.** The same loop as the `Double` form's
+/// -- loss rule 3, the two stopping tests and the oscillation back-off, in the same
+/// order -- spelled in `float` or in integers. `trackOnePoint` does what comes before
+/// (staging, the covariance, the gate) and after (the final pass) for every form.
+/// @param det The covariance's determinant, exact.
 /// `inRange` is cleared where loss rule 3 stopped the loop.
 template <LKArithmetic Arith, typename Sums>
-BINCV_LK_NO_CONTRACT inline bool trackIterationsNarrow(const GradientCovariance& a, const LKContext& c, size_t p,
-                                  bool finest, float prevX, float prevY,
-                                  long long levelWidth, long long levelHeight,
-                                  float minEigLevel, Sums& sums, bool& inRange) {
+BINCV_LK_NO_CONTRACT inline void trackIterationsNarrow(const GradientCovariance& a,
+                                                       long long det, const LKContext& c,
+                                                       size_t li, size_t p, bool finest,
+                                                       float prevX, float prevY,
+                                                       long long levelWidth,
+                                                       long long levelHeight, Sums& sums,
+                                                       bool& inRange) {
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
     static_assert(Arith != LKArithmetic::Double, "the Double form is trackOnePoint's own");
-    // LOSS RULE 2 -- a degenerate or ill-conditioned window.
-    const long long det = a.sumXX * a.sumYY - a.sumXY * a.sumXY;
-    if (!narrowGateAccepts(a, det, minEigLevel)) {
-        if (finest) c.status[p] = 0;
-        return false;
-    }
-    const auto outOfRange = [&](long long ox, long long oy) {
-        return ox < -static_cast<long long>(c.winW) || ox >= levelWidth ||
-               oy < -static_cast<long long>(c.winH) || oy >= levelHeight;
-    };
 
     if constexpr (Arith == LKArithmetic::Float) {
         const float a11 = static_cast<float>(a.sumXX);
@@ -3018,8 +3073,10 @@ BINCV_LK_NO_CONTRACT inline bool trackIterationsNarrow(const GradientCovariance&
         float prevDeltaX = 0.0f;
         float prevDeltaY = 0.0f;
         for (int it = 0; it < c.maxIterations; ++it) {
+            countIteration(li, p);
             // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
-            if (outOfRange(floorToLL(nextX), floorToLL(nextY))) {
+            if (originOutOfRange(floorToLL(nextX), floorToLL(nextY), c, levelWidth,
+                                 levelHeight)) {
                 if (finest) c.status[p] = 0;
                 inRange = false;
                 break;
@@ -3040,7 +3097,7 @@ BINCV_LK_NO_CONTRACT inline bool trackIterationsNarrow(const GradientCovariance&
             TapSums sumsX;
             TapSums sumsY;
             sums.getShared(tapX, tapY, sumsX, sumsY);
-            // A window's sums fit 32 bits at every depth the tracker takes, and a
+            // A window's sums fit 32 bits (`narrowFormFits`, checked per level), and a
             // 32-bit conversion is one instruction where a 64-bit one is a call.
             // Spelled out rather than through a lambda: a lambda is a function of its
             // own and would not carry BINCV_LK_NO_CONTRACT.
@@ -3086,8 +3143,10 @@ BINCV_LK_NO_CONTRACT inline bool trackIterationsNarrow(const GradientCovariance&
         long long prevStepY = 0;
         bool moved = false;
         for (int it = 0; it < c.maxIterations; ++it) {
+            countIteration(li, p);
             // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
-            if (outOfRange(floorShift(baseX + dX, kQ), floorShift(baseY + dY, kQ))) {
+            if (originOutOfRange(floorShift(baseX + dX, kQ), floorShift(baseY + dY, kQ), c,
+                                 levelWidth, levelHeight)) {
                 if (finest) c.status[p] = 0;
                 inRange = false;
                 break;
@@ -3097,8 +3156,9 @@ BINCV_LK_NO_CONTRACT inline bool trackIterationsNarrow(const GradientCovariance&
             // The fraction to Q14, rounded: 0 .. 2^14 inclusive.
             const long long fx = ((dX - tapX * (1LL << kQ)) + 2) >> 2;
             const long long fy = ((dY - tapY * (1LL << kQ)) + 2) >> 2;
-            // cvRound((1 - a)(1 - b) 2^14) and so on, with the fourth weight the
-            // remainder, as OpenCV's tracker forms them. Products fit 32 bits.
+            // OpenCV's tracker's weights, `cvRound((1 - a)(1 - b) 2^14)` and so on with
+            // the fourth the remainder, here rounded twice: the fraction to Q14 above,
+            // then each product. Products fit 32 bits.
             const int32_t w00 = static_cast<int32_t>(((kW - fx) * (kW - fy) + (kW >> 1)) >> 14);
             const int32_t w01 = static_cast<int32_t>((fx * (kW - fy) + (kW >> 1)) >> 14);
             const int32_t w10 = static_cast<int32_t>(((kW - fx) * fy + (kW >> 1)) >> 14);
@@ -3149,7 +3209,6 @@ BINCV_LK_NO_CONTRACT inline bool trackIterationsNarrow(const GradientCovariance&
             c.nextPts[p].y = static_cast<float>(baseY + dY) * (1.0f / 65536.0f) + c.halfWinY;
         }
     }
-    return true;
 }
 
 /// @brief One point, one level — the whole tracking body for a single keypoint.
@@ -3177,8 +3236,7 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
     // LOSS RULE 1 -- the window's origin is out of range. The reference's
     // own bounds, which allow a window almost entirely outside; what is
     // outside is then clipped away rather than padded (deviation (ii)).
-    if (anchorX < -static_cast<long long>(c.winW) || anchorX >= levelWidth ||
-        anchorY < -static_cast<long long>(c.winH) || anchorY >= levelHeight) {
+    if (originOutOfRange(anchorX, anchorY, c, levelWidth, levelHeight)) {
         if (finest) c.status[p] = 0;
         return;
     }
@@ -3270,18 +3328,12 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
         // invoker recomputes them in a separate pass after the loop; so does
         // this, below.
         for (int it = 0; it < c.maxIterations; ++it) {
-    #ifdef BINCV_LK_ITERATION_HISTOGRAM
-            {
-                const IterationTrace& tr = iterationTrace();
-                if (tr.counts != nullptr) ++tr.counts[li * tr.pointCount + p];
-            }
-    #endif
+            countIteration(li, p);
             const long long originX = floorToLL(nextX);
             const long long originY = floorToLL(nextY);
 
             // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
-            if (originX < -static_cast<long long>(c.winW) || originX >= levelWidth ||
-                originY < -static_cast<long long>(c.winH) || originY >= levelHeight) {
+            if (originOutOfRange(originX, originY, c, levelWidth, levelHeight)) {
                 if (finest) c.status[p] = 0;
                 inRange = false;
                 break;
@@ -3354,9 +3406,15 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
         }
     } else {
         (void)kLevelMinEigScale;
-        if (!trackIterationsNarrow<Arith>(a, c, p, finest, prevX, prevY, levelWidth,
-                                          levelHeight, minEigLevel, sums, inRange))
+        // LOSS RULE 2 -- a degenerate or ill-conditioned window.
+        const long long det = a.sumXX * a.sumYY - a.sumXY * a.sumXY;
+        if (!narrowGateAccepts(a, det, minEigLevel)) {
+            if (finest) c.status[p] = 0;
             return;
+        }
+        BINCV_STAGE_LAP(covariance);
+        trackIterationsNarrow<Arith>(a, det, c, li, p, finest, prevX, prevY, levelWidth,
+                                     levelHeight, sums, inRange);
     }
 
     BINCV_STAGE_LAP(residual);
@@ -3370,8 +3428,7 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
         const float finalY = c.nextPts[p].y - c.halfWinY;
         const long long finalOriginX = floorToLL(finalX);
         const long long finalOriginY = floorToLL(finalY);
-        if (finalOriginX < -static_cast<long long>(c.winW) || finalOriginX >= levelWidth ||
-            finalOriginY < -static_cast<long long>(c.winH) || finalOriginY >= levelHeight) {
+        if (originOutOfRange(finalOriginX, finalOriginY, c, levelWidth, levelHeight)) {
             // LOSS RULE 3, applied to the RETURNED estimate. The last
             // iteration's step can carry the point out of range after the
             // in-loop test has already passed, and `status` describes the
@@ -3683,8 +3740,7 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
             const float finalY = c.nextPts[s.p].y - c.halfWinY;
             const long long fx0 = floorToLL(finalX);
             const long long fy0 = floorToLL(finalY);
-            if (fx0 < -static_cast<long long>(c.winW) || fx0 >= levelWidth ||
-                fy0 < -static_cast<long long>(c.winH) || fy0 >= levelHeight) {
+            if (originOutOfRange(fx0, fy0, c, levelWidth, levelHeight)) {
                 c.status[s.p] = 0;
             } else if (c.err != nullptr || c.maxResidual > 0.0) {
                 const double offX = static_cast<double>(finalX) - static_cast<double>(s.prevX);
@@ -3715,8 +3771,7 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
             const float prevY = c.prevPts[p].y * scale - c.halfWinY;
             const long long anchorX = floorToLL(prevX);
             const long long anchorY = floorToLL(prevY);
-            if (anchorX < -static_cast<long long>(c.winW) || anchorX >= levelWidth ||
-                anchorY < -static_cast<long long>(c.winH) || anchorY >= levelHeight) {
+            if (originOutOfRange(anchorX, anchorY, c, levelWidth, levelHeight)) {
                 if (finest) c.status[p] = 0;
                 continue;
             }
@@ -3796,8 +3851,7 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
             const long long originX = floorToLL(s.nextX);
             const long long originY = floorToLL(s.nextY);
             // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
-            if (originX < -static_cast<long long>(c.winW) || originX >= levelWidth ||
-                originY < -static_cast<long long>(c.winH) || originY >= levelHeight) {
+            if (originOutOfRange(originX, originY, c, levelWidth, levelHeight)) {
                 if (finest) c.status[s.p] = 0;
                 s.inRange = false;
                 finishLane(L);
@@ -3978,6 +4032,15 @@ inline void trackOneLevel(const LevelT& lv, size_t li, const LKContext& c) {
 #endif
 #if BINCV_LK_NARROW_FORMS
     if (c.arithmetic != LKArithmetic::Double) {
+        // A level whose sums would overflow the form's integers loses every point, as a
+        // form that is not compiled in does: no other form is run in its place.
+        const bool fits = narrowFormFits(c.arithmetic, LevelT::Bits, c.winW, c.winH);
+        BINCV_ASSERT(fits, "opticalFlow: the window is too large for the Float or Fixed "
+                           "form at this level's bit depth (LKArithmetic's bound)");
+        if (!fits) {
+            for (size_t p = 0; p < c.pointCount; ++p) c.status[p] = 0;
+            return;
+        }
         // The gate's threshold in this level's raw units, `minEig` before the scale
         // and the window area, worked out once here rather than per point.
         const float minEigLevel = static_cast<float>(
