@@ -131,6 +131,9 @@ its sensitivity to the bus.)
 10. **Code size for 512 KB parts**, and what section 9 left open: the tracker's flash by
     function, the paths an image carries and never runs, the `Double` form's cost where the
     narrow forms are compiled, the `Fixed` form's one failed point, and the edge cut-off.
+11. **Review of sections 9 and 10**: the narrow forms' integer bounds, the `Fixed` form's
+    Q16 rounding, what the `Double` form's inline request and a shared range test cost, and
+    the edge cut-off on section 8's dispatch.
 
 All at 480 MHz, from the logs named under each table. Every launch returned the same cycle
 count to within 0.02%: this core has no frequency scaling, no other process and no OS, so
@@ -1127,8 +1130,9 @@ instantiation is 2,266 bytes of it.
 | 94×60 | 104,578 | 105,589 | (the same arms as all off) | 102,449 | the edge tail **0.97×** against all off |
 
 At 94 the partial-chunk row is 3% slower than the unaligned arm, so it is off there by
-default (`impl::kEdgeAlignedTailMinWidth`, 188, the width it was measured faster at; widths
-between 94 and 188 are unmeasured and take the unaligned arm). The gate's own check does
+default (`impl::kEdgeAlignedTailMinWidth`, which this sitting set at 188, the width it was
+measured faster at; section 9 measures the widths between, and section 11 sets the cut-off
+from them). The gate's own check does
 not read the ~1.00× it should: at 94 wide the defaults, which run the same arms as all
 aligned rows off, time 0.97× against them, 2,129 cycles a frame. So a 3% difference at this
 width is not resolved by this image either, and the 94-wide default rests on the rule as
@@ -1348,7 +1352,8 @@ points in `sp` passed 2^32 cycles and wrapped the 32-bit cycle counter, so they 
 given; and its single solve timed faster in `sp` (2,595,974 cycles) than in `dp` (3,385,486),
 which nothing here explains.
 
-**6. The edge's partial last chunk: a cut-off at 98.** `TAILSWEEP`, 3 launches, every width's
+**6. The edge's partial last chunk: a cut-off at 98** (section 10 moved it to 124; section
+11, sweeping the code as it stands, puts it at 98). `TAILSWEEP`, 3 launches, every width's
 median the same to within 0.1% between launches, every width exact against the portable arms
 ([log](../../docs/reports/logs/m7-tailsweep-cortex-m7-launches.log)). The aligned rows'
 speed-up of the whole median-and-edge stream (off cycles / on cycles):
@@ -1358,7 +1363,7 @@ speed-up of the whole median-and-edge stream (off cycles / on cycles):
 | speed-up | **0.965** | 1.034 | **0.983** | 1.045 | 1.266 | 1.139 | 1.013 to 1.311 |
 
 Every width from 98 up pays by more than the band (the least, 1.013 at 122), and 94 does
-not, so **W = 98**: `impl::kEdgeAlignedPartialMinWidth`. A row whose width is not a multiple
+not, so **W = 98**: `impl::kEdgeAlignedTailMinWidth`. A row whose width is not a multiple
 of 8 takes the aligned arm from 98 wide; below it, the unaligned one. 92 pays on its own and
 is given up; the rule asks for a run of widths, and a cut-off that skipped 94 would rest on
 one measured point. For the 94-wide eighth frame of section 8, this is the 3% the table
@@ -1377,7 +1382,7 @@ the owner: widths whose gain is near the band move across it with code layout.
 
 `Double` stays the default everywhere, so what this section's code costs a caller who never
 selects a narrow form is measured on its own: the tracking image built from the code before
-this section (commit 077dfbb) against the current one, 200 frames, in the same sitting, both
+this section against the current one, 200 frames, in the same sitting, both
 matching the host reference on every frame.
 
 | `track`, cycles a frame | before | this section's code | |
@@ -1414,7 +1419,8 @@ read-only data. *binCV's text* is the sized symbols whose mangled name is in nam
 they are read (`ops/opticalFlowOnDemand.hpp`); its entry points admit only windows that
 stage, one word wide and at most `kStagedMaxRows` tall. A *forms-in* build compiles the
 `Float` and `Fixed` forms beside `Double`; the *`dp` default* build is what a caller with a
-double FPU gets, `Double` alone. The *base* is fp-forms' last commit, face97d.
+double FPU gets, `Double` alone. The *base* is the code as section 9 left it. The *head* is
+the code at the end of this section, before the changes section 11 made.
 
 ### The rules, written before measuring
 
@@ -1484,7 +1490,7 @@ planes such a level does not have. A trait (`LkLevelAlwaysStages`) now marks suc
 the residual compiles only the staged path for it; the general path is a function of its own
 (`residualSumsSpans`) that stored levels still call.
 
-That change alone (change A, d6c7f94) failed rule 2: the `dp` default build's `Double` went
+That change alone (change A) failed rule 2: the `dp` default build's `Double` went
 from 14,860,582 to 15,426,542 cycles, 3.8% slower. With less code around them, GCC now inlined
 the staged popcount arm and the on-demand `stageWindow` into `Double`'s `trackOnePoint`, their
 only caller in that build. The popcount arm never runs there (the window-count arm is the
@@ -1493,7 +1499,7 @@ the loop's function. Kept out of line by request, one at a time, in the second s
 
 | `dp` default build | text | `track` | against base |
 |---|---|---|---|
-| base, face97d | 121,624 | 14,860,512 | |
+| base | 121,624 | 14,860,512 | |
 | change A | 106,280 | 15,426,542 (first sitting; base 14,860,582) | +3.81% |
 | A, the popcount arm out of line | 104,504 | 15,003,848 | +0.96% |
 | A, that and `stageWindow` out of line (**the head**) | **102,280** | **14,832,455** | **−0.19%** |
@@ -1502,14 +1508,15 @@ The base read 14,860,492 at the end of the second sitting and the head 14,832,65
 did not drift. Rule 2 passes on the head: text lower in both builds, the `dp` default within
 the band (faster), and the `none` image's `Double` 27,264,995 against the base's 28,019,532
 (2.7% faster). Two other things were tried and taken out. Kept out of line by request, the
-general path grew the stored-level image (`bincv_m7_track`) by 6.2 KB, as a separately
+general path grew the stored-level image (`bincv_m7_track`, `dp` default) by 6.7 KB, from
+118,700 to 125,420 bytes of text, and binVIO's `h7-mono` image by 6.2 KB, as a separately
 optimized copy per depth; it is left to the compiler. And `floorToInteger` inlined in
 `Double`'s loop (to answer item 2) made the forms-in `Double` 0.8% slower (14,973,570 against
 change A's 14,861,082) and cost binVIO's no-FPU image 5 KB.
 
 Text in bytes (`arm-none-eabi-size`) of every tracking image, the base against the head:
 
-| image | build | base, face97d | head |
+| image | build | base | head |
 |---|---|---|---|
 | `bincv_m7_track_ondemand` | `dp` default | 121,624 | **102,280** |
 | | `dp` forms-in | 141,284 | **121,716** |
@@ -1526,7 +1533,7 @@ stored-derivative levels beside three on-demand ladders, chosen at run time, so 
 general path; and in a build without a double FPU it carries the narrow forms although it
 never selects them (it runs `Double` everywhere):
 
-| profile | a2b5d0a (binVIO's pin) | face97d | head |
+| profile | a2b5d0a (binVIO's pin) | base | head |
 |---|---|---|---|
 | `h7-mono` | 421,040 | 422,120 | **420,208** |
 | `nofpu-mono` | 497,168 | 537,560 | **534,328** |
@@ -1577,14 +1584,17 @@ with the "not compiled in" message.
 **5. The edge cut-off: 124.** Two more sweeps of 3 launches
 ([1](../../docs/reports/logs/m7-tailsweep-recheck1-cortex-m7-launches.log),
 [2](../../docs/reports/logs/m7-tailsweep-recheck2-cortex-m7-launches.log)), each within 0.2%
-of section 9's second sweep at every width. The median speed-up of the four sweeps:
+of section 9's second sweep at every width. Both ran the same image bytes as that sweep (each
+log's `# image:` sha256 is `5bcb9173404f`), so the four sweeps are two images, three of them
+one: the medians below say how repeatable that image is, not how far layout moves a width. The median speed-up of the four sweeps:
 
 | width | 90 to 94 | 98 | 100 | 102 to 118 | 122 | 124 | 126 to 186 |
 |---|---|---|---|---|---|---|---|
 | median | declined (section 9's first sweep: 0.965 to 1.034) | 1.042 | 1.248 | 1.035 to 1.181 | **1.009** | 1.104 | 1.022 to 1.302 |
 
 122 does not pay by more than the band, so the unbroken run of widths that pay starts at 124,
-and the rule moves `kEdgeAlignedPartialMinWidth` there. Widths 98 to 118 that are not a
+and the rule moves `kEdgeAlignedTailMinWidth` there (section 11's sweep, on section 8's
+dispatch, puts it back at 98). Widths 98 to 118 that are not a
 multiple of 8 now take the unaligned arm and give up 3.5% to 25% each. No frame width binCV
 or binVIO tracks is among them: 752, 376 and 188 take the aligned arm either way, 94 the
 unaligned one. The committed image, swept
@@ -1596,5 +1606,173 @@ The head's published logs: `dp` default
 ([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-noforms-cortex-m7.log)), forms-in
 `Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-lkar0-resp0-cortex-m7.log)),
 `none` `Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-none-lkar0-resp0-cortex-m7.log)),
-taken in a third sitting on f643592: 14,832,712, 14,763,106 and 27,264,815 cycles, each
+taken in a third sitting on the head: 14,832,712, 14,763,106 and 27,264,815 cycles, each
 within 0.002% of the second sitting's figure for the same code.
+
+## 11. Review of sections 9 and 10
+
+A review of the two sections' code found an integer overflow in the `Fixed` form, a
+conversion to Q16 that rounded twice, a claim about the `Double` form's portability that
+held only without multiply-add contraction, and an inline request whose stated reason the
+measurements did not support. The code was also moved onto section 8's dispatch for the
+edge's partial chunk (one constant, `impl::kEdgeAlignedTailMinWidth`, and one run-time
+switch, `edgeAlignedTailMinWidth()`), whose timing section 8's own changes to the edge row
+may have moved. This section records the fixes and the two board measurements they needed.
+
+### The rules, written before measuring
+
+Every `TRACK` run must match its host reference (199 of 199 digests, every point
+bit-identical) or it decides nothing. The band is 1%, as in sections 9 and 10.
+
+- **R-A, the edge cut-off on the code as it is.** `TAILSWEEP`, 3 launches, every width held
+  to the portable arms; the speed-up is edge-aligned-off cycles over partial-chunk-at-every-
+  width cycles, medians of 5. Section 9's rule 6 on this sweep alone: the cut-off is the
+  smallest W such that every measured width from W up is faster by more than the band. If
+  the widths that pay do not form such a run, the constant stays at section 8's 188 and the
+  sweep goes to the owner. Check: below W, the library's defaults must read within the band
+  of edge-aligned-off.
+- **R-B, the `Double` form's code.** Four builds of the same code differing in (h) the loss
+  rules' range test at the `Double` form's three sites, written as the helper
+  `originOutOfRange` or spelled out, and (i) `BINCV_LK_ALWAYS_INLINE` on `residualSums` and
+  `LkWindowSums::get`, or plain `inline`: v0 spelled out, request on (the code before this
+  section); v1 helper, on; v2 helper, off; v3 spelled out, off. Metric: `track`, `Double`,
+  mean cycles a frame over 199 frame pairs of V1_02 at 752x480, in four images:
+  `bincv_m7_track` `dp` default, `bincv_m7_track_ondemand` `dp` default, `dp` forms-in and
+  `none`. (i) The request is dropped if without it (v3 against v0) no image is slower by
+  more than the band. (h) With (i)'s decision applied, the helper goes into the `Double`
+  form's sites if no image is slower with it by more than the band; otherwise the `Double`
+  form keeps the spelled-out test and the helper serves the narrow forms. Text is reported
+  beside, deciding nothing. Drift: v0's stored-level image run first and last.
+
+### What it measured
+
+**1. The narrow forms' integer bounds.** With M = w·h·(2^N−1)^2 for a w×h window at bit depth
+N, the `Fixed` form's solve forms a numerator up to 16·2^14·M^2, which fits a signed 64-bit
+integer only while M < 2^22; at N = 7 and the default 31x31 window it could reach 2^65.8.
+The `Float` form casts its sums to 32 bits, which needs M < 2^31. Every depth up to 6 meets
+both bounds at 31x31 (N = 6 up to 32x32 for `Fixed`); N = 7 meets `Float`'s and not
+`Fixed`'s. A level whose window is past its form's bound now refuses it: an assertion in a
+checked build, and every point lost (status 0) where asserts compile away, as a form that
+is not compiled in is handled. `Flow.NarrowFormsRefuseAWindowPastTheirBound` holds a 6-bit
+level to it: at 33x33, `Double` and `Float` track 816 of 816 points and `Fixed` 0; at 32x32,
+`Fixed` tracks. `LKArithmetic`'s documentation states both bounds.
+
+**2. The `Fixed` form's Q16 conversion rounded twice.** `floor(v · 65536 + 0.5)` in `float`
+rounds the sum before the floor: over all 2,464,696,320 finite floats with |v| < 10^6, it
+gave 8,388,609 results one Q16 step high (half the floats in [128, 256) px, and v just
+under 2^-17), against a `long double` reference. It now takes the floor of the exact
+product and compares the exact remainder against 0.5: 0 wrong over the same floats, and
+`Flow.NarrowArithmeticHelpersAreExact` checks 1,196,538 values at the edges. `Float` does not
+use Q16 and is unchanged. `Fixed`'s answers move, and its verdicts do not
+([log](../../docs/reports/logs/lk-arith-accuracy-x86_64.log), re-taken):
+
+| `Fixed` against `Double` | different | identical | p99.9 | largest | rule |
+|---|---|---|---|---|---|
+| 752x480, before | 4 | 4,883 | 6.6e-3 px | 0.113 px | pass (control 7) |
+| 752x480, now | 4 | 4,853 | 6.2e-3 px | 0.112 px | pass (control 7) |
+| 376x240, before | 1 | 932 | 6.7e-3 px | 1.01 px | fail (control 0) |
+| 376x240, now | 1 | 933 | 6.7e-3 px | 1.01 px | fail (control 0) |
+
+At `epsilon` 0.1 px, 5 against the control's 2 and 1 against 0, as before. Over the whole
+sequence in `frontend_sequence` (1,710 frames, on-demand levels, `--lk fixed`), the old and
+new conversion differ in some bit at 88,528 of the 156,968 slots both tracked: median 3.4e-5
+px, p99 0.0042 px, 2 status changes; a track carries its difference forward and slots are
+reassigned after that, so 271 slots end more than 0.1 px apart. With `--lk float`, nothing
+differs.
+
+**3. The `Double` form's inline request and the shared range test (R-B).** Every run matched
+its host reference. The drift runs read 14,674,250 and 14,674,384 cycles, 0.001% apart.
+
+| `track`, cycles a frame | v0: spelled out, request on | v1: helper, on | v2: helper, off | v3: spelled out, off |
+|---|---|---|---|---|
+| stored levels, `dp` default | **14,674,539** | 14,800,222 (+0.86%) | 14,964,165 | 14,878,468 (+1.39%) |
+| on-demand, `dp` default | **14,831,814** | 15,061,444 (+1.55%) | 15,243,040 | 15,144,860 (+2.11%) |
+| on-demand, `dp` forms-in | **14,678,594** | 15,052,970 (+2.55%) | 14,801,651 | 15,154,577 (+3.24%) |
+| on-demand, `none` | **26,948,605** | 28,389,559 (+5.35%) | 27,336,009 | 27,984,340 (+3.84%) |
+
+Percentages are against v0. (i): without the request, every image is slower by more than the
+band (1.4% to 3.8%), so it stays, and its comment now gives this measurement. Section 9's
+account of it (the sums kept out of line once three forms called them) is not what these
+images show: in the v3 on-demand images the sums are inlined anyway, and they are still
+slower. (h): with the request on, the helper at the `Double` form's sites is slower in every
+image, by more than the band in three (1.55% to 5.35%), so the `Double` form keeps the
+spelled-out test, in `trackOnePoint` and in the x86 batch, and only the narrow forms call
+`originOutOfRange`. A call at those sites changes what GCC inlines around it: with the
+helper, the `dp` default stored-level image is 5.2 KB smaller (`TapSums::combine` goes out
+of line).
+
+Text in bytes of the tracking images:
+
+| image | build | v0 (the code as it now stands) | v1 | v2 | v3 |
+|---|---|---|---|---|---|
+| `bincv_m7_track_ondemand` | `dp` default | 102,120 | 102,072 | 102,280 | 101,944 |
+| | `dp` forms-in | 122,372 | 119,188 | 119,876 | 116,548 |
+| | `none` | 132,852 | 129,396 | 130,484 | 126,868 |
+| `bincv_m7_track` | `dp` default | 118,732 | 113,548 | 120,876 | 118,700 |
+| | `dp` forms-in | 138,652 | 136,140 | 131,100 | 131,180 |
+| | `none` | 149,380 | 146,516 | 140,996 | 140,932 |
+| `bincv_m7_track_grid` | `dp` default | 107,664 | 105,328 | 108,048 | 108,432 |
+| | `dp` forms-in | 127,772 | 123,804 | 125,420 | 123,980 |
+| | `none` | 138,412 | 134,220 | 136,220 | 134,364 |
+
+The code as it now stands is v0 in every function of all nine images (each function's
+instructions compared with addresses normalized). Where the narrow forms are not compiled it
+is also the code before this section: the three `dp` default images are identical to it in
+every function, and so, on x86-64 built without the narrow forms (as a library build there
+is), are `frontend_sequence`, `lk_memorybound`, `feature_tracking_profile` and
+`vio_frontend`. Where the narrow forms are compiled (the forms-in and `none` images, and
+`frontend_sequence` by default), the functions that dispatch to them, `Double`'s
+`trackOnePoint` among them, changed with the bound check and the gate's new place.
+
+**4. The edge cut-off on section 8's dispatch: 98 (R-A).** `TAILSWEEP`, 3 launches, every
+width's ratio within 0.12% between launches, every width exact against the portable arms
+([log](../../docs/reports/logs/m7-tailsweep-merged-cortex-m7-launches.log), taken with the
+constant at 124 by design). The partial-chunk arm's speed-up, edge-aligned-off over on:
+
+| width | 90 | 92 | 94 | 98 | 100 to 118 | 122 | 124 to 186 |
+|---|---|---|---|---|---|---|---|
+| speed-up | **0.960** | 1.037 | **0.977** | 1.047 | 1.040 to 1.247 | 1.015 | 1.030 to 1.312 |
+
+Every width from 98 up pays by more than the band and 94 does not, so **W = 98**, and
+`impl::kEdgeAlignedTailMinWidth` is 98. This is the third sweep to measure 122: 1.013 in
+section 9's first, 1.008 in its second (an image the two re-checks of section 10 ran again),
+1.015 here. Its gain sits on the band, and the cut-off moves between 98 and 124 with it; no
+frame width binCV or binVIO tracks is between them.
+
+The check reads 0.988 to 1.000 at the widths the constant (124 in this image) declined,
+where it should read within the band of 1.00: at 90 and 94, below W, it reads 0.989. The
+defaults run the arms edge-aligned-off runs at those widths and took 1,901 to 2,495 cycles a
+frame more at widths 2 or 6 past a multiple of 8, and 34 to 814 more at widths 4 past one;
+section 8 found the same 2,129 cycles at 94. Where that comes from was not found here. It is
+not the arm running where it should not: the arm's own speed-up at those widths is 0.960 to
+1.247, and where it does run the defaults read it to within 0.002 (1.096 against 1.097 at
+124). The check is reported as failed by 0.1% at 90 and 94, for the owner. The image with the
+cut-off at 98, swept in a second sitting
+([log](../../docs/reports/logs/m7-tailsweep-cutoff98-cortex-m7-launches.log)): the defaults read
+0.989, 1.000 and 0.989 at 90, 92 and 94, the arm declining them, and from 98 to 186 they read
+the arm's own speed-up to within 0.11% at every width; every width's speed-up is within 0.12%
+of the first sweep's.
+
+**5. The published logs, re-taken on the code as it now stands.** `dp` default
+([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-noforms-cortex-m7.log)), forms-in
+`Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-lkar0-resp0-cortex-m7.log)),
+`none` `Double`
+([log](../../docs/reports/logs/m7-track-ondemand-fpu-none-lkar0-resp0-cortex-m7.log)):
+14,832,047, 14,678,690 and 26,948,546 cycles, each within 0.002% of the first sitting's v0
+for the same image, and every point bit-identical to the host. Against section 10's figures
+for the same three images (14,832,712, 14,763,106 and 27,264,815), the `dp` default is
+unchanged and the forms-in and `none` `Double` are 0.6% and 1.2% faster; this section's
+changes and section 8's, which came in with it, were not timed apart.
+
+**Also changed, measured by the suites rather than the board.** `LKArithmetic`'s
+documentation says what each form promises: `Double` is the same on every target where
+`double` is IEEE hardware or correctly rounded software and nothing contracts a multiply-add
+(GCC fuses by default where FMA exists; [board_dadd.c](board_dadd.c) is the correctly
+rounded software add), and `Float`, not `Fixed`, is the choice without a double FPU, as
+section 9 measured. The narrow forms now count iterations for the diagnostic histogram and
+lap the covariance stage as `Double` does; `Flow.NarrowFormsSamePointsWhetherSumsAreReusedOrRecounted`
+holds each to the same points with the window-count arm's reuse on and off (6,392 points
+tracked, 0 differ). A RISC-V core with Zdinx (`double` in the integer registers) no longer
+gets the narrow forms by default, and `test_lk_forms_gate` has its case. The partial-chunk
+arm is tested at all eight residues from 124 to 131 in both stream suites, and at every
+width from 8 below the library's cut-off to 7 above it.
