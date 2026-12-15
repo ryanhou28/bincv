@@ -236,7 +236,8 @@ set(BINCV_CORE_TESTS test_binMat test_quantMat test_storage test_error test_erro
                      test_denoise test_threshold test_morphology test_resample
                      test_pyramid test_derivative test_covariance test_corner
                      test_opticalflow test_pack test_sequence test_edge test_median_wide
-                     test_median_edge_stream test_descriptor test_fast
+                     test_median_edge_stream test_resize_area_half
+                     test_area_half_median_edge_stream test_descriptor test_fast
                      test_subpix test_view_narrow test_occupancy test_simd test_ransac test_essential
                      test_essential_known_rotation
                      test_orientation test_stereo test_census test_dense_disparity
@@ -258,6 +259,19 @@ foreach(TEST_NAME ${BINCV_CORE_TESTS})
     bincv_add_test_target(${TEST_NAME} ${TEST_NAME}.cpp)
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 endforeach()
+# The DSP arms, on the host. They compile only where __ARM_FEATURE_SIMD32 is defined,
+# which no test host is, so these suites build the same sources a second time with
+# BINCV_EMULATE_DSP: impl/dsp.hpp then models the instructions in portable C++ and the
+# DSP arms, aligned rows included, are held to the same oracles as every other arm, on
+# x86-64 and aarch64 alike. A test-only define, never a build to ship.
+set(BINCV_DSP_TESTS test_edge test_median_wide test_median_edge_stream test_resize_area_half
+                     test_area_half_median_edge_stream)
+foreach(TEST_NAME ${BINCV_DSP_TESTS})
+    bincv_add_test_target(${TEST_NAME}_dsp ${TEST_NAME}.cpp)
+    target_compile_definitions(${TEST_NAME}_dsp PRIVATE BINCV_EMULATE_DSP=1)
+    add_test(NAME ${TEST_NAME}_dsp COMMAND ${TEST_NAME}_dsp)
+endforeach()
+
 # Lucas-Kanade's window-count arm is compiled only where it is the default -- a core
 # whose population count is software -- so this suite compiles it everywhere, and
 # Flow.WindowCountArmIsBitExact holds it to the other arm on whatever runs the tests.
@@ -312,6 +326,20 @@ add_test(NAME test_covariance_n_bound
          COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
                                   --target test_covariance_n_bound)
 set_tests_properties(test_covariance_n_bound PROPERTIES WILL_FAIL TRUE)
+
+# The same for a signed source to resizeAreaHalf and AreaHalfMedianEdgeStream, one case
+# per entry point (test_area_half_signed.cpp says why).
+foreach(SIGNED_CASE box stream)
+    set(SIGNED_TARGET test_area_half_signed_${SIGNED_CASE})
+    bincv_add_test_target(${SIGNED_TARGET} test_area_half_signed.cpp)
+    if(SIGNED_CASE STREQUAL "stream")
+        target_compile_definitions(${SIGNED_TARGET} PRIVATE BINCV_SIGNED_STREAM=1)
+    endif()
+    set_target_properties(${SIGNED_TARGET} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    add_test(NAME ${SIGNED_TARGET}
+             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${SIGNED_TARGET})
+    set_tests_properties(${SIGNED_TARGET} PROPERTIES WILL_FAIL TRUE)
+endforeach()
 
 # ---------------------------------------------------------------------------
 # The harness's own regression check

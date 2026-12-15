@@ -248,7 +248,10 @@ of their work.
 
 **Three things exist for a frame that does not fit.** `MedianEdgeStream`
 (`ops/medianEdgeStream.hpp`) runs the sensor stage on rows as a camera delivers them, in
-a few rows of scratch instead of two whole 8-bit frames. `goodFeaturesToTrackStreaming`
+a few rows of scratch instead of two whole 8-bit frames; `AreaHalfMedianEdgeStream`
+(`ops/areaHalfMedianEdgeStream.hpp`) does the same at half size from full-size rows,
+averaging each 2x2 block first as `resizeAreaHalf` (`cv::resize` with `INTER_AREA`) does.
+`goodFeaturesToTrackStreaming`
 takes a candidate pool of the size you choose and returns the same corners an
 unbounded one would, sweeping again when the pool is outrun. And the derivative planes
 need not be stored at all: `LKLevelOnDemand` / `LKLevelsOnDemand`

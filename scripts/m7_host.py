@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""m7_host.py -- drive the STM32H753 firmware from WSL: flash it, talk to it, log it.
+"""m7_host.py -- drive the STM32H753 firmware from WSL or native Linux: flash it, talk to it, log it.
 
 WHY IT EXISTS.  Every figure the Cortex-M7 publishes has to come from a run a
 reader can repeat and a gate can check, the same as a figure from the Pi.  The
@@ -15,6 +15,13 @@ other end of that loop, plus the two things around it that are awkward from WSL:
     twice and only an administrator can restart it.  So scripts/m7_bridge.ps1
     opens the port on the Windows side and connects to a socket this script
     listens on; WSL2 forwards Windows' localhost to it.
+
+On native Linux neither is awkward: the drive is mounted with `sudo -n` (udisks
+would wait on a polkit agent nobody answers) and the port is the ST-LINK's
+/dev/serial/by-id device, opened with pyserial.  A board shared between sessions
+is taken with an exclusive flock on ~/.stm32-board.lock for each call, the lock
+every tool that flashes or times the board takes; a wrapper that holds it for a
+whole sitting sets STM32_BOARD_LOCK_HELD.
 
 USAGE
     scripts/m7_host.py flash  IMAGE                  e.g. bincv_m7_reduce
@@ -63,7 +70,17 @@ def image_rel(name):
 
 BRIDGE = os.path.join(ROOT, 'scripts', 'm7_bridge.ps1')
 VOLUME_LABEL = 'NOD_H753ZI'
-DEFAULT_PORT = 'COM3'
+NATIVE = not os.path.exists('/proc/sys/fs/binfmt_misc/WSLInterop') and sys.platform != 'win32'
+
+
+def _native_port():
+    """The ST-LINK's virtual COM port on native Linux, by its stable by-id name."""
+    import glob
+    found = sorted(glob.glob('/dev/serial/by-id/usb-STMicroelectronics_STLINK*'))
+    return found[0] if found else '/dev/ttyACM0'
+
+
+DEFAULT_PORT = _native_port() if NATIVE else 'COM3'
 DEFAULT_BAUD = 4000000
 TCP_PORT = 47321
 
@@ -93,6 +110,87 @@ def board_drive():
     return f'{letter}:' if rc == 0 and len(letter) == 1 else None
 
 
+NATIVE_MNT = '/mnt/bincv-stlink'
+BOARD_LOCK = os.path.expanduser('~/.stm32-board.lock')
+_board_lock = None
+
+
+def hold_board():
+    """Take the board for the rest of this process: an exclusive flock on
+    ~/.stm32-board.lock, waiting (and saying so) while another holder has it."""
+    global _board_lock
+    if _board_lock is not None or os.environ.get('STM32_BOARD_LOCK_HELD'):
+        return
+    import fcntl
+    f = open(BOARD_LOCK, 'a+')
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.seek(0)
+        print(f'm7_host.py: the board is in use ({f.read().strip() or "no note"}); waiting',
+              file=sys.stderr)
+        fcntl.flock(f, fcntl.LOCK_EX)
+    f.seek(0)
+    f.truncate()
+    f.write(f'binCV pid {os.getpid()}: {" ".join(sys.argv[1:3])}\n')
+    f.flush()
+    _board_lock = f
+
+
+def _sudo(*a, timeout=30):
+    r = subprocess.run(['sudo', '-n', *a], capture_output=True, text=True, timeout=timeout)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def _native_mount(dev):
+    _sudo('umount', '-l', NATIVE_MNT)
+    _sudo('mkdir', '-p', NATIVE_MNT)
+    rc, out = _sudo('mount', '-o', f'uid={os.getuid()},gid={os.getgid()}', dev, NATIVE_MNT)
+    if rc != 0:
+        die(f'could not mount {dev}: {out}')
+    return NATIVE_MNT
+
+
+def flash_native(image):
+    """Copy `image` onto the ST-LINK's drive on native Linux. The ST-LINK consumes the
+    file, programs the part and re-enumerates the drive; success is the drive coming
+    back with no FAIL.TXT on it."""
+    dev = f'/dev/disk/by-label/{VOLUME_LABEL}'
+    deadline = time.monotonic() + 30
+    while not os.path.exists(dev):
+        if time.monotonic() > deadline:
+            die(f'no volume labelled {VOLUME_LABEL}: is the board connected?')
+        time.sleep(0.5)
+    real = os.path.realpath(dev)
+    mnt = _native_mount(dev)
+    with open(image, 'rb') as src, open(os.path.join(mnt, os.path.basename(image)), 'wb') as dst:
+        dst.write(src.read())
+        dst.flush()
+        os.fsync(dst.fileno())
+    subprocess.run(['sync'], check=False)
+    # The drive drops off the bus while the part is programmed, then comes back.
+    deadline = time.monotonic() + 60
+    gone = False
+    while time.monotonic() < deadline:
+        if not os.path.exists(real) or not os.path.exists(dev):
+            gone = True
+        elif gone:
+            break
+        time.sleep(0.25)
+    _sudo('umount', '-l', NATIVE_MNT)
+    if not gone:
+        die('the drive never re-enumerated: the image may not have been consumed', 1)
+    time.sleep(2.0)
+    mnt = _native_mount(dev)
+    fail = os.path.join(mnt, 'FAIL.TXT')
+    msg = open(fail).read().strip() if os.path.exists(fail) else None
+    _sudo('umount', '-l', NATIVE_MNT)
+    if msg is not None:
+        die(f'the ST-LINK wrote FAIL.TXT: {msg}', 1)
+    time.sleep(1.0)  # the board boots after programming
+    print(f'flashed {os.path.relpath(image, ROOT)} ({os.path.getsize(image)} bytes)', file=sys.stderr)
+
+
 def flash(image):
     """Copy `image` onto the ST-LINK's drive, the way that works from WSL.
 
@@ -101,6 +199,9 @@ def flash(image):
     """
     if not os.path.isfile(image):
         die(f'no image at {image}')
+    hold_board()
+    if NATIVE:
+        return flash_native(image)
     drive = board_drive()
     if drive is None:
         die(f'no volume labelled {VOLUME_LABEL}: is the board connected, and not attached '
@@ -145,11 +246,50 @@ if (Test-Path "$d\\FAIL.TXT") {{ Get-Content "$d\\FAIL.TXT"; throw 'the ST-LINK 
 
 # ------------------------------------------------------------------------- session
 
+class _SerialSock:
+    """A serial device behind the socket calls Session uses, for native Linux."""
+
+    def __init__(self, port, baud):
+        import serial  # pyserial
+        try:
+            self.ser = serial.Serial(port, baud, timeout=0)
+        except serial.SerialException as e:
+            die(f'could not open {port}: {e}')
+        self.ser.reset_input_buffer()
+        self._timeout = None
+
+    def settimeout(self, t):
+        self._timeout = t
+
+    def setsockopt(self, *a):
+        pass
+
+    def recv(self, n):
+        self.ser.timeout = self._timeout
+        data = self.ser.read(max(1, self.ser.in_waiting or 1))
+        if not data:
+            raise socket.timeout()
+        return data + self.ser.read(min(n, self.ser.in_waiting)) if self.ser.in_waiting else data
+
+    def sendall(self, data):
+        self.ser.write(data)
+        self.ser.flush()
+
+    def close(self):
+        self.ser.close()
+
+
 class Session:
-    """One bridged connection to the board's serial port."""
+    """One connection to the board's serial port: bridged from WSL, direct on Linux."""
 
     def __init__(self, port=DEFAULT_PORT, baud=DEFAULT_BAUD, timeout=60.0):
         self.timeout = timeout
+        hold_board()
+        if port.startswith('/dev/'):
+            self.bridge = None
+            self.sock = _SerialSock(port, baud)
+            self.buf = b''
+            return
         lst = socket.socket()
         lst.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         lst.bind(('127.0.0.1', TCP_PORT))
@@ -176,10 +316,11 @@ class Session:
         try:
             self.sock.close()
         finally:
-            try:
-                self.bridge.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.bridge.kill()
+            if self.bridge is not None:
+                try:
+                    self.bridge.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.bridge.kill()
 
     def __enter__(self):
         return self

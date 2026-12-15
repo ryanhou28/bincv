@@ -359,8 +359,13 @@ BINCV_TEST(Stereo, StagedArmIsBitExact) {
     const Shape shapes[] = {{3, 3, 1, 0, 64},   {11, 11, 4, 0, 64},  {11, 11, 9, 0, 64},
                             {11, 11, 10, 0, 64}, {15, 9, 4, 5, 30},   {25, 31, 2, 0, 64},
                             {25, 32, 2, 0, 64},  {30, 5, 1, 0, 9}, {31, 3, 1, 0, 64},
-                            {7, 13, 3, 20, 21}};
-    size_t staged = 0, declined = 0, compared = 0;
+                            {7, 13, 3, 20, 21},
+                            // A range reaching below zero, which an unrectified pair
+                            // needs: a scan entirely below zero beside the left edge
+                            // puts the window's anchor at x < 0 while its strip still
+                            // starts inside the frame.
+                            {11, 11, 1, -32, 64}, {9, 9, 2, -16, 8}};
+    size_t staged = 0, declined = 0, compared = 0, leftOfFrame = 0;
     for (const Shape& sh : shapes) {
         constexpr size_t kPoints = 400;
         std::vector<float> kp(2 * kPoints);
@@ -369,7 +374,9 @@ BINCV_TEST(Stereo, StagedArmIsBitExact) {
             kp[2 * i] = static_cast<float>(next() % (kW * 8)) / 8.0f;
             kp[2 * i + 1] = static_cast<float>(next() % (kH * 8)) / 8.0f;
             in[i].valid = (next() % 10u) != 0u ? 1 : 0;
-            in[i].disparity = static_cast<float>(static_cast<int>(next() % 80u) - 8) / 2.0f;
+            in[i].disparity =
+                static_cast<float>(static_cast<int>(next() % 80u) - (sh.minD < 0 ? 24 : 8)) /
+                2.0f;
         }
         StereoMatchParams p;
         p.winWidth = sh.winW;
@@ -409,11 +416,21 @@ BINCV_TEST(Stereo, StagedArmIsBitExact) {
             const bool ok = impl::stereoStagedPlan<uint32_t>(kW, kH, ax, ay, sh.winW, sh.winH,
                                                              lo, hi).ok;
             ok ? ++staged : ++declined;
+            // A window left of column 0 whose strip, the scan being below zero, lies
+            // inside the frame: the strip's bounds alone would pass it.
+            const long long sx = ax - hi - 1, sw = sh.winW + (hi - lo) + 2;
+            if (ax < 0 && sx >= 0 && sx + sw <= static_cast<long long>(kW) && sw <= 32 &&
+                ay >= 0 && ay + sh.winH <= static_cast<long long>(kH)) {
+                ++leftOfFrame;
+                BINCV_CHECK(!ok);
+            }
         }
     }
     impl::stereoWindowCountEnabled() = saved;
-    std::printf(" %zu matches compared; %zu windows staged, %zu declined\n", compared, staged,
-                declined);
+    std::printf(" %zu matches compared; %zu windows staged, %zu declined (%zu left of column 0"
+                " with the strip inside)\n",
+                compared, staged, declined, leftOfFrame);
+    BINCV_CHECK(leftOfFrame > 0);
     BINCV_CHECK(staged > 1000);
     BINCV_CHECK(declined > 1000);
 }

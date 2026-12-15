@@ -36,6 +36,7 @@ changes, and one image compiling every kernel would age every figure on every ed
 | `bincv_m7_track_ondemand` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs` | the same tracker, its derivatives made where they are read (section 3) |
 | `bincv_m7_track_grid` | `TRACK`, `SET lkwc`, `SET rt`, `SET nc`, `SET gs`, `SET topup` | the on-demand tracker detecting on a grid (section 3) |
 | `bincv_m7_sensor` | `SENSOR` | the sensor stage by part, DSP arms on and off (section 4) |
+| `bincv_m7_areahalf` | `AREAHALF` | the sensor stage at half size, fed full-size rows; the stage at 188 and 94 wide (section 8) |
 | `bincv_m7_cycles` | `CYCLES` | what single instructions cost on this core: the model the DSP arms are written against (section 4) |
 | `bincv_m7_stereo` | `STEREO` | sparse stereo by stage, its arms off and on (section 5) |
 | `bincv_m7_essential` | `ESSENTIAL`, `ESSENTIALDUMP` | the five-point RANSAC, scoring both ways; the models and masks in full (section 6) |
@@ -121,6 +122,9 @@ its sensitivity to the bus.)
 5. **Sparse stereo**: BRIEF, the descriptor stage and the window refinement.
 6. **The five-point essential matrix under RANSAC.**
 7. **Sub-pixel corner refinement.**
+8. **The sensor stage at half size**, fed full-size rows: a 2x2 area downsample fused
+   ahead of the median and the edge test, and the stage at widths that are not a multiple
+   of 8.
 
 All at 480 MHz, from the logs named under each table. Every launch returned the same cycle
 count to within 0.02%: this core has no frequency scaling, no other process and no OS, so
@@ -354,8 +358,8 @@ Buffer geometry, so exact; the stack is measured by painting.
 | corner pool (8,192) and the kept corners (200) | 67,936 | D2 SRAM |
 | tracks | 4,200 | D2 SRAM |
 | **everything the pipeline holds** | **511,848** | |
-| stack, measured | 8,492 | DTCM |
-| flash, the whole image | 112,936 | |
+| stack, measured | 8,468 | DTCM |
+| flash, the whole image | 113,912 | |
 
 The first three rows are the 436,704 bytes the published footprint counts. The pool's
 size is a cost in sweeps, never in the answer: 34 of the 82 detections outran it and
@@ -368,15 +372,19 @@ frames):
 
 | stage | cycles per frame | ms at 480 MHz | share |
 |---|---|---|---|
-| sensor stage | 2,879,702 | 6.00 | 18.1% |
-| pyramid | 480,238 | 1.00 | 3.0% |
-| derivatives | 452,329 | 0.94 | 2.9% |
-| detect | 1,083,175 | 2.26 | 6.8% |
-| track | 10,971,235 | 22.86 | 69.1% |
-| **the frame** | **15,866,680** | **33.06** | |
+| sensor stage | 2,523,370 | 5.26 | 16.1% |
+| pyramid | 480,104 | 1.00 | 3.1% |
+| derivatives | 452,273 | 0.94 | 2.9% |
+| detect | 1,085,982 | 2.26 | 6.9% |
+| track | 11,085,841 | 23.10 | 70.9% |
+| **the frame** | **15,627,572** | **32.56** | |
 
 For scale only — there is nothing on this part to compare it with yet: a full-resolution
 frame through the whole tracker in 33 ms.
+
+The sensor stage was 2,879,702 cycles (6.00 ms) before the median's aligned arm (section 4);
+track moved from 10,971,235 to 11,085,841 with no change to its code, which is the layout
+band this image's other stages sit in.
 
 ### What moved it
 
@@ -612,14 +620,30 @@ arms:
 
 ### The edge test on aligned rows
 
-When the three rows are 4-byte aligned and the width is a multiple of 8, the edge row takes
-each pixel's neighbours out of the middle row's own aligned words by those shifts, keeps its
-thresholds on the GE flags, and gathers eight pixels' bits at once: `sel` picks each lane's
-bit out of a constant and one `usad8` sums the four lanes into a byte. Any other row takes
+When the three rows are 4-byte aligned, the edge row takes each pixel's neighbours out of
+the middle row's own aligned words by those shifts, keeps its thresholds on the GE flags,
+and gathers eight pixels' bits at once: `sel` picks each lane's bit out of a constant and
+one `usad8` sums the four lanes into a byte. A width that is not a multiple of 8 ends in a
+partial chunk, whose words past the row are read as zero without being loaded (section 8);
+that form is taken from 188 wide (`impl::edgeAlignedTailMinWidth`), the width it was
+measured faster at, and a row of whole chunks compiles without its code. Any other row takes
 the unaligned arm, so the switch (`impl::edgeAlignedRowEnabled`) must make no difference on a
 row a byte off alignment, and it does not (below). GCC's scheduling pass before register
 allocation makes this loop spill, so the row is compiled with that pass off: 1.19× on the row.
 1,196 bytes of flash.
+
+### The median on aligned rows
+
+The reference L (`kMedianReferenceL`) takes, at a pixel, the pixel above, the pixel itself
+and the one to its right, with zero past the row's end. When the rows are 4-byte aligned and the width is a multiple
+of 4, the right-hand word is funnel-shifted out of the row's own aligned words,
+`(s >> 8) | (n << 24)`, instead of loaded a byte off alignment; past the last word the next
+word is 0, which is the zero fill. Three `usub8`/`sel` pairs make a median of three for four
+pixels. The arm takes any three-sample pattern of that kind: two samples in column 0 and
+one in column +1 on the same row as one of them (the L, the L turned down, or with the
+right-hand sample on the row above). Any other row or pattern takes the unaligned arm
+(`impl::medianAlignedRowEnabled`), and a row a byte off alignment times the same with the
+switch on or off. 976 bytes of flash on the tracker's image.
 
 ### The stream reads the caller's rows where they are
 
@@ -633,22 +657,81 @@ does, so the edge rows it hands over take the aligned arm.
 
 `bincv_m7_sensor` runs every row of both parts, and the aligned edge arm over all four of its
 predicates at thirteen thresholds either side of 0, 128 and 255, against the portable arms
-before it times anything; 0 values differ
-([log](../../docs/reports/logs/m7-sensor-cortex-m7-launches.log)). Cycles for 480 rows of 752,
-median of 5:
+before it times anything, and the stream pushed sixteen rows at a time over the whole frame
+with the arms on and with the median's unaligned arm, each against the portable arms; 0 values
+differ ([log](../../docs/reports/logs/m7-sensor-cortex-m7-launches.log)). Cycles for 480 rows
+of 752, median of 5:
 
 | | portable | DSP arm | |
 |---|---|---|---|
-| median rows | 3,971,729 | 1,179,948 | 3.37× |
-| edge rows, the unaligned arm | 7,535,762 | 2,306,336 | 3.27× |
-| edge rows, the aligned arm | | **1,393,790** | 1.65× the unaligned |
-| edge rows a byte off alignment, aligned arm on / off | | 2,455,138 / 2,454,348 | its gate excludes them |
-| the stream, a row a push from rows in the cache | 12,700,726 | 2,872,800 | 4.42× |
-| **the stream, sixteen rows a push from a frame** | 12,374,149 | **2,694,698** | 4.59× |
+| median rows, the unaligned arm | 4,367,421 | 1,255,591 | 3.48× |
+| median rows, the aligned arm | | **879,371** | 1.43× the unaligned |
+| median rows a byte off alignment, aligned arm on / off | | 1,609,469 / 1,608,901 | its gate excludes them |
+| edge rows, the unaligned arm | 7,535,905 | 2,347,118 | 3.21× |
+| edge rows, the aligned arm | | **1,389,874** | 1.69× the unaligned |
+| edge rows a byte off alignment, aligned arm on / off | | 2,465,244 / 2,464,456 | its gate excludes them |
+| the stream, a row a push from rows in the cache | 13,453,373 | 2,533,066 | 5.31× |
+| the same, the median's unaligned arm | | 3,092,036 | |
+| **the stream, sixteen rows a push from a frame** | 12,276,295 | **2,360,486** | 5.20× |
+| the same, the median's unaligned arm | | 2,911,195 | |
 
-The last row is the shape of a caller whose rows arrive in blocks and are checked as they
-land: each block of the frame is read once before it is pushed. In the tracker the stage went
-from 4,246,284 to 2,879,702 cycles a frame, 1.47× (section 3).
+The last rows are the shape of a caller whose rows arrive in blocks and are checked as they
+land: each block of the frame is read once before it is pushed. The image before the median's
+aligned arm timed the median at 1,179,948 and the sixteen-row stream at 2,694,698; the same
+code times 1,255,591 and 2,911,195 here, so arms are compared inside one image. In the tracker
+the stage went from 4,246,284 to 2,879,702 cycles a frame with the edge arm and the in-place
+stream, and to 2,523,370 with the aligned median (section 3).
+
+### Toward two milliseconds a frame: the rule, written before measuring
+
+A camera's sensor stage at 752×480 cost 2,879,702 cycles a frame in the tracker (6.0 ms),
+and a caller binarizing two cameras on the board pays it twice inside its camera interrupts.
+The ask is about 2 ms a frame (about 1M cycles); 3 ms (1.44M) is still worth having. Three
+changes are measured, each behind its own run-time switch so one image times both sides:
+
+- the median on aligned rows, its right-hand sample funnel-shifted out of aligned words
+  instead of loaded a byte off alignment (`impl::medianAlignedRowEnabled`);
+- the edge test with its threshold in bit 7 by a saturating add and four bits gathered by
+  one multiply, four pixels a step (`impl::edgeSatGatherEnabled`, against `edgeByte8`);
+- the stream making each median row in the same pass as the edge row above it
+  (`impl::medianEdgeFusedEnabled`, against the two passes).
+
+The rule:
+
+- **Exact, or nothing ships.** The host suites, `bincv_m7_sensor`'s comparisons (every row
+  of both parts against the portable arms, the edge arm over four predicates at thirteen
+  thresholds, the stream pushed sixteen rows at a time against the portable arms over the
+  whole frame) at 0 differences, and the tracker over the full sequence bit-identical to
+  the host on every frame.
+- **Each change ships if it is faster on its own part by more than the ~1% layout band**,
+  timed against the arm it replaces in the same image, and a case its gate excludes times
+  the same with its switch on and off. Saturating edge forms measured slower than the GE
+  flags before (above); if this one does too, it is dropped.
+- **Memory does not grow:** the stream's scratch stays 3,008 bytes at 752 wide, and no
+  allocation or deep stack enters a push, which runs in a camera's interrupt. Flash and
+  stack are reported as facts.
+- **The result is judged against the ask in the tracker's cycles a frame:** at or under
+  about 1M it meets it, at or under 1.44M it is the 3 ms worth having, and above that it is
+  reported as partial, for the owner to weigh.
+
+### Toward two milliseconds a frame: the result
+
+**Partial: 2,879,702 to 2,523,370 cycles a frame in the tracker, 1.14×, 5.26 ms.** Exact on
+every check: the comparisons above at 0 differences, the tracker bit-identical to the host
+on all 1,709 frames ([log](../../docs/reports/logs/m7-track-cortex-m7.log)), the host suites
+green. The stream's scratch stays 3,008 bytes; the tracker's measured stack is 8,468.
+
+- **The median on aligned rows ships:** 1.43× on its part, 1.21× on the stream.
+- **The saturating edge test is dropped:** 0.92× against the GE-flag arm on the same rows,
+  as the saturating forms before it.
+- **The fused pass is dropped:** 0.92× to 0.96× against the two passes. Neither is in the
+  library; each was measured behind its own run-time switch in the same image, as the rule
+  above says.
+
+Why 2 ms is out of reach in C on this formulation: the median needs seven DSP instructions
+per four pixels and the edge test about twenty more with its loads and gather, near thirty
+for both; at the 1.5 instructions a cycle these loops measure, 752×480 is about 1.8M cycles
+before stores and loop overhead, where the ask is 1M.
 
 ## 5. Sparse stereo
 
@@ -914,3 +997,143 @@ which is what lets its output be held to the host's. They price kernels, not a p
 keypoint counts, windows and thresholds, and the descriptor stage's cost in particular grows
 with the product of the two sides' keypoint counts. **No comparison** against another library
 on this part ([#108](https://github.com/ryanhou28/bincv/issues/108)).
+
+## 8. The sensor stage at half size
+
+A frontend running at 376×240 behind a 752×480 camera needs half-size edge bits from
+full-size rows. `resizeAreaHalf` (ops/resizeAreaHalf.hpp) averages each 2×2 block,
+`(a + b + c + d + 2) >> 2`, which is `cv::resize` with `INTER_AREA` at an exact factor of two
+and is held to it bit for bit on the host. `AreaHalfMedianEdgeStream`
+(ops/areaHalfMedianEdgeStream.hpp) takes full-size rows two at a time, boxes each pair into a
+ring of half-width rows and runs the sensor stage's median and edge rows on them in place:
+5 rows of 376, 1,880 bytes of scratch, and no row copied.
+
+Two other ways reach the same bits, and the stream is judged against the better of them:
+boxing the frame and then streaming it, which holds a 90,240-byte half frame, and boxing a
+block of rows into a staging buffer and pushing that to `MedianEdgeStream`, which holds the
+staged rows (8 × 376) beside that stream's own 4 rows (4,512 bytes) and copies one row a push.
+
+The same image times the stage at 188×120 and 94×60, the widths a quarter- and
+eighth-size frame has. Neither is a multiple of 8, which the edge test's aligned row needs
+for whole chunks, and 94 is not a multiple of 4, which the median's needs. The edge test's
+aligned row takes a row's last, partial chunk through a load that reads the bytes past the
+row as zero without loading them, from 188 wide (below). The median's aligned row was given
+the same treatment, measured slower at 94 wide, and is not in the library: it still needs a
+multiple of 4.
+
+### The rule, written before measuring
+
+- **Exact, or nothing ships.** On the board: the box's SWAR and DSP arms against its scalar
+  body over the whole frame; the fused stream and the staged one, with every box arm and the
+  sensor arms with and without their aligned rows, against the portable chain over the whole
+  frame; the stream at 376, 188 and 94 wide with the aligned rows on, the edge's off and all
+  off, against the portable arms; all at 0 differences. On the host: the suites green,
+  `cv::resize` matched at 8 and 16 bits, and the DSP arms held to the same oracles through
+  `BINCV_EMULATE_DSP`.
+- **The box's default arm on this core is the fastest** by more than the ~1% layout band.
+  The DSP arm comes in three forms behind one switch (`impl::areaHalfDspForm`): the four
+  `uxtab16` of a lane in one dependent chain, the form the arm was first written in; the even
+  and odd bytes summed
+  in two independent pairs and joined by a plain add; and half the outputs by `uxtab16`,
+  half by SWAR, so DSP and plain ALU instructions can issue side by side. The default form
+  is the one whose fused stream is fastest, if it beats the chained form by more than the
+  band; otherwise the chained form stays. SWAR is the default where DSP is absent if it
+  beats the scalar body by more than the band.
+- **The fused stream ships as the half-size stage if it takes no more cycles a frame than the
+  staged form, within the ~1% band**, both timed in one image with the DSP box: it holds
+  1,880 bytes against 4,512. If it is slower by more than the band, the 2.6 KB it saves
+  against the cycles it costs is a trade for the owner, reported, not decided here.
+- **The tails ship if exact and faster than what they replace by more than the ~1% band**:
+  at 188 wide against the edge's aligned rows off (the median's were already on there), at
+  94 wide against both off. At 752 wide, whose rows never reach the tail code, the re-taken
+  `bincv_m7_sensor` must time within the ~1% band of its previous log (the stream, sixteen
+  rows a push, 2,376,697), or the change to the loop's last word cost the common case.
+- Reported as facts: the stage against the 752×480 stream it replaces, against the
+  376×240 stream alone (what a sensor that bins in its own pixel array leaves to do), the
+  milliseconds at 480 MHz, flash and stack.
+
+### What it measured
+
+Every launch of a sitting returned the same cycle count to within 0.1%
+([AREAHALF log](../../docs/reports/logs/m7-areahalf-cortex-m7-launches.log),
+[SENSOR log](../../docs/reports/logs/m7-sensor-cortex-m7-launches.log)). Every comparison in
+the rule's first item: 0 differences. The figures below are from one image, whose
+settings outside each comparison are the library's defaults: the tree-form DSP box, and the
+median's and edge's aligned rows on, the edge's partial-chunk rows from 188 wide.
+
+**The box.** Cycles for one 752×480 frame, median of 5:
+
+| arm | cycles | |
+|---|---|---|
+| scalar body | 919,713 | |
+| 32-bit SWAR | 604,031 | 1.52× the scalar body |
+| DSP, chained | 538,866 | 1.12× SWAR |
+| **DSP, tree (the default)** | **528,146** | 1.14× SWAR |
+
+SWAR passes its rule, so it stays the default where the DSP extension is absent. The third
+DSP form, half the outputs by SWAR, was slower than both others alone and inside the stage,
+and is not in the library.
+
+| the fused stage, 752×480 in, 376×240 bits out | cycles |
+|---|---|
+| **DSP box, tree (the default)** | **1,129,099** |
+| DSP box, chained | 1,098,233 |
+| SWAR box | 1,207,198 |
+| scalar box | 1,522,149 |
+| DSP box tree, aligned median and edge rows off | 1,467,335 |
+
+**Which DSP form is faster is not settled by these images.** The two forms' code is the same
+in every image this section was timed on, and their order turns over with the image around
+them. Inside the fused stage, earlier images timed the tree form 4.8% and 6.3% faster
+(1,157,212 against 1,234,761 in the latter); this one times it 2.8% slower. Alone over a
+frame, an earlier image timed the chained form at 491,944 and the tree at 528,323; this one
+times them at 538,866 and 528,146. Each form moves by up to 9.5% between images while its
+own instructions do not, which is more than the gap between the forms in any of them and
+far more than the rule's ~1% band. The rule as written, read on this image alone, would keep
+the chained form; on the earlier ones it chose the tree. The tree form stays the default,
+and the choice is listed for the owner rather than flipped on a difference inside what
+layout moves.
+
+**The fused stream against the staged form: passes.** Staged with the same tree box,
+1,224,709 cycles, so the fused stream takes 7.8% fewer and holds 1,880 bytes against 4,512.
+The staged form with the chained box (1,222,450) is no faster.
+
+**The stage against what it replaces**, in the same image:
+
+| | cycles | ms at 480 MHz |
+|---|---|---|
+| `MedianEdgeStream` at 752×480, the full-size stage | 2,495,447 | 5.20 |
+| **the fused half-size stage** | **1,129,099** | **2.35** |
+| `MedianEdgeStream` at 376×240 over a boxed frame, no box | 672,925 | 1.40 |
+
+The half-size stage costs 0.45 of the full-size one. Against a sensor that bins in its own
+pixel array, which leaves only the 376×240 stream to do, it costs 1.68×: the box adds
+456,174 cycles a frame, 0.95 ms. Stack: 1,196 bytes for the whole AREAHALF command. The
+flash the stage adds was not isolated in this image; the edge row's partial-chunk
+instantiation is 2,266 bytes of it.
+
+**The tails: the edge's passes at 188 and fails at 94, so it runs from 188.**
+
+| stream | defaults | edge's partial chunk at every width | edge's aligned rows off | all aligned rows off | |
+|---|---|---|---|---|---|
+| 188×120 | **226,266** | (the default) | 266,652 | 306,903 | the edge tail 1.17× |
+| 184×120 (a multiple of 8, for scale) | 198,190 | | | | |
+| 94×60 | 104,578 | 105,589 | (the same arms as all off) | 102,449 | the edge tail **0.97×** against all off |
+
+At 94 the partial-chunk row is 3% slower than the unaligned arm, so it is off there by
+default (`impl::kEdgeAlignedTailMinWidth`, 188, the width it was measured faster at; widths
+between 94 and 188 are unmeasured and take the unaligned arm). The gate's own check does
+not read the ~1.00× it should: at 94 wide the defaults, which run the same arms as all
+aligned rows off, time 0.97× against them, 2,129 cycles a frame. So a 3% difference at this
+width is not resolved by this image either, and the 94-wide default rests on the rule as
+written rather than on a margin the measurement can see. The median's partial word was
+given the same treatment, cost the 94-wide stage 4.8% in an earlier image (105,372 against
+100,514 cycles), and was taken out: its aligned rows still need a multiple of 4.
+
+**The 752-wide stream: within the band.** The tail code is compiled into a separate
+instantiation of the aligned edge row (`kPartial`), so a row of whole chunks runs the body it
+had: on the tracker's image the library changes here leave every function's instructions
+identical except the edge row's dispatch, which tests one more condition on the
+partial-chunk path only. `bincv_m7_sensor`'s sixteen-row stream times **2,360,486** against
+2,376,697 before the tails, 0.7% faster, and its aligned median and edge rows are within
+0.4% of their figures then (879,342 and 1,394,132; section 4 has the rest).

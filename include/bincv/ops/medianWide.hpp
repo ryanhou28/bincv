@@ -49,19 +49,25 @@
 
 #include "../core/error.hpp"
 
+#include "../impl/dsp.hpp"
+
+// BINCV_DSP_EMULATED first: a test build that asks for the DSP arm on a host gets
+// it there instead of the host's own vector arm (impl/dsp.hpp).
 // !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
 // other x86 arm's gate (impl/binMat_impl.hpp has the full note).
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
+#if defined(BINCV_DSP_EMULATED)
+#define BINCV_MEDIAN_DSP 1
+#include <cstring>
+#elif (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
 #define BINCV_MEDIAN_AVX2 1
 #include <immintrin.h>
 #elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
 #define BINCV_MEDIAN_NEON 1
 #include <arm_neon.h>
-#elif defined(__ARM_FEATURE_SIMD32) && !defined(__CUDACC__)
+#elif defined(BINCV_DSP_NATIVE)
 // The ARMv7E-M / ARMv8-M DSP extension: four byte lanes in a general register, which
 // on a core with no vector unit is the widest arithmetic there is.
 #define BINCV_MEDIAN_DSP 1
-#include <arm_acle.h>
 #include <cstring>
 #endif
 
@@ -143,24 +149,102 @@ inline bool& medianSimdEnabled() {
 
 inline bool hasMedianSimd() { return medianSimdEnabled(); }
 
+/// @brief Four medians of three: `max(min(a, b), min(max(a, b), c))`, seven DSP
+/// instructions sharing three compares. **INTERNAL.**
+inline uint32_t med3Word(uint32_t a, uint32_t b, uint32_t c) {
+    (void)dsp::usub8(a, b);  // GE[i]: a_i >= b_i
+    const uint32_t lo = dsp::sel(b, a);
+    const uint32_t hi = dsp::sel(a, b);
+    (void)dsp::usub8(hi, c);
+    const uint32_t m = dsp::sel(c, hi);
+    (void)dsp::usub8(lo, m);
+    return dsp::sel(lo, m);
+}
+
 /// @brief Sixteen medians of three, four byte lanes at a time. `usub8` leaves each
 /// lane's `a >= b` in its GE flag and `sel` picks by it, so a byte min or max is two
 /// instructions; the median is three of them sharing one compare.
 inline void med3Store(const uint8_t* a, const uint8_t* b, const uint8_t* c, uint8_t* out) {
     for (size_t o = 0; o < 16; o += 4) {
-        uint32_t va, vb, vc;
-        std::memcpy(&va, a + o, 4);
-        std::memcpy(&vb, b + o, 4);
-        std::memcpy(&vc, c + o, 4);
-        (void)__usub8(va, vb);  // GE[i]: a_i >= b_i
-        const uint32_t lo = __sel(vb, va);
-        const uint32_t hi = __sel(va, vb);
-        (void)__usub8(hi, vc);  // GE[i]: hi_i >= c_i
-        const uint32_t m = __sel(vc, hi);
-        (void)__usub8(lo, m);   // GE[i]: lo_i >= m_i
-        const uint32_t med = __sel(lo, m);
+        const uint32_t med =
+            med3Word(dsp::loadWord(a + o), dsp::loadWord(b + o), dsp::loadWord(c + o));
         std::memcpy(out + o, &med, 4);
     }
+}
+
+/// @brief Force the unaligned arm on rows the aligned one could serve, so the board
+/// can time the two in one image. **INTERNAL.**
+inline bool& medianAlignedRowEnabled() {
+    static bool on = true;
+    return on;
+}
+
+// ==================================================================
+// ON ALIGNED ROWS, THE RIGHT-HAND SAMPLE IS SHIFTED, NOT LOADED.
+//
+// The sixteen-pixel arm above reads the sample one column right with a load one
+// byte off alignment, which on this core takes 3 cycles where an aligned one issues
+// two to a cycle. When the rows are 4-byte aligned and a whole number of words, the
+// word one byte on is funnel-shifted out of the row's own aligned words instead,
+// `(s >> 8) | (n << 24)`. The word after the row's last is taken as zero, which IS
+// the border: the last column's right-hand sample is outside the row and reads as
+// zero. So is a missing row, so the arm covers every column of every row, the
+// border included, and nothing is left to the scalar body.
+
+/// @brief Whether `pattern` is the shape the aligned arm serves: two samples in
+/// column 0 and one in column +1 of the same row as one of them. **INTERNAL.**
+/// @param a,b The two column-0 samples; `b` shares its row with `r`, the column-+1 one.
+template <size_t K>
+inline bool medianAlignedShape(const MedianPattern<K>& pattern, size_t& a, size_t& b,
+                               size_t& r) {
+    if constexpr (K != 3) {
+        (void)pattern; (void)a; (void)b; (void)r;
+        return false;
+    } else {
+        r = K;
+        for (size_t k = 0; k < K; ++k) {
+            if (pattern.offset[k].dx == 1) r = k;
+        }
+        if (r == K) return false;
+        const size_t o0 = r == 0 ? 1 : 0, o1 = r == 2 ? 1 : 2;
+        if (pattern.offset[o0].dx != 0 || pattern.offset[o1].dx != 0) return false;
+        if (pattern.offset[o1].dy == pattern.offset[r].dy) {
+            a = o0;
+            b = o1;
+        } else if (pattern.offset[o0].dy == pattern.offset[r].dy) {
+            a = o1;
+            b = o0;
+        } else {
+            return false;
+        }
+        return true;
+    }
+}
+
+/// @brief One row of medians from aligned rows, sixteen pixels a step. **INTERNAL.**
+/// @param a The row of the second column-0 sample, or null (reads as zero).
+/// @param b The row holding both the column-0 and the column-+1 sample.
+/// @pre `b` and `out` 4-byte aligned, `a` too when not null; `width % 4 == 0`.
+template <bool kZeroA>
+inline void medianRowAlignedL(const uint8_t* __restrict a, const uint8_t* __restrict b,
+                              size_t width, uint8_t* __restrict out) {
+    const size_t words = width / 4;
+    uint32_t s = dsp::loadWord(b);
+    size_t i = 0;
+    const auto word = [&](size_t j, uint32_t n) {
+        const uint32_t va = kZeroA ? 0u : dsp::loadWord(a + 4 * j);
+        const uint32_t m = med3Word(va, s, (s >> 8) | (n << 24));
+        std::memcpy(out + 4 * j, &m, 4);
+        s = n;
+    };
+    for (; i + 4 < words; i += 4) {
+        word(i, dsp::loadWord(b + 4 * i + 4));
+        word(i + 1, dsp::loadWord(b + 4 * i + 8));
+        word(i + 2, dsp::loadWord(b + 4 * i + 12));
+        word(i + 3, dsp::loadWord(b + 4 * i + 16));
+    }
+    for (; i + 1 < words; ++i) word(i, dsp::loadWord(b + 4 * i + 4));
+    word(i, 0u);
 }
 #endif
 
@@ -223,6 +307,26 @@ inline SrcT medianOf(SrcT (&v)[K]) {
 template <size_t K, typename SrcT>
 inline void medianRow(const SrcT* const (&rows)[K], size_t width, SrcT* out,
                       const MedianPattern<K>& pattern) {
+#if defined(BINCV_MEDIAN_DSP)
+    if constexpr (K == 3 && sizeof(SrcT) == 1) {
+        size_t ka = 0, kb = 0, kr = 0;
+        if (hasMedianSimd() && medianAlignedRowEnabled() && width % 4 == 0 && width > 0 &&
+            medianAlignedShape(pattern, ka, kb, kr) && rows[kb] != nullptr &&
+            rows[kr] == rows[kb] &&
+            ((reinterpret_cast<uintptr_t>(rows[ka]) | reinterpret_cast<uintptr_t>(rows[kb]) |
+              reinterpret_cast<uintptr_t>(out)) & 3u) == 0) {
+            const uint8_t* ra = reinterpret_cast<const uint8_t*>(rows[ka]);
+            const uint8_t* rb = reinterpret_cast<const uint8_t*>(rows[kb]);
+            uint8_t* o = reinterpret_cast<uint8_t*>(out);
+            if (ra == nullptr) {
+                medianRowAlignedL<true>(nullptr, rb, width, o);
+            } else {
+                medianRowAlignedL<false>(ra, rb, width, o);
+            }
+            return;
+        }
+    }
+#endif
     size_t lo = 0, hi = 0;
     medianInterior(pattern, width, lo, hi);
     bool allRows = true;
