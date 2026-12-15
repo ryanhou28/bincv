@@ -287,15 +287,18 @@
 #   Fixed's points (section 11).
 #
 # 19. Block matching from a guess (M7 README section 12) added
-# BlockMatchParams::useInitialFlow and an overload with a per-point cost to
-# ops/blockMatch.hpp, and a refusal of useInitialFlow to the CUDA launcher
-# (backends/cuda/src/sparseMatch.cu). Off, the operation is bit-identical (576,000
-# point results against the kernel before it). What is known of each newly stale log:
+# BlockMatchParams::useInitialFlow (with the LK tracker's loss rule 3 on a seeded
+# point's answer) and an overload with a per-point cost to ops/blockMatch.hpp, and a
+# refusal of useInitialFlow to the CUDA launcher (backends/cuda/src/sparseMatch.cu).
+# Off, the operation is bit-identical: 576,000 point results against the kernel before
+# it, and test_blockmatch pins a digest from that kernel. What is known of each newly
+# stale log:
 # - m7-stereo, m7-subpix: they include blockMatch.hpp for the sub-pixel parabola and
 #   call nothing changed. Both images built before and after from trees at paths of
 #   the same length: bincv_m7_stereo.bin byte-identical, bincv_m7_subpix.bin differing
-#   in 3 bytes, all inside an assertion's __FILE__ string. The figures are true of
-#   this code.
+#   in 3 bytes, all inside an assertion's __FILE__ string; the loss rule and the
+#   guess's rounding (std::llround) left both byte-identical again. The figures are
+#   true of this code.
 # - cuda_sparse, cuda_role, cuda_role_lk: no kernel changed; the block-match launcher
 #   gained one compare and return before any launch, which the timed device rows never
 #   reach and the wall-clock rows pay once a call. Not re-taken on a loaded host; owed

@@ -1787,13 +1787,17 @@ width from 8 below the library's cut-off to 7 above it.
 fraction of the window's pixels that differ at the integer minimum). The use it was written
 for is a VIO frontend on a slow camera finding a track again near where its motion
 prediction puts it, after the LK tracker lost it or RANSAC rejected it: a search of a few
-pixels around the prediction on level 0, gated on the cost. Off, the operation is what it
-was: 576,000 point results (four word types, 96 parameter sets, five scenes) are
-bit-identical to the kernel before the change, and `test_blockmatch` holds the four call
-forms to one another.
+pixels around the prediction on level 0, gated on the cost. A seeded point whose answer's
+window origin leaves the frame (outside `[-win, width) × [-win, height)`, the LK tracker's
+loss rule 3) is lost, since a guess removes the bound the search's reach otherwise puts on
+the answer. Off, the operation is what it was: 576,000 point results (four word types, 96
+parameter sets, five scenes) were bit-identical to the kernel before the change, and
+`test_blockmatch` holds every word type to a digest of 6,480 point results taken from
+that kernel.
 
 **Terms.** *Level 0* is the full-resolution frame; the seeded arms search it alone, so a
-point costs `(2R+1)² + 4` window scores (the four are the sub-pixel fit). *A point's cost* is
+point costs `(2R+1)² + 5` window scores (the five are the sub-pixel fit: the four
+neighbours of the integer minimum and the minimum again). *A point's cost* is
 the call's cycles over the scene's 170 points. The scene (`benchmark/blockmatch_scene.hpp`)
 is a random 752×480 frame, one pixel in eight set, and the same frame shifted by (5, −3);
 each arm's guess is 2 px right and 1 px up of the truth. A window score's cost depends on
@@ -1816,33 +1820,42 @@ times what an edge frame would.
 ### Results
 
 `docs/reports/logs/m7-blockmatch-cortex-m7-launches.log`: three launches of
-`bincv_m7_blockmatch` (`BLOCKMATCH STACK`) on the NUCLEO-H753ZI at 480 MHz, binCV 988e545.
-Every launch printed the same cycles to the cycle, so the table is any one of them.
+`bincv_m7_blockmatch` (`BLOCKMATCH STACK`) on the NUCLEO-H753ZI at 480 MHz. Every launch
+printed the same cycles to the cycle, so the table is any one of them. The `at-prev` arm is
+seeded with a guess equal to the previous position: it scores exactly the unseeded arm's
+windows, so the two differ only by the seeding's own work. It was added after a first
+sitting failed rule 3, to find out why.
 
 | arm | radius | window | exact | cycles a point | µs a point at 480 MHz |
 |---|---|---|---|---|---|
-| seeded | 2 | 15 | 170 | 53,250 | 110.9 |
-| seeded | 4 | 15 | 170 | 144,360 | 300.8 |
-| seeded | 6 | 15 | 170 | 287,462 | 598.9 |
-| seeded | 8 | 15 | 170 | 479,723 | 999.4 |
-| seeded | 2 | 31 | 170 | 137,308 | 286.1 |
-| seeded | 4 | 31 | 170 | 377,913 | 787.3 |
-| seeded | 6 | 31 | 170 | 755,921 | 1,574.8 |
-| seeded | 8 | 31 | 170 | 1,262,056 | 2,629.3 |
-| unseeded | 4 | 31 | 0 | 372,747 | 776.6 |
+| seeded | 2 | 15 | 170 | 50,334 | 104.9 |
+| seeded | 4 | 15 | 170 | 134,858 | 281.0 |
+| seeded | 6 | 15 | 170 | 267,616 | 557.5 |
+| seeded | 8 | 15 | 170 | 446,664 | 930.5 |
+| seeded | 2 | 31 | 170 | 131,179 | 273.3 |
+| seeded | 4 | 31 | 170 | 358,058 | 746.0 |
+| seeded | 6 | 31 | 170 | 714,505 | 1,488.6 |
+| seeded | 8 | 31 | 170 | 1,193,968 | 2,487.4 |
+| at-prev | 4 | 31 | 0 | 354,660 | 738.9 |
+| unseeded | 4 | 31 | 0 | 354,497 | 738.5 |
 
-1. **Exact: passes.** Every seeded arm `exact=170`, the unseeded arm none, and the digest is
-   `7246ba8b` on the board and from `m7_reference blockmatch` on the host. Stack: 936 bytes.
-2. **Cost, descriptive.** A point is `(2R+1)² + 5` window scores (the Terms above say 4; the
-   sub-pixel fit scores the minimum once more), at 1,640 to 1,840 cycles a score at window 15
-   and 4,310 to 4,740 at window 31, the larger radii cheaper a score. At radius 4 and window 15
-   that is 0.30 ms a point: ten points a frame are 3 ms.
-3. **The guess costs nothing: fails.** The seeded arm at radius 4, window 31 costs 377,913
-   cycles a point against the unseeded arm's 372,747: +1.39%, outside the 1% band. Both score
-   86 windows, and the rule assumed only where they start differs. Where they start is what
-   differs: the seeded search's offsets are 3 to 11 px right of the previous position and the
-   unseeded one's −4 to 4, so their windows meet the word grid at different bit offsets, and
-   the Terms above already say a window score's cost depends on that. The guess's own work
-   (one subtraction and one rounding a point) is a few dozen cycles of the 5,166. The rule is
-   reported as failed; a rule that compared the two at the same offsets would have been the
-   right one to write.
+1. **Exact: passes.** Every seeded arm `exact=170`, the `at-prev` and unseeded arms none,
+   and the digest is `ed578271` on the board and from `m7_reference blockmatch` on the host.
+   Stack: 944 bytes.
+2. **Cost, descriptive.** At 1,520 to 1,680 cycles a window score at window 15 and 4,060 to
+   4,370 at window 31, the larger radii cheaper a score. At radius 4 and window 15 that is
+   0.28 ms a point: ten points a frame are 2.8 ms. These figures move with code layout by
+   about 5%: the image before the loss rule and the guess's rounding timed every arm 4.9% to
+   6.6% slower (radius 4, window 15: 144,360 cycles a point), in the first sitting and again,
+   within 0.002%, in a second one beside this image, which timed as the table. The window
+   score's function is instruction-identical in the two images; what moved is the address of
+   libgcc's `__popcountsi2`, which it calls once a word.
+3. **The guess costs nothing: fails, narrowly, for a reason other than the guess.** The
+   seeded arm at radius 4, window 31 costs 358,058 cycles a point against the unseeded arm's
+   354,497: +1.00%, at the edge of the 1% band (the first sitting's layout gave +1.39%). The
+   `at-prev` arm costs 354,660: +0.05% over the unseeded arm, which is the seeding's own
+   work (one subtraction, one rounding and the loss rule's test a point). The other 0.96% is
+   where the windows fall: the seeded search's offsets are 3 to 11 px right of the previous
+   position and the unseeded one's −4 to 4, so their windows meet the word grid at different
+   bit offsets, which the Terms above say a window score's cost depends on. The rule is
+   reported as failed; comparing at the same offsets, as `at-prev` does, was the right rule.
