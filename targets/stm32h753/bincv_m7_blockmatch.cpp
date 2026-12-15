@@ -10,8 +10,9 @@
 ///                   a point, median of 5
 ///
 /// The arms (`bmscene::kArms`): windows 15 and 31 at radius 2, 4, 6 and 8, sub-pixel on
-/// (four extra window scores a point); and one unseeded call on level 0 at radius 4,
-/// window 31, to show the guess itself costs nothing. `m7_reference blockmatch` prints the
+/// (five extra window scores a point); and at radius 4, window 31, one call seeded with
+/// a guess equal to the previous position and one unseeded, which search the same
+/// windows, to price the seeding alone. `m7_reference blockmatch` prints the
 /// same digest from a host build. Memory: both frames in the AXI SRAM, nothing allocated.
 
 #include <cstddef>
@@ -51,10 +52,10 @@ void cmdBlockMatch(const char*) {
         p.winWidth = a.win;
         p.winHeight = a.win;
         p.subPixel = true;
-        p.useInitialFlow = a.seeded;
+        p.useInitialFlow = a.start != Start::Unseeded;
         uint32_t cycles[kRepeats];
         for (size_t k = 0; k < kRepeats; ++k) {
-            guess(g_pts, g_out, n);
+            guess(g_pts, g_out, n, a.start);
             const uint32_t t0 = boardCycles();
             bincv::calcOpticalFlowBlockMatch<uint32_t>(&level, 1, g_pts, g_out, g_status, g_err,
                                                        n, p);
@@ -67,7 +68,9 @@ void cmdBlockMatch(const char*) {
         digest = fnv1a(digest, g_err, n * sizeof(float));
         digest = fnv1a(digest, g_status, n);
         const uint32_t c = m7::medianOf(cycles, kRepeats);
-        boardPuts(a.seeded ? "  seeded   R=" : "  unseeded R=");
+        boardPuts("  ");
+        boardPuts(startName(a.start));
+        boardPuts("R=");
         boardPutU32(static_cast<uint32_t>(a.radius));
         boardPuts(" win=");
         boardPutU32(static_cast<uint32_t>(a.win));

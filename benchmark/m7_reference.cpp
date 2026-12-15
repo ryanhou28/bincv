@@ -158,15 +158,14 @@ int blockmatch() {
         p.winWidth = a.win;
         p.winHeight = a.win;
         p.subPixel = true;
-        p.useInitialFlow = a.seeded;
-        guess(pts.data(), out.data(), n);
+        p.useInitialFlow = a.start != Start::Unseeded;
+        guess(pts.data(), out.data(), n, a.start);
         bincv::calcOpticalFlowBlockMatch<uint32_t>(&level, 1, pts.data(), out.data(),
                                                    status.data(), err.data(), n, p);
         size_t exact = 0;
         for (size_t i = 0; i < n; ++i)
             exact += status[i] == 1 && err[i] == 0.0f && found(pts[i], out[i]);
-        std::printf("  %s R=%d win=%d exact=%zu\n", a.seeded ? "seeded  " : "unseeded", a.radius,
-                    a.win, exact);
+        std::printf("  %sR=%d win=%d exact=%zu\n", startName(a.start), a.radius, a.win, exact);
         digest = fnv1a(digest, out.data(), n * sizeof(bincv::Point2f));
         digest = fnv1a(digest, err.data(), n * sizeof(float));
         digest = fnv1a(digest, status.data(), n);

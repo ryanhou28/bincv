@@ -62,24 +62,40 @@ inline size_t build(uint32_t* prevWords, uint32_t* nextWords, bincv::Point2f* pt
     return n;
 }
 
-/// The arms the board times: windows 15 and 31 at radius 2, 4, 6 and 8, seeded from a
-/// guess (kGuessX, kGuessY) from the truth, and one unseeded at radius 4, window 31.
+/// Where an arm's search starts: seeded from a guess (kGuessX, kGuessY) from the truth;
+/// seeded from a guess equal to the previous position, which searches the same windows
+/// as the unseeded arm and so prices the seeding alone; or unseeded.
+enum class Start { Guess, GuessAtPrev, Unseeded };
+
+/// The arms the board times: windows 15 and 31 at radius 2, 4, 6 and 8 from the guess,
+/// and at radius 4, window 31, seeded at the previous position and unseeded.
 struct Arm {
     int radius;
     int win;
-    bool seeded;
+    Start start;
 };
-constexpr Arm kArms[] = {{2, 15, true}, {4, 15, true}, {6, 15, true}, {8, 15, true},
-                         {2, 31, true}, {4, 31, true}, {6, 31, true}, {8, 31, true},
-                         {4, 31, false}};
+constexpr Arm kArms[] = {{2, 15, Start::Guess},       {4, 15, Start::Guess},
+                         {6, 15, Start::Guess},       {8, 15, Start::Guess},
+                         {2, 31, Start::Guess},       {4, 31, Start::Guess},
+                         {6, 31, Start::Guess},       {8, 31, Start::Guess},
+                         {4, 31, Start::GuessAtPrev}, {4, 31, Start::Unseeded}};
 constexpr int kGuessX = 2;
 constexpr int kGuessY = -1;
 
-/// The guess every arm starts from (an unseeded arm ignores it and writes over it).
-inline void guess(const bincv::Point2f* pts, bincv::Point2f* out, size_t n) {
+/// What `nextPts` holds before an arm's call (an unseeded arm ignores it and writes over
+/// it).
+inline void guess(const bincv::Point2f* pts, bincv::Point2f* out, size_t n, Start start) {
     for (size_t i = 0; i < n; ++i)
-        out[i] = bincv::Point2f{pts[i].x + static_cast<float>(kShiftX + kGuessX),
-                                pts[i].y + static_cast<float>(kShiftY + kGuessY)};
+        out[i] = start == Start::GuessAtPrev
+                     ? pts[i]
+                     : bincv::Point2f{pts[i].x + static_cast<float>(kShiftX + kGuessX),
+                                      pts[i].y + static_cast<float>(kShiftY + kGuessY)};
+}
+
+/// The arm's name as the board and the host print it.
+inline const char* startName(Start start) {
+    return start == Start::Guess ? "seeded   " : start == Start::GuessAtPrev ? "at-prev  "
+                                                                             : "unseeded ";
 }
 
 /// Whether `out` is the true match of `pt`: within half a pixel of the shift on each axis
