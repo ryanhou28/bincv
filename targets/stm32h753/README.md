@@ -1919,8 +1919,9 @@ word with no compute (the *read floor*), warm and polluted variants, and each pl
 
 ### What it measured
 
-**Summary.** The best form reaches **2,367,737 cycles a camera a frame (4.93 ms)**:
-the median by hand-written assembly with the stream's scratch in DTCM. That is 3.3× the
+**Summary.** The best form reaches **2,367,737 cycles a camera a frame (4.93 ms)**
+(2,374,706 on the code as merged): the median by hand-written assembly with the stream's
+scratch in DTCM. That is 3.3× the
 720,000 asked, so by rule 5 the result is partial. No default changed. The one form faster
 than the C arms is assembly, which rule 4 keeps opt-in, and the C forms tried (the median's
 difference form, an edge loop by hand) were slower and are dropped. The stage is bound by
@@ -1940,6 +1941,18 @@ code with the dropped forms taken out). The forms that were dropped were timed i
 on the code that still held them (in PR #PRNUM's history); their figures are quoted from that
 sitting and have no log.
 
+**On the code as merged.** Section 15's forms and their switches were removed from the edge
+row after these figures, and section 16's `pushPairs` became `push`'s body. `BAND` was
+re-taken on that code ([log](../../docs/reports/logs/m7-sensorband-merged-cortex-m7-launches.log),
+three launches): every form 0 words differ; the C arms' stream 2,545,711 cycles (+0.5% on the
+2,533,746 below) and 2,503,602 with DTCM scratch; the median by assembly 2,418,041 (−5.0% on
+the C arms, as below) and 2,374,706 with DTCM scratch. One figure moved past the band: the
+assembly's medians alone take 821,692 cycles cold, −11.8% on the C arms' 931,886 rather than
+the −14.1% below. The assembly's closing steps were reordered in review to match
+`med3WordDiff` step for step, but that is not the cause: in one sitting, images differing only
+in those steps took 821,834 and 824,514. These runs do not say what else moved it. The tables
+below are the first log's figures.
+
 **Rule 1, exactness.** Every form, at every placement, computed the portable arms' bits over
 both whole frames (0 words differ), in every sitting and in every launch of the log.
 `SENSOR` matches at 0 differences on the head's `bincv_m7_sensor`
@@ -1948,7 +1961,11 @@ stay with their own log), whose code is byte-identical to the base's: the median
 compiled only where `BINCV_SENSOR_ASM` is defined, and only this bench defines it. The host suites, the DSP emulation suite
 included, and `verify_cortex_m.sh` are green. The host cannot run the assembly. Its
 arithmetic, step for step, is `med3WordDiff`, which the host tests for every triple of byte
-values; the loop itself is checked only on this board.
+values; the loop itself is checked only on this board. On the merged code, whose `push` is
+`pushPairs`, `SENSOR` again matches at 0 differences
+([log](../../docs/reports/logs/m7-sensor-merged-cortex-m7-launches.log)): its median and edge
+rows time within 0.02% of section 4's, and its sixteen-row stream 2,384,268 cycles against
+section 4's 2,360,486 (+1.0%).
 
 **1. The profile.** The default C arms (the DSP arms, the median's `sel` form):
 
@@ -2137,8 +2154,17 @@ One sitting, 3 launches, every row within 0.1% between launches
 of its own, `bincv_m7_sensorbin3`: the same source as `bincv_m7_sensorband` with
 `BINCV_M7_BIN3` defined, so that section 13's image stays byte-identical to the one its figures
 were taken on. The host
-([log](../../docs/reports/logs/sensor_bin-x86_64-launches.log)) is the x86-64 desktop, 5
-launches pinned to one core.
+([log](../../docs/reports/logs/sensor_bin-x86_64-launches.log), re-taken on the code as
+merged) is the x86-64 desktop, 5 launches pinned to one core.
+
+**On the code as merged** (section 15's forms removed, section 16's `pushPairs` in;
+[log](../../docs/reports/logs/m7-bin3-merged-cortex-m7-launches.log), three launches), both
+forms' three stages again give 0 words differ, and the stages moved past the band: with the
+C arms, staged, AXI, 2,810,268 / 1,345,800 / 693,958 cycles, all three 4,850,026 (−2.5% on
+the 4,976,378 below), the dearest band 167,796. The binning row with the DSP arm takes
+788,323 (+2.9%) and the box 565,425 (−7.3%), though neither row's code changed; the
+command's stack is 1,596 bytes. The board figures below are the first log's, taken with the
+bit-7 forms' switches in the edge row; section 16 has the merged figures for line pairs.
 
 **1. Exact: passes.** `verify.sh` green in all four configurations, `verify_cortex_m.sh`
 green, and on the board both forms' three stages over a whole frame equal the portable arms'
@@ -2153,14 +2179,18 @@ green, and on the board both forms' three stages over a whole frame equal the po
 | the box (`resizeAreaHalf`) | 621,631 (2,590 a row) | 609,909 (2,541 a row) | |
 
 With its DSP arm the sensor's rule costs 1.26× the box a row (the portable arm, 3.39×). On
-the host the AVX2 arm takes 12.1 µs a frame against the scalar body's 99.9 µs (8.3×, the
-launches' scatter 5%), so it is the host's default; the box takes 6.7 µs.
+the host the AVX2 arm takes 12.0 µs a frame against the scalar body's 98.7 µs (8.2×, the
+launches' scatter 2%), so it is the host's default; the box takes 6.7 µs.
 
 **3. Memory: passes.** The binning stream's scratch is 1,880 bytes (5 rows of 376, a
 `static_assert` in the image), the box stream's; a push allocates nothing; `sensorBinRow`
 holds no state. The whole command's stack: 1,580 bytes. On the host the fused stream takes
-29.6 µs a frame against 28.4 µs for the frame binned and then streamed, which holds 91,744
-bytes besides its output against the fused stream's 1,880.
+28.6 µs a frame against 32.2 µs for the frame binned and then streamed, which holds 91,744
+bytes besides its output against the fused stream's 1,880. (Before section 16's `pushPairs`
+they took 29.6 and 28.4 µs. In a scratch A/B of the two `push` bodies, `MedianEdgeStream`
+alone took 2.5% more with `pushPairs`, 16.3 µs against 15.9; the rest of the move is where
+the code landed, since the box stream, whose code is the same in both, moved 6% in the same
+A/B.)
 
 **4. Reported.** Cycles a frame by stage, 30 cold bands, median of 5 frames:
 
@@ -2190,7 +2220,7 @@ bytes besides its output against the fused stream's 1,880.
   DTCM against AXI scratch: 2.0% fewer with the C arms, 2.2% with the median assembly.
 
 **5. The role comparison: passes.** The DSP arm against the portable arm, a caller's scalar
-loop: 2.75× faster on the board, and AVX2 8.3× on the host.
+loop: 2.75× faster on the board, and AVX2 8.2× on the host.
 
 **What it means for the caller.** Three stages cost 1.8% less than two full ones, so a rig
 that bins its right camera on its sensor frees almost none of the band interrupt's time: the
@@ -2341,13 +2371,43 @@ Cycles a frame of `BIN3`, left at full size, left binned, right; and the dearest
 (The interleaved row is from section 15's run; the others from this one.) A push of line pairs
 takes the left camera's full-size stage from 3,051,338 to 2,678,878 cycles (−12%) with the arms
 unchanged; with the median assembly and DTCM scratch the three stages fall from 5,244,234 to
-4,728,653 cycles a frame (−9.8%), 9.85 ms at 480 MHz. That is the best form the library
-keeps.
+4,728,653 cycles a frame (−9.8%), 9.85 ms at 480 MHz.
+
+**On the code as merged** ([log](../../docs/reports/logs/m7-bin3-merged-cortex-m7-launches.log),
+three launches, the bit-7 forms and their switches gone), every form and order gives 0 words
+differ, and rule 2 still passes: `BAND`'s stream with the default arms takes 2,545,711 cycles,
++0.1% on section 15's 2,544,089 ([log](../../docs/reports/logs/m7-sensorband-merged-cortex-m7-launches.log)).
+`BIN3`, launch medians:
+
+| form, order, scratch | left full | left binned | right | all three | dearest band |
+|---|---:|---:|---:|---:|---:|
+| default arms, interleaved, AXI | 2,809,159 | 1,398,367 | 696,541 | 4,904,067 | 169,597 |
+| default arms, line pairs, DTCM | 2,511,255 | 1,306,172 | 677,154 | 4,494,581 | 156,329 |
+| median assembly, line pairs, DTCM | 2,371,311 | 1,300,317 | 657,063 | **4,328,691** | 150,577 |
+
+The median assembly with line pairs and DTCM scratch takes **4,328,691 cycles a frame (9.02
+ms)**, 8.5% under the 4,728,653 above: the best form the library keeps. Its left full-size
+stage now costs what `BAND`'s stream does (2,371,311 against 2,374,706 with DTCM scratch).
+
+Rule 2 judged `push`'s cost on `BAND` alone. Elsewhere it shows. Every other M7 image built
+from the merged code with `push`'s body as before `pushPairs` is byte-identical to the one built
+before this pull request, so these moves are `pushPairs`'s. `SENSOR`'s sixteen-row stream takes
+2,384,268 cycles against section 4's 2,360,486 (+1.0%;
+[log](../../docs/reports/logs/m7-sensor-merged-cortex-m7-launches.log)). `AREAHALF`'s rows
+that push to a `MedianEdgeStream` move from −1.4% to +5.4% on section 8's
+([log](../../docs/reports/logs/m7-areahalf-merged-cortex-m7-launches.log); the 376x240
+stream over a boxed frame +1.6%, the 184-wide stream +2.5%, the staged form with the chained
+box +5.4%), while the fused stream, which has its own push, stays within 0.15%. On the x86-64
+host a scratch A/B of the two bodies put `MedianEdgeStream` alone at +2.5% (section 14).
 
 The last row disagrees with section 15. There the bit-7 edge assembly was 8% slower than the
 default edge rows (`BAND`'s edge rows alone); here, under the median assembly, it makes the
 left camera's full-size stage 2.6% faster (2,582,481 against 2,650,688) and the two
 half-size stages 1.9% and 4.5% slower, so the three stages come out 0.2% faster (4,717,832
-against 4,728,653). These runs do not say why the full-size stage differs between the two
-benches. The three stages' 0.2% is inside the 1% band, and section 15's rule judges an edge
-form on `BAND`, where it lost, so the form was removed with the other two.
+against 4,728,653). The three stages' 0.2% is inside the 1% band, and section 15's rule
+judges an edge form on `BAND`, where it lost, so the form was removed with the other two. The
+merged code bears that out: with the forms gone, the default edge row under the median
+assembly takes the full-size stage to 2,371,311 cycles, 8.2% under the edge assembly's
+2,582,481 here. The forms' presence cost `BIN3`'s full-size stage about 12% (2,650,688
+against 2,371,311) while `BAND`'s stream did not move (2,544,089 against 2,545,711), and the
+edge assembly's path skipped part of that cost. These runs do not say which instructions.

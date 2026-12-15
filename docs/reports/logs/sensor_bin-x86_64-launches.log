@@ -1,106 +1,106 @@
 # launch sweep -- 5 separate processes of one benchmark
-# benchmark: /tmp/claude-1000/-home-ryan/63855b2f-e141-5e08-8493-b3a3d9c3c3f3/scratchpad/p7-binstereo/gate/build/benchmark/sensor_bin_benchmark 
+# benchmark: /tmp/claude-1000/-home-ryan/63855b2f-e141-5e08-8493-b3a3d9c3c3f3/scratchpad/prfix-d/gate/build/benchmark/sensor_bin_benchmark 
 # launches: 5
 # arch:     x86_64
 # host:     AMD Ryzen 5 5600X 6-Core Processor
 # kernel:   7.0.0-44-generic
 # compiler: g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
-# commit:   d016758 (dirty)
-# sources:  benchmark/measure_util.hpp=7b35f7a51f9b benchmark/sensor_bin_benchmark.cpp=c791e3b4f22b include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/dsp.hpp=73c287072c7d include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/ops/areaHalfMedianEdgeStream.hpp=648d1e583963 include/bincv/ops/edge.hpp=7dce9414f51a include/bincv/ops/medianEdgeStream.hpp=34f124ce2c98 include/bincv/ops/medianWide.hpp=cc1988d1b34b include/bincv/ops/resizeAreaHalf.hpp=5cca2efc4f8b include/bincv/ops/sensorBinHalf.hpp=a24fe6df8ac9
+# commit:   91bb327 (dirty)
+# sources:  benchmark/measure_util.hpp=7b35f7a51f9b benchmark/sensor_bin_benchmark.cpp=c791e3b4f22b include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/dsp.hpp=73c287072c7d include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/ops/areaHalfMedianEdgeStream.hpp=5e9c0b235a00 include/bincv/ops/edge.hpp=772d0375a926 include/bincv/ops/medianEdgeStream.hpp=356b603f230d include/bincv/ops/medianWide.hpp=7f7b3c3d44c1 include/bincv/ops/resizeAreaHalf.hpp=15ede860c681 include/bincv/ops/sensorBinHalf.hpp=a24fe6df8ac9
 # governor: powersave
 # pinning:  taskset -c 5
 # sleep between launches: 0s
-# date:     2026-12-13T06:51:43-08:00
-# loadavg at start: 3.03 4.26 5.06 3/1885 910761
+# date:     2026-12-15T01:11:44-08:00
+# loadavg at start: 0.66 0.76 1.25 1/2080 2316782
 # NO launch is discarded -- a cold start is part of what varies between
 # launches, and trimming it would trim the tail this sweep measures.
 
 ### run 1
 === sensorBinHalf and the sensor-binned half-size stage, 752x480 in ===
 
- sensorBinHalf, scalar body                                     98.6 us  spread 7%
- sensorBinHalf, the host's vector arm                           11.9 us  spread 4%
- resizeAreaHalf (the box), default arms                          6.5 us  spread 12%
-   vector arm compiled: yes
-   vector / scalar          0.12x (below 1 by more than the spread: vector faster)
-   sensor rule / box        1.83x
-
- sensor-binned stream, 16 rows a push                           29.6 us  spread 1%
- box stream, 16 rows a push                                     22.1 us  spread 4%
- sensorBinHalf frame, then MedianEdgeStream, 8 rows a push      28.1 us  spread 4%
-   held besides the output: sensor-binned stream 1880 B; box stream 1880 B; frame then stream 91744 B
-   sensor / box 1.34x, fused / frame then stream 1.05x
-
- sink 69444124752043
-### run 2
-=== sensorBinHalf and the sensor-binned half-size stage, 752x480 in ===
-
- sensorBinHalf, scalar body                                     99.0 us  spread 2%
- sensorBinHalf, the host's vector arm                           12.1 us  spread 0%
- resizeAreaHalf (the box), default arms                          6.7 us  spread 4%
-   vector arm compiled: yes
-   vector / scalar          0.12x (below 1 by more than the spread: vector faster)
-   sensor rule / box        1.82x
-
- sensor-binned stream, 16 rows a push                           29.5 us  spread 3%
- box stream, 16 rows a push                                     24.3 us  spread 14%
- sensorBinHalf frame, then MedianEdgeStream, 8 rows a push      28.4 us  spread 1%
-   held besides the output: sensor-binned stream 1880 B; box stream 1880 B; frame then stream 91744 B
-   sensor / box 1.22x, fused / frame then stream 1.04x
-
- sink 64866032605822
-### run 3
-=== sensorBinHalf and the sensor-binned half-size stage, 752x480 in ===
-
- sensorBinHalf, scalar body                                     99.9 us  spread 1%
- sensorBinHalf, the host's vector arm                           12.3 us  spread 4%
- resizeAreaHalf (the box), default arms                          6.8 us  spread 8%
-   vector arm compiled: yes
-   vector / scalar          0.12x (below 1 by more than the spread: vector faster)
-   sensor rule / box        1.82x
-
- sensor-binned stream, 16 rows a push                           30.0 us  spread 3%
- box stream, 16 rows a push                                     23.0 us  spread 1%
- sensorBinHalf frame, then MedianEdgeStream, 8 rows a push      28.5 us  spread 3%
-   held besides the output: sensor-binned stream 1880 B; box stream 1880 B; frame then stream 91744 B
-   sensor / box 1.31x, fused / frame then stream 1.05x
-
- sink 67221365633496
-### run 4
-=== sensorBinHalf and the sensor-binned half-size stage, 752x480 in ===
-
- sensorBinHalf, scalar body                                     99.9 us  spread 0%
- sensorBinHalf, the host's vector arm                           12.5 us  spread 1%
- resizeAreaHalf (the box), default arms                          7.0 us  spread 1%
+ sensorBinHalf, scalar body                                     98.3 us  spread 0%
+ sensorBinHalf, the host's vector arm                           11.9 us  spread 0%
+ resizeAreaHalf (the box), default arms                          6.7 us  spread 0%
    vector arm compiled: yes
    vector / scalar          0.12x (below 1 by more than the spread: vector faster)
    sensor rule / box        1.78x
 
- sensor-binned stream, 16 rows a push                           30.2 us  spread 1%
- box stream, 16 rows a push                                     22.7 us  spread 1%
- sensorBinHalf frame, then MedianEdgeStream, 8 rows a push      28.7 us  spread 1%
+ sensor-binned stream, 16 rows a push                           28.1 us  spread 1%
+ box stream, 16 rows a push                                     21.7 us  spread 1%
+ sensorBinHalf frame, then MedianEdgeStream, 8 rows a push      32.0 us  spread 20%
    held besides the output: sensor-binned stream 1880 B; box stream 1880 B; frame then stream 91744 B
-   sensor / box 1.33x, fused / frame then stream 1.05x
+   sensor / box 1.30x, fused / frame then stream 0.88x
 
- sink 67230735477942
+ sink 69744879685929
+### run 2
+=== sensorBinHalf and the sensor-binned half-size stage, 752x480 in ===
+
+ sensorBinHalf, scalar body                                     98.7 us  spread 0%
+ sensorBinHalf, the host's vector arm                           12.0 us  spread 0%
+ resizeAreaHalf (the box), default arms                          6.6 us  spread 1%
+   vector arm compiled: yes
+   vector / scalar          0.12x (below 1 by more than the spread: vector faster)
+   sensor rule / box        1.82x
+
+ sensor-binned stream, 16 rows a push                           28.5 us  spread 1%
+ box stream, 16 rows a push                                     21.9 us  spread 1%
+ sensorBinHalf frame, then MedianEdgeStream, 8 rows a push      32.2 us  spread 0%
+   held besides the output: sensor-binned stream 1880 B; box stream 1880 B; frame then stream 91744 B
+   sensor / box 1.30x, fused / frame then stream 0.88x
+
+ sink 68897255943194
+### run 3
+=== sensorBinHalf and the sensor-binned half-size stage, 752x480 in ===
+
+ sensorBinHalf, scalar body                                     99.3 us  spread 0%
+ sensorBinHalf, the host's vector arm                           12.1 us  spread 0%
+ resizeAreaHalf (the box), default arms                          6.8 us  spread 1%
+   vector arm compiled: yes
+   vector / scalar          0.12x (below 1 by more than the spread: vector faster)
+   sensor rule / box        1.77x
+
+ sensor-binned stream, 16 rows a push                           28.6 us  spread 2%
+ box stream, 16 rows a push                                     22.0 us  spread 1%
+ sensorBinHalf frame, then MedianEdgeStream, 8 rows a push      32.3 us  spread 0%
+   held besides the output: sensor-binned stream 1880 B; box stream 1880 B; frame then stream 91744 B
+   sensor / box 1.30x, fused / frame then stream 0.88x
+
+ sink 68898158338930
+### run 4
+=== sensorBinHalf and the sensor-binned half-size stage, 752x480 in ===
+
+ sensorBinHalf, scalar body                                     99.0 us  spread 0%
+ sensorBinHalf, the host's vector arm                           12.0 us  spread 0%
+ resizeAreaHalf (the box), default arms                          6.7 us  spread 0%
+   vector arm compiled: yes
+   vector / scalar          0.12x (below 1 by more than the spread: vector faster)
+   sensor rule / box        1.79x
+
+ sensor-binned stream, 16 rows a push                           28.6 us  spread 0%
+ box stream, 16 rows a push                                     22.1 us  spread 0%
+ sensorBinHalf frame, then MedianEdgeStream, 8 rows a push      32.2 us  spread 0%
+   held besides the output: sensor-binned stream 1880 B; box stream 1880 B; frame then stream 91744 B
+   sensor / box 1.29x, fused / frame then stream 0.89x
+
+ sink 68466155305875
 ### run 5
 === sensorBinHalf and the sensor-binned half-size stage, 752x480 in ===
 
- sensorBinHalf, scalar body                                    101.4 us  spread 1%
- sensorBinHalf, the host's vector arm                           12.1 us  spread 0%
- resizeAreaHalf (the box), default arms                          6.6 us  spread 4%
+ sensorBinHalf, scalar body                                     98.5 us  spread 0%
+ sensorBinHalf, the host's vector arm                           12.0 us  spread 0%
+ resizeAreaHalf (the box), default arms                          6.6 us  spread 1%
    vector arm compiled: yes
    vector / scalar          0.12x (below 1 by more than the spread: vector faster)
-   sensor rule / box        1.83x
+   sensor rule / box        1.82x
 
- sensor-binned stream, 16 rows a push                           29.2 us  spread 1%
- box stream, 16 rows a push                                     22.3 us  spread 1%
- sensorBinHalf frame, then MedianEdgeStream, 8 rows a push      28.2 us  spread 0%
+ sensor-binned stream, 16 rows a push                           31.0 us  spread 1%
+ box stream, 16 rows a push                                     21.8 us  spread 1%
+ sensorBinHalf frame, then MedianEdgeStream, 8 rows a push      32.0 us  spread 0%
    held besides the output: sensor-binned stream 1880 B; box stream 1880 B; frame then stream 91744 B
-   sensor / box 1.31x, fused / frame then stream 1.04x
+   sensor / box 1.42x, fused / frame then stream 0.97x
 
- sink 68661951877769
+ sink 68811332521324
 
-# loadavg at end: 3.41 4.28 5.06 3/1917 910926
-# date:     2026-12-13T06:51:56-08:00
+# loadavg at end: 0.88 0.80 1.26 1/2054 2316866
+# date:     2026-12-15T01:11:58-08:00
 # done
