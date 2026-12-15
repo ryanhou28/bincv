@@ -19,7 +19,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 - [`binMat.hpp`](#binMathpp) — 29 entries
 - [`quantMat.hpp`](#quantMathpp) — 30 entries
 - [`util.hpp`](#utilhpp) — 1 entries
-- [`ops/areaHalfMedianEdgeStream.hpp`](#opsareaHalfMedianEdgeStreamhpp) — 3 entries
+- [`ops/areaHalfMedianEdgeStream.hpp`](#opsareaHalfMedianEdgeStreamhpp) — 8 entries
 - [`ops/bitslice.hpp`](#opsbitslicehpp) — 5 entries
 - [`ops/blockMatch.hpp`](#opsblockMatchhpp) — 4 entries
 - [`ops/census.hpp`](#opscensushpp) — 5 entries
@@ -35,7 +35,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 - [`ops/fast.hpp`](#opsfasthpp) — 2 entries
 - [`ops/gridCorners.hpp`](#opsgridCornershpp) — 5 entries
 - [`ops/logic.hpp`](#opslogichpp) — 4 entries
-- [`ops/medianEdgeStream.hpp`](#opsmedianEdgeStreamhpp) — 5 entries
+- [`ops/medianEdgeStream.hpp`](#opsmedianEdgeStreamhpp) — 6 entries
 - [`ops/medianWide.hpp`](#opsmedianWidehpp) — 3 entries
 - [`ops/morphology.hpp`](#opsmorphologyhpp) — 17 entries
 - [`ops/occupancy.hpp`](#opsoccupancyhpp) — 6 entries
@@ -150,7 +150,12 @@ Anything marked INTERNAL in its docstring is omitted here.
 
 | | tier | |
 |---|---|---|
-| `HalfBin` *(enum)* | 3 | How a half-size stream halves each pair of rows |
+| `HalfBin` *(enum)* | 3 | How a half-size stream halves each pair of rows: the parameter that tells `AreaHalfMedianEdgeStream` from `SensorBinMedianEdgeStream` |
+| `HalfMedianEdgeStream` *(class)* | 3 | Each pair of full-size rows halved by `B`, then `medianWide`, then `edgeThreshold`, two input rows at a time |
+| `scratchElements` | — | Scratch elements (of `SrcT`) for an OUTPUT `width` (half the input's) |
+| `reset` | — | Starts a new frame; `dst` is written again from row 0 |
+| `push` | — | Feeds the next `count` full-size rows, `2 * dst.width` pixels each and `srcStride` elements apart, and writes every edge row they complete |
+| `rowsDone` | — | Edge rows of `dst` written so far, from row 0 |
 | `AreaHalfMedianEdgeStream` *(alias)* | 3 | `resizeAreaHalf`, then `medianWide`, then `edgeThreshold`, two input rows at a time |
 | `SensorBinMedianEdgeStream` *(alias)* | 3 | `sensorBinHalf`, then `medianWide`, then `edgeThreshold`, two input rows at a time: the half-size edge map of a camera paired with one that bins on its sensor |
 
@@ -354,6 +359,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 | `scratchElements` | — | Scratch elements (of `SrcT`) a stream of this width and pattern needs |
 | `reset` | — | Starts a new frame; `dst` is written again from row 0 |
 | `push` | — | Feeds the next `count` input rows, `srcStride` elements apart, and writes every edge row they complete |
+| `pushPairs` | — | Feeds the next `count` input rows laid out as line pairs: row `2j` of the chunk at `rows + j * pairStride`, row `2j + 1` at `rows + j * pairStride + oddOffset` (elements) |
 | `rowsDone` | — | Edge rows of `dst` written so far, from row 0 |
 
 ## `ops/medianWide.hpp`

@@ -65,7 +65,8 @@
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
 
-/// @brief How a half-size stream halves each pair of rows. **API TIER 3.**
+/// @brief How a half-size stream halves each pair of rows: the parameter that tells
+/// `AreaHalfMedianEdgeStream` from `SensorBinMedianEdgeStream`. **API TIER 3.**
 enum class HalfBin {
     AREA,    ///< the box mean, `resizeAreaHalf`'s `(a + b + c + d + 2) >> 2`
     SENSOR,  ///< a sensor's binning rule, `sensorBinHalf`'s (8-bit sources only)
@@ -85,13 +86,19 @@ struct HalfBinLimit<HalfBin::AREA> {
     explicit HalfBinLimit(uint8_t) {}
 };
 
-/// @brief The half-size stream, for either halving. **INTERNAL** -- callers name it
-/// `AreaHalfMedianEdgeStream` or `SensorBinMedianEdgeStream`, aliases of this with the
-/// halving fixed. Aliases rather than classes of their own: the box's stream then
-/// compiles to the code it compiled to before the sensor rule joined it.
+}  // namespace impl
+
+/// @brief Each pair of full-size rows halved by `B`, then `medianWide`, then
+/// `edgeThreshold`, two input rows at a time. **API TIER 3.** Callers name it by its
+/// aliases below, `AreaHalfMedianEdgeStream` and `SensorBinMedianEdgeStream`, which fix
+/// the halving; one class rather than two keeps the box's stream the code it was before
+/// the sensor rule joined it.
+/// @tparam K, WordType, C, R, S As `MedianEdgeStream`.
+/// @tparam SrcT An unsigned 8- or 16-bit pixel, as `resizeAreaHalf` takes; 8-bit for
+/// `HalfBin::SENSOR`.
 template <HalfBin B, size_t K, typename SrcT, typename WordType, EdgeCombine C,
           EdgeRelation R, EdgeSpatial S>
-class HalfMedianEdgeStream : private HalfBinLimit<B> {
+class HalfMedianEdgeStream : private impl::HalfBinLimit<B> {
     static_assert(std::is_unsigned<SrcT>::value && sizeof(SrcT) <= 2,
                   "AreaHalfMedianEdgeStream: an unsigned 8- or 16-bit source, as resizeAreaHalf");
     static_assert(B == HalfBin::AREA || sizeof(SrcT) == 1,
@@ -109,22 +116,21 @@ public:
     /// rows need.
     /// @param dst The binary frame the edge rows are written into: half the input's
     /// width and height.
-    /// @param binLimit `HalfBin::SENSOR`'s limit (`sensorBinHalf`; by default the
-    /// MT9V034's, `kMt9v034BinLimit`); the box ignores it.
+    /// @param threshold The edge test's, as `edgeThreshold`'s.
+    template <HalfBin B2 = B, std::enable_if_t<B2 == HalfBin::AREA, int> = 0>
+    HalfMedianEdgeStream(SrcT* scratch, size_t scratchCount, const MedianPattern<K>& pattern,
+                         BinMatView<WordType> dst, SrcT threshold)
+        : HalfMedianEdgeStream(scratch, scratchCount, pattern, dst, threshold, Limit{0}) {}
+
+    /// @param scratch, scratchCount, pattern, dst, threshold As above.
+    /// @param binLimit The binning's limit, as `sensorBinHalf`'s; by default the
+    /// MT9V034's, `kMt9v034BinLimit`.
+    template <HalfBin B2 = B, std::enable_if_t<B2 == HalfBin::SENSOR, int> = 0>
     HalfMedianEdgeStream(SrcT* scratch, size_t scratchCount, const MedianPattern<K>& pattern,
                          BinMatView<WordType> dst, SrcT threshold,
-                         uint8_t binLimit = B == HalfBin::SENSOR ? kMt9v034BinLimit : 0)
-        : HalfBinLimit<B>(binLimit), scratch_(scratch), pattern_(pattern), dst_(dst),
-          threshold_(threshold) {
-        BINCV_ASSERT(scratchCount >= scratchElements(dst.width, pattern),
-                     "half-size stream: scratch smaller than scratchElements()");
-        (void)scratchCount;
-        for (size_t k = 0; k < K; ++k) {
-            dyMax_ = pattern.offset[k].dy > dyMax_ ? pattern.offset[k].dy : dyMax_;
-        }
-        ring_ = inputRows(pattern);
-        slot_ = slotElements(dst.width);
-    }
+                         uint8_t binLimit = kMt9v034BinLimit)
+        : HalfMedianEdgeStream(scratch, scratchCount, pattern, dst, threshold,
+                               Limit{binLimit}) {}
 
     /// @brief Starts a new frame; `dst` is written again from row 0.
     void reset() {
@@ -171,6 +177,26 @@ public:
 
 private:
     static constexpr size_t kMedianRows = 3;
+
+    /// The limit, wrapped so that the constructor both public ones delegate to never
+    /// takes a caller's sixth argument: the box's stream has no limit to give.
+    struct Limit {
+        uint8_t value;
+    };
+
+    HalfMedianEdgeStream(SrcT* scratch, size_t scratchCount, const MedianPattern<K>& pattern,
+                         BinMatView<WordType> dst, SrcT threshold, Limit binLimit)
+        : impl::HalfBinLimit<B>(binLimit.value), scratch_(scratch), pattern_(pattern),
+          dst_(dst), threshold_(threshold) {
+        BINCV_ASSERT(scratchCount >= scratchElements(dst.width, pattern),
+                     "half-size stream: scratch smaller than scratchElements()");
+        (void)scratchCount;
+        for (size_t k = 0; k < K; ++k) {
+            dyMax_ = pattern.offset[k].dy > dyMax_ ? pattern.offset[k].dy : dyMax_;
+        }
+        ring_ = inputRows(pattern);
+        slot_ = slotElements(dst.width);
+    }
 
     /// Every boxed row one median reads, its own row included.
     static constexpr size_t inputRows(const MedianPattern<K>& pattern) {
@@ -221,32 +247,29 @@ private:
     size_t boxed_ = 0, medians_ = 0, edges_ = 0;
 };
 
-}  // namespace impl
-
 /// @brief `resizeAreaHalf`, then `medianWide`, then `edgeThreshold`, two input rows at
 /// a time. **API TIER 3.**
 /// @tparam K, WordType, C, R, S As `MedianEdgeStream`.
 /// @tparam SrcT An unsigned 8- or 16-bit pixel, as `resizeAreaHalf` takes.
-/// @note The constructor takes the scratch (`scratchElements(dst.width, pattern)`
-/// elements, the caller's), the median's pattern, `dst` (half the input's width and
-/// height) and the edge threshold; `push`, `reset` and `rowsDone` are
-/// `MedianEdgeStream`'s, with rows arriving in pairs.
+/// @note `HalfMedianEdgeStream` with the box: its constructor takes the scratch, the
+/// median's pattern, `dst` (half the input's width and height) and the edge threshold.
 template <size_t K, typename SrcT = uint8_t, typename WordType = uint32_t,
           EdgeCombine C = EdgeCombine::Or, EdgeRelation R = EdgeRelation::Ge,
           EdgeSpatial S = EdgeSpatial::Wide>
 using AreaHalfMedianEdgeStream =
-    impl::HalfMedianEdgeStream<HalfBin::AREA, K, SrcT, WordType, C, R, S>;
+    HalfMedianEdgeStream<HalfBin::AREA, K, SrcT, WordType, C, R, S>;
 
 /// @brief `sensorBinHalf`, then `medianWide`, then `edgeThreshold`, two input rows at a
 /// time: the half-size edge map of a camera paired with one that bins on its sensor.
 /// **API TIER 3.**
 /// @tparam K, WordType, C, R, S As `MedianEdgeStream`; the source is 8-bit.
-/// @note As `AreaHalfMedianEdgeStream`, with the binning limit last
-/// (`kMt9v034BinLimit`, the MT9V034's, by default).
+/// @note `HalfMedianEdgeStream` with the sensor's rule: its constructor takes what
+/// `AreaHalfMedianEdgeStream`'s does, then the binning limit (`kMt9v034BinLimit`, the
+/// MT9V034's, by default).
 template <size_t K, typename WordType = uint32_t, EdgeCombine C = EdgeCombine::Or,
           EdgeRelation R = EdgeRelation::Ge, EdgeSpatial S = EdgeSpatial::Wide>
 using SensorBinMedianEdgeStream =
-    impl::HalfMedianEdgeStream<HalfBin::SENSOR, K, uint8_t, WordType, C, R, S>;
+    HalfMedianEdgeStream<HalfBin::SENSOR, K, uint8_t, WordType, C, R, S>;
 
 } // inline namespace BINCV_ABI_NAMESPACE
 } // namespace bincv

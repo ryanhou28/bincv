@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <cstdio>
+#include <type_traits>
 #include <vector>
 
 #include "bincv/ops/areaHalfMedianEdgeStream.hpp"
@@ -149,9 +150,6 @@ void setSensorArms(bool on, bool aligned) {
     // default minimum, so the small widths here reach them.
     impl::edgeAlignedRowEnabled() = aligned;
     impl::edgeAlignedTailMinWidth() = aligned ? 0 : impl::kEdgeAlignedTailMinWidth;
-    // The bit-7 edge row rides on the aligned arms here: every aligned case runs it.
-    impl::edgeBit7Enabled() = aligned;
-    impl::edgeBit7SplitEnabled() = aligned;
 #endif
 #if defined(BINCV_MEDIAN_DSP)
     impl::medianAlignedRowEnabled() = aligned;
@@ -200,6 +198,9 @@ bool setBinArm(int arm) {
 
 void restoreArms() {
     setSensorArms(true, true);
+#if defined(BINCV_EDGE_DSP)
+    impl::edgeAlignedTailMinWidth() = impl::kEdgeAlignedTailMinWidth;
+#endif
 #if defined(BINCV_SENSORBIN_AVX2) || defined(BINCV_SENSORBIN_NEON)
     impl::sensorBinSimdEnabled() = true;
 #endif
@@ -437,5 +438,18 @@ BINCV_TEST(SensorBinMedianEdgeStream, AStereoRigsHalfFrame) {
     BINCV_CHECK((SensorBinMedianEdgeStream<3>::scratchElements(376, kMedianReferenceL)) ==
                 (AreaHalfMedianEdgeStream<3, uint8_t>::scratchElements(376, kMedianReferenceL)));
 }
+
+// Only the sensor rule's stream takes a binning limit; the box's has none to take.
+static_assert(std::is_constructible<SensorBinMedianEdgeStream<3>, uint8_t*, size_t,
+                                    const MedianPattern<3>&, BinMatView<W>, uint8_t,
+                                    uint8_t>::value,
+              "the sensor rule's stream takes a limit");
+static_assert(std::is_constructible<SensorBinMedianEdgeStream<3>, uint8_t*, size_t,
+                                    const MedianPattern<3>&, BinMatView<W>, uint8_t>::value,
+              "and defaults it");
+static_assert(!std::is_constructible<AreaHalfMedianEdgeStream<3, uint8_t>, uint8_t*, size_t,
+                                     const MedianPattern<3>&, BinMatView<W>, uint8_t,
+                                     uint8_t>::value,
+              "the box's stream takes no limit");
 
 BINCV_TEST_MAIN("test_area_half_median_edge_stream")
