@@ -1938,7 +1938,7 @@ All figures below are `BAND`, cycles a camera a frame (median of 5 frames, left 
 right camera's stream is within 0.7%), 752x480 in 30 bands of 16 rows
 ([log](../../docs/reports/logs/m7-sensorband-cortex-m7-launches.log), three launches, on the
 code with the dropped forms taken out). The forms that were dropped were timed in sitting 4,
-on the code that still held them (in PR #PRNUM's history); their figures are quoted from that
+on the code that still held them (in PR #140's history); their figures are quoted from that
 sitting and have no log.
 
 **On the code as merged.** Section 15's forms and their switches were removed from the edge
@@ -2236,7 +2236,7 @@ binarizing two 752x480 cameras at 20 frames a second still drops frames. Its edg
 issues one DSP instruction a cycle and never two together. This section measured an edge
 row that spends twelve, in C and in assembly. Every form of it was slower than the default
 edge row, so by section 13's rule 2 all of them were removed from the library; they are in
-PR #PRNUM's history, and what follows is the record of why.
+PR #140's history, and what follows is the record of why.
 
 **Terms.** *The bit-7 edge row* tested each axis's absolute difference against the
 threshold with one saturating add, `uqadd8(d, 128 - tp)`, whose bit 7 is set exactly when
