@@ -129,12 +129,14 @@ void setVectorArms(bool on) {
 
 /// The DSP arms' aligned-row forms, where they exist: off leaves the unaligned DSP
 /// arms to serve the same rows, so both are held to the oracle.
+/// The edge's partial-chunk minimum while its aligned rows are on: 0, every width, so
+/// the small widths here reach them; a case sets the library's own to test its cut-off.
+size_t gEdgeTailMin = 0;
+
 void setAlignedArms(bool on) {
 #if defined(BINCV_EDGE_DSP)
-    // On, the edge's partial-chunk rows are taken at every width, not only from the
-    // default minimum, so the small widths here reach them.
     impl::edgeAlignedRowEnabled() = on;
-    impl::edgeAlignedTailMinWidth() = on ? 0 : impl::kEdgeAlignedTailMinWidth;
+    impl::edgeAlignedTailMinWidth() = on ? gEdgeTailMin : impl::kEdgeAlignedTailMinWidth;
 #endif
 #if defined(BINCV_MEDIAN_DSP)
     impl::medianAlignedRowEnabled() = on;
@@ -226,10 +228,13 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
 } // namespace
 
 BINCV_TEST(MedianEdgeStream, ReferenceShapeEveryWidthAndHeight) {
-    // 34 to 42 and 89 to 97 put every residue mod 8 where the aligned DSP rows serve.
-    static const size_t kWidths[] = {1,  2,  3,  15, 16, 17, 31, 32, 33, 34, 35, 36, 37,
-                                     38, 39, 40, 41, 42, 47, 63, 64, 65, 66, 89, 90, 91,
-                                     92, 93, 94, 95, 96, 97, 100, 129};
+    // 34 to 42, 89 to 97 and 124 to 131 put every residue mod 8 where the aligned DSP
+    // rows serve.
+    static const size_t kWidths[] = {1,   2,   3,   15,  16,  17,  31,  32,  33,  34,
+                                     35,  36,  37,  38,  39,  40,  41,  42,  47,  63,
+                                     64,  65,  66,  89,  90,  91,  92,  93,  94,  95,
+                                     96,  97,  100, 124, 125, 126, 127, 128, 129, 130,
+                                     131};
     size_t cases = 0;
     for (size_t w : kWidths) {
         for (size_t h = 1; h <= 5; ++h) {
@@ -244,6 +249,30 @@ BINCV_TEST(MedianEdgeStream, ReferenceShapeEveryWidthAndHeight) {
     }
     std::printf(" reference L, 8-bit: %zu sizes x thresholds, all paths agree with the oracle\n",
                 cases);
+}
+
+BINCV_TEST(MedianEdgeStream, EdgeTailAtTheLibrarysMinimum) {
+    // The edge's aligned rows at the library's own partial-chunk minimum
+    // (impl::kEdgeAlignedTailMinWidth): every residue mod 8 on both sides of it, so the
+    // widths it declines and the widths it takes are both held to the oracle.
+#if defined(BINCV_EDGE_DSP)
+    gEdgeTailMin = impl::kEdgeAlignedTailMinWidth;
+    const size_t lo = impl::kEdgeAlignedTailMinWidth - 8;
+#else
+    const size_t lo = 116;
+#endif
+    size_t cases = 0;
+    for (size_t w = lo; w < lo + 16; ++w) {
+        for (size_t h : {size_t{1}, size_t{3}, size_t{5}}) {
+            const size_t bad = sweepOne<3, uint8_t>(w, h, kMedianReferenceL, uint8_t{17},
+                                                    0x7A11ULL + w * 31 + h, 256);
+            BINCV_CHECK(bad == 0);
+            if (bad) std::printf("  %zux%zu: %zu bits wrong\n", w, h, bad);
+            ++cases;
+        }
+    }
+    gEdgeTailMin = 0;
+    std::printf(" %zu shapes from %zu wide\n", cases, lo);
 }
 
 BINCV_TEST(MedianEdgeStream, ReferenceFrameSize) {
