@@ -14,7 +14,7 @@
 // 3. The fused stage against the box's fused stage, and against the frame binned then
 //    streamed (a half frame held), each with the bytes it holds besides its output.
 //    Reported; the decision on the stage is the board's (targets/stm32h753/README.md
-//    section 12), because that is where it runs.
+//    section 14), because that is where it runs.
 
 #include <cstdint>
 #include <cstdio>

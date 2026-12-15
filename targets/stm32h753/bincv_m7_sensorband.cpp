@@ -598,7 +598,7 @@ uint8_t* arrive3(size_t k, Cache c) {
 enum class Order {
     Staged,       // the left camera's whole band at full size, then binned, then the right
     Interleaved,  // each line pair at full size then binned, then the right camera's band
-    Pairs,        // Staged, the left camera's band one push of line pairs (section 15)
+    Pairs,        // Staged, the left camera's band one push of line pairs (section 16)
 };
 
 /// One frame of the rig into `bits` (BAND's two frames: the left camera's in the first,
