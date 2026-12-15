@@ -143,6 +143,17 @@ inline bool anyWithinScalar(const Point2f* pts, size_t count, float cx, float cy
 }
 
 #if defined(BINCV_OCCUPANCY_AVX2)
+// GCC 15 (-O2 and up) reports the second load below as "partly outside array bounds"
+// when it inlines this into a caller whose `pts` it can see is shorter than eight
+// points -- tests/test_occupancy.cpp hands spaceCandidates five. The load runs only
+// when `count >= 8`, which GCC does not relate to the array's length, so it flags
+// the loop body as if it ran. The loop cannot be written so that GCC proves this:
+// the length is the caller's fact, not this function's. Silenced for this function
+// alone, and only for GCC; clang does not issue it.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
 /// @brief Eight live points per register. **INTERNAL.**
 ///
 /// `Point2f` is interleaved, so two loads give `{x0 y0 x1 y1...}` and a pair of
@@ -170,6 +181,9 @@ inline bool anyWithinAvx2(const Point2f* pts, size_t count, float cx, float cy, 
     }
     return anyWithinScalar(pts + i, count - i, cx, cy, r2);
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 #endif
 
 #if defined(BINCV_OCCUPANCY_NEON)
