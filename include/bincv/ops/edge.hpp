@@ -74,12 +74,12 @@
 #include "../binMat.hpp"
 #include "../impl/kernel_util.hpp"
 
-// !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
-// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
 #include "../impl/dsp.hpp"
 
 // BINCV_DSP_EMULATED first: a test build that asks for the DSP arm on a host gets
 // it there instead of the host's own vector arm (impl/dsp.hpp).
+// !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
+// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
 #if defined(BINCV_DSP_EMULATED)
 #define BINCV_EDGE_DSP 1
 #include <cstring>
@@ -334,12 +334,6 @@ inline bool& edgeSimdEnabled() {
 
 inline bool hasEdgeSimd() { return edgeSimdEnabled(); }
 
-inline uint32_t loadBytes4(const uint8_t* p) {
-    uint32_t v;
-    std::memcpy(&v, p, sizeof v);  // one unaligned LDR on ARMv7-M
-    return v;
-}
-
 /// @brief Thirty-two pixels of the edge predicate as thirty-two bits, four byte lanes
 /// at a time. **INTERNAL.**
 /// @note `|a - b|` is `uqsub8(a, b) | uqsub8(b, a)`, as on the vector arms. The two
@@ -354,8 +348,8 @@ inline uint32_t edgeMask32(const uint8_t* rowUp, const uint8_t* row, const uint8
     uint32_t out = 0;
     for (size_t g = 0; g < 8; ++g) {
         const size_t o = g * 4;
-        const uint32_t a = loadBytes4(colA + o), b = loadBytes4(colB + o);
-        const uint32_t u = loadBytes4(rowUp + o), d = loadBytes4(rowDn + o);
+        const uint32_t a = dsp::loadWord(colA + o), b = dsp::loadWord(colB + o);
+        const uint32_t u = dsp::loadWord(rowUp + o), d = dsp::loadWord(rowDn + o);
         const uint32_t dh = dsp::uqsub8(a, b) | dsp::uqsub8(b, a);
         const uint32_t dv = dsp::uqsub8(d, u) | dsp::uqsub8(u, d);
         (void)dsp::usub8(dh, dv);  // GE[i]: dh_i >= dv_i
@@ -388,6 +382,19 @@ inline uint32_t edgeMask32(const uint8_t* rowUp, const uint8_t* row, const uint8
 inline bool& edgeAlignedRowEnabled() {
     static bool on = true;
     return on;
+}
+
+/// @brief The narrowest row ending in a partial chunk (`width % 8 != 0`) that the
+/// aligned arm takes; a row of whole chunks takes it at any width. **INTERNAL.**
+/// On a Cortex-M7 the stage over a 188x120 frame timed 1.16x faster with the
+/// partial-chunk arm than without it, and over a 94x60 frame 0.97x, so the arm runs
+/// from the narrower width it was measured to win at. Widths between are unmeasured.
+/// 0 takes every width, for the board's comparison and the tests.
+inline constexpr size_t kEdgeAlignedTailMinWidth = 188;
+
+inline size_t& edgeAlignedTailMinWidth() {
+    static size_t w = kEdgeAlignedTailMinWidth;
+    return w;
 }
 
 /// @brief Eight pixels of the predicate from aligned words, as eight bits. **INTERNAL.**
@@ -437,7 +444,8 @@ inline uint32_t edgeByte8(uint32_t p, uint32_t c, uint32_t q, uint32_t n, uint32
 /// before the last reads that word as its right neighbour) take their words through
 /// `dsp::loadWordTail`, which reads the bytes past the row as zero without loading
 /// them, and the bits past `width` are cleared from the last byte. A row of whole
-/// chunks compiles without any of it.
+/// chunks compiles without any of it. `edgeRow` takes this form only from
+/// `edgeAlignedTailMinWidth()`.
 template <bool kPartial, EdgeCombine C, EdgeRelation R, typename SrcT, typename WordType>
 BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, const SrcT* dn,
                                            size_t width, WordType* out, EdgeDiff<SrcT> t,
@@ -456,7 +464,7 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, cons
         const size_t safe = (width - 12) / 8 + 1;
         tail = safe < last ? safe : last;
     }
-    uint32_t p = 0, c = loadBytes4(m);
+    uint32_t p = 0, c = dsp::loadWord(m);
     const auto chunk = [&](size_t j, bool atTail) {
         const size_t o = j * 8;
         uint32_t q, n, u0, u1, d0, d1;
@@ -468,12 +476,12 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, cons
             d0 = dsp::loadWordTail(d, o, width);
             d1 = dsp::loadWordTail(d, o + 4, width);
         } else {
-            q = loadBytes4(m + o + 4);
-            n = (!kPartial && atTail) ? 0u : loadBytes4(m + o + 8);
-            u0 = loadBytes4(u + o);
-            u1 = loadBytes4(u + o + 4);
-            d0 = loadBytes4(d + o);
-            d1 = loadBytes4(d + o + 4);
+            q = dsp::loadWord(m + o + 4);
+            n = (!kPartial && atTail) ? 0u : dsp::loadWord(m + o + 8);
+            u0 = dsp::loadWord(u + o);
+            u1 = dsp::loadWord(u + o + 4);
+            d0 = dsp::loadWord(d + o);
+            d1 = dsp::loadWord(d + o + 4);
         }
         const uint32_t b = edgeByte8<C>(p, c, q, n, u0, u1, d0, d1, t4);
         p = q;
@@ -593,12 +601,14 @@ inline void edgeRow(const SrcT* up, const SrcT* mid, const SrcT* dn, size_t widt
                                    reinterpret_cast<uintptr_t>(mid) |
                                    reinterpret_cast<uintptr_t>(dn);
             if (edgeAlignedRowEnabled() && (rows & 3u) == 0) {
-                if (width % 8 != 0) {
-                    edgeRowAligned<true, C, R, SrcT, WordType>(up, mid, dn, width, out, t, tp);
-                } else {
+                if (width % 8 == 0) {
                     edgeRowAligned<false, C, R, SrcT, WordType>(up, mid, dn, width, out, t, tp);
+                    return;
                 }
-                return;
+                if (width >= edgeAlignedTailMinWidth()) {
+                    edgeRowAligned<true, C, R, SrcT, WordType>(up, mid, dn, width, out, t, tp);
+                    return;
+                }
             }
 #endif
             edgeRowVector<C, R, SrcT, WordType>(up, mid, dn, width, out, t, tp);

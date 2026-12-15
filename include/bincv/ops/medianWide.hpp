@@ -49,12 +49,12 @@
 
 #include "../core/error.hpp"
 
-// !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
-// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
 #include "../impl/dsp.hpp"
 
 // BINCV_DSP_EMULATED first: a test build that asks for the DSP arm on a host gets
 // it there instead of the host's own vector arm (impl/dsp.hpp).
+// !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
+// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
 #if defined(BINCV_DSP_EMULATED)
 #define BINCV_MEDIAN_DSP 1
 #include <cstring>
@@ -149,39 +149,6 @@ inline bool& medianSimdEnabled() {
 
 inline bool hasMedianSimd() { return medianSimdEnabled(); }
 
-/// @brief Sixteen medians of three, four byte lanes at a time. `usub8` leaves each
-/// lane's `a >= b` in its GE flag and `sel` picks by it, so a byte min or max is two
-/// instructions; the median is three of them sharing one compare.
-inline void med3Store(const uint8_t* a, const uint8_t* b, const uint8_t* c, uint8_t* out) {
-    for (size_t o = 0; o < 16; o += 4) {
-        uint32_t va, vb, vc;
-        std::memcpy(&va, a + o, 4);
-        std::memcpy(&vb, b + o, 4);
-        std::memcpy(&vc, c + o, 4);
-        (void)dsp::usub8(va, vb);  // GE[i]: a_i >= b_i
-        const uint32_t lo = dsp::sel(vb, va);
-        const uint32_t hi = dsp::sel(va, vb);
-        (void)dsp::usub8(hi, vc);  // GE[i]: hi_i >= c_i
-        const uint32_t m = dsp::sel(vc, hi);
-        (void)dsp::usub8(lo, m);   // GE[i]: lo_i >= m_i
-        const uint32_t med = dsp::sel(lo, m);
-        std::memcpy(out + o, &med, 4);
-    }
-}
-
-/// @brief Force the unaligned arm on rows the aligned one could serve, so the board
-/// can time the two in one image. **INTERNAL.**
-inline bool& medianAlignedRowEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline uint32_t medianLoad4(const uint8_t* p) {
-    uint32_t v;
-    std::memcpy(&v, p, sizeof v);
-    return v;
-}
-
 /// @brief Four medians of three: `max(min(a, b), min(max(a, b), c))`, seven DSP
 /// instructions sharing three compares. **INTERNAL.**
 inline uint32_t med3Word(uint32_t a, uint32_t b, uint32_t c) {
@@ -192,6 +159,24 @@ inline uint32_t med3Word(uint32_t a, uint32_t b, uint32_t c) {
     const uint32_t m = dsp::sel(c, hi);
     (void)dsp::usub8(lo, m);
     return dsp::sel(lo, m);
+}
+
+/// @brief Sixteen medians of three, four byte lanes at a time. `usub8` leaves each
+/// lane's `a >= b` in its GE flag and `sel` picks by it, so a byte min or max is two
+/// instructions; the median is three of them sharing one compare.
+inline void med3Store(const uint8_t* a, const uint8_t* b, const uint8_t* c, uint8_t* out) {
+    for (size_t o = 0; o < 16; o += 4) {
+        const uint32_t med =
+            med3Word(dsp::loadWord(a + o), dsp::loadWord(b + o), dsp::loadWord(c + o));
+        std::memcpy(out + o, &med, 4);
+    }
+}
+
+/// @brief Force the unaligned arm on rows the aligned one could serve, so the board
+/// can time the two in one image. **INTERNAL.**
+inline bool& medianAlignedRowEnabled() {
+    static bool on = true;
+    return on;
 }
 
 // ==================================================================
@@ -244,21 +229,21 @@ template <bool kZeroA>
 inline void medianRowAlignedL(const uint8_t* __restrict a, const uint8_t* __restrict b,
                               size_t width, uint8_t* __restrict out) {
     const size_t words = width / 4;
-    uint32_t s = medianLoad4(b);
+    uint32_t s = dsp::loadWord(b);
     size_t i = 0;
     const auto word = [&](size_t j, uint32_t n) {
-        const uint32_t va = kZeroA ? 0u : medianLoad4(a + 4 * j);
+        const uint32_t va = kZeroA ? 0u : dsp::loadWord(a + 4 * j);
         const uint32_t m = med3Word(va, s, (s >> 8) | (n << 24));
         std::memcpy(out + 4 * j, &m, 4);
         s = n;
     };
     for (; i + 4 < words; i += 4) {
-        word(i, medianLoad4(b + 4 * i + 4));
-        word(i + 1, medianLoad4(b + 4 * i + 8));
-        word(i + 2, medianLoad4(b + 4 * i + 12));
-        word(i + 3, medianLoad4(b + 4 * i + 16));
+        word(i, dsp::loadWord(b + 4 * i + 4));
+        word(i + 1, dsp::loadWord(b + 4 * i + 8));
+        word(i + 2, dsp::loadWord(b + 4 * i + 12));
+        word(i + 3, dsp::loadWord(b + 4 * i + 16));
     }
-    for (; i + 1 < words; ++i) word(i, medianLoad4(b + 4 * i + 4));
+    for (; i + 1 < words; ++i) word(i, dsp::loadWord(b + 4 * i + 4));
     word(i, 0u);
 }
 #endif

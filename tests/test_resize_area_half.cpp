@@ -6,9 +6,9 @@
 //  * output widths 1 to 41 and a few far past them: the SWAR and DSP arms step four
 //    outputs, NEON sixteen and AVX2 thirty-two, and each leaves its tail to the scalar
 //    body.
-//  * every arm the build has, switched on alone: scalar, SWAR, the host's vector arm
-//    (AVX2 or NEON), and the DSP arm in each of its three forms (DSP builds only, on the
-//    host through impl/dsp.hpp's model).
+//  * every arm the build has, switched on alone: scalar, SWAR (little-endian builds),
+//    the host's vector arm (AVX2 or NEON), and the DSP arm in each of its two forms (DSP
+//    builds only, on the host through impl/dsp.hpp's model).
 //  * the byte values that carry: all-255 blocks (a sum of 1022, ten bits) and sums at
 //    every residue modulo 4, so the rounding is checked where it can go wrong.
 //  * rows at odd addresses and strides wider than the row, so no arm leans on alignment.
@@ -58,8 +58,8 @@ std::vector<T> naiveAreaHalf(const std::vector<T>& in, size_t w, size_t h, size_
     return out;
 }
 
-enum Arm { kScalar, kSwar, kDsp, kDspTree, kDspMixed, kVector };
-constexpr Arm kArms[] = {kScalar, kSwar, kDsp, kDspTree, kDspMixed, kVector};
+enum Arm { kScalar, kSwar, kDsp, kDspTree, kVector };
+constexpr Arm kArms[] = {kScalar, kSwar, kDsp, kDspTree, kVector};
 
 bool setArm(Arm a) {
 #if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
@@ -67,16 +67,19 @@ bool setArm(Arm a) {
 #else
     if (a == kVector) return false;
 #endif
-    const bool dspArm = a == kDsp || a == kDspTree || a == kDspMixed;
+    const bool dspArm = a == kDsp || a == kDspTree;
 #if defined(BINCV_AREA_DSP)
     impl::areaHalfDspEnabled() = dspArm;
-    impl::areaHalfDspForm() = a == kDspTree    ? impl::AreaHalfDspForm::Tree
-                              : a == kDspMixed ? impl::AreaHalfDspForm::Mixed
-                                               : impl::AreaHalfDspForm::Chain;
+    impl::areaHalfDspForm() =
+        a == kDspTree ? impl::AreaHalfDspForm::Tree : impl::AreaHalfDspForm::Chain;
 #else
     if (dspArm) return false;
 #endif
+#if defined(BINCV_AREA_SWAR)
     impl::areaHalfSwarEnabled() = a == kSwar;
+#else
+    if (a == kSwar) return false;
+#endif
     return true;
 }
 
@@ -88,7 +91,9 @@ void restoreArms() {
     impl::areaHalfDspEnabled() = true;
     impl::areaHalfDspForm() = impl::AreaHalfDspForm::Tree;
 #endif
+#if defined(BINCV_AREA_SWAR)
     impl::areaHalfSwarEnabled() = BINCV_AREA_SWAR_DEFAULT != 0;
+#endif
 }
 
 /// One image through every arm, at a byte offset and a stride, against the oracle.

@@ -41,6 +41,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #include "../binMat.hpp"
 #include "../core/error.hpp"
@@ -53,11 +54,15 @@ inline namespace BINCV_ABI_NAMESPACE {
 
 /// @brief `resizeAreaHalf`, then `medianWide`, then `edgeThreshold`, two input rows at
 /// a time. **API TIER 3.**
-/// @tparam K, SrcT, WordType, C, R, S As `MedianEdgeStream`.
+/// @tparam K, WordType, C, R, S As `MedianEdgeStream`.
+/// @tparam SrcT An unsigned 8- or 16-bit pixel, as `resizeAreaHalf` takes.
 template <size_t K, typename SrcT = uint8_t, typename WordType = uint32_t,
           EdgeCombine C = EdgeCombine::Or, EdgeRelation R = EdgeRelation::Ge,
           EdgeSpatial S = EdgeSpatial::Wide>
 class AreaHalfMedianEdgeStream {
+    static_assert(std::is_unsigned<SrcT>::value && sizeof(SrcT) <= 2,
+                  "AreaHalfMedianEdgeStream: an unsigned 8- or 16-bit source, as resizeAreaHalf");
+
 public:
     /// @brief Scratch elements (of `SrcT`) for an OUTPUT `width` (half the input's).
     static constexpr size_t scratchElements(size_t width, const MedianPattern<K>& pattern) {

@@ -124,7 +124,10 @@ void setSensorArms(bool on, bool aligned) {
     impl::medianSimdEnabled() = on;
 #endif
 #if defined(BINCV_EDGE_DSP)
+    // On, the edge's partial-chunk rows are taken at every width, not only from the
+    // default minimum, so the small widths here reach them.
     impl::edgeAlignedRowEnabled() = aligned;
+    impl::edgeAlignedTailMinWidth() = aligned ? 0 : impl::kEdgeAlignedTailMinWidth;
 #endif
 #if defined(BINCV_MEDIAN_DSP)
     impl::medianAlignedRowEnabled() = aligned;
@@ -133,23 +136,26 @@ void setSensorArms(bool on, bool aligned) {
     (void)aligned;
 }
 
-/// 0 scalar, 1 SWAR, 2 to 4 the DSP arm's three forms, 5 the host's vector arm; false
-/// when the build has no such arm.
+/// 0 scalar, 1 SWAR, 2 and 3 the DSP arm's two forms (chained, tree), 4 the host's
+/// vector arm; false when the build has no such arm.
 bool setBoxArm(int arm) {
 #if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
-    impl::areaHalfSimdEnabled() = arm == 5;
+    impl::areaHalfSimdEnabled() = arm == 4;
 #else
-    if (arm == 5) return false;
+    if (arm == 4) return false;
 #endif
 #if defined(BINCV_AREA_DSP)
-    impl::areaHalfDspEnabled() = arm >= 2 && arm <= 4;
-    impl::areaHalfDspForm() = arm == 3   ? impl::AreaHalfDspForm::Tree
-                              : arm == 4 ? impl::AreaHalfDspForm::Mixed
-                                         : impl::AreaHalfDspForm::Chain;
+    impl::areaHalfDspEnabled() = arm == 2 || arm == 3;
+    impl::areaHalfDspForm() =
+        arm == 3 ? impl::AreaHalfDspForm::Tree : impl::AreaHalfDspForm::Chain;
 #else
-    if (arm >= 2 && arm <= 4) return false;
+    if (arm == 2 || arm == 3) return false;
 #endif
+#if defined(BINCV_AREA_SWAR)
     impl::areaHalfSwarEnabled() = arm == 1;
+#else
+    if (arm == 1) return false;
+#endif
     return true;
 }
 
@@ -162,7 +168,9 @@ void restoreArms() {
     impl::areaHalfDspEnabled() = true;
     impl::areaHalfDspForm() = impl::AreaHalfDspForm::Tree;
 #endif
+#if defined(BINCV_AREA_SWAR)
     impl::areaHalfSwarEnabled() = BINCV_AREA_SWAR_DEFAULT != 0;
+#endif
 }
 
 /// Pushes of full-size rows, every one even: the irregular mode is 2, 8, 4, 14, 6, 2, 10.
@@ -189,7 +197,7 @@ size_t sweepOne(size_t ow, size_t oh, uint8_t threshold, uint64_t seed, unsigned
                   threshold);
     const size_t stride = (ow + 31) / 32;
     size_t wrong = 0;
-    for (int box = 0; box < 6; ++box) {
+    for (int box = 0; box < 5; ++box) {
         if (!setBoxArm(box)) continue;
         for (int sensor = 2; sensor >= 0; --sensor) {
             setSensorArms(sensor != 0, sensor == 2);

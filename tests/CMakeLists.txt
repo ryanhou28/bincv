@@ -327,6 +327,20 @@ add_test(NAME test_covariance_n_bound
                                   --target test_covariance_n_bound)
 set_tests_properties(test_covariance_n_bound PROPERTIES WILL_FAIL TRUE)
 
+# The same for a signed source to resizeAreaHalf and AreaHalfMedianEdgeStream, one case
+# per entry point (test_area_half_signed.cpp says why).
+foreach(SIGNED_CASE box stream)
+    set(SIGNED_TARGET test_area_half_signed_${SIGNED_CASE})
+    bincv_add_test_target(${SIGNED_TARGET} test_area_half_signed.cpp)
+    if(SIGNED_CASE STREQUAL "stream")
+        target_compile_definitions(${SIGNED_TARGET} PRIVATE BINCV_SIGNED_STREAM=1)
+    endif()
+    set_target_properties(${SIGNED_TARGET} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    add_test(NAME ${SIGNED_TARGET}
+             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${SIGNED_TARGET})
+    set_tests_properties(${SIGNED_TARGET} PROPERTIES WILL_FAIL TRUE)
+endforeach()
+
 # ---------------------------------------------------------------------------
 # The harness's own regression check
 #

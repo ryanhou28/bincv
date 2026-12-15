@@ -14,7 +14,8 @@
 //    cv::resize), before measuring it: the host's vector arm (AVX2 on x86-64, NEON on
 //    aarch64) is the default there if it is faster than the scalar body by more than the
 //    larger spread, timed through `impl::areaHalfSimdEnabled`; rule 1 then applies to
-//    what runs with it off.
+//    what runs with it off. A 16-bit source, which the vector arm's gate excludes, must
+//    time ~1.00x with that switch on and off.
 // 2. The role comparison is reported, not a gate on the host. The operation exists for
 //    cores with no vector unit, where OpenCV does not run; on a host the best existing
 //    option is `cv::resize(..., INTER_AREA)`, single-threaded, and if binCV's default
@@ -53,6 +54,17 @@ constexpr bool kVector = false;
 void setVector(bool) {}
 #endif
 
+#if defined(BINCV_AREA_SWAR)
+constexpr bool kSwar = true;
+bool& swarSwitch() { return bincv::impl::areaHalfSwarEnabled(); }
+#else
+constexpr bool kSwar = false;
+bool& swarSwitch() {
+    static bool inert = false;
+    return inert;
+}
+#endif
+
 void print(const std::vector<measure::Bench>& bs, const std::vector<measure::Timing>& t) {
     for (size_t i = 0; i < bs.size(); ++i)
         std::printf(" %-58s %8.1f us  spread %.0f%%\n", bs[i].name.c_str(), t[i].medianNs / 1e3,
@@ -71,10 +83,12 @@ int main() {
     std::vector<uint16_t> src16(kW * kH), half16(kW2 * kH2);
     for (size_t i = 0; i < src.size(); ++i) src16[i] = static_cast<uint16_t>(src[i] * 16u + 3u);
 
-    bool& swar = bincv::impl::areaHalfSwarEnabled();
+    bool& swar = swarSwitch();
     const bool swarDefault = swar;
     std::printf("=== resizeAreaHalf and the half-size sensor stage, %zux%zu in ===\n", kW, kH);
-    std::printf(" SWAR arm default on this build: %s\n\n", swarDefault ? "on" : "off");
+    std::printf(" SWAR arm on this build: %s\n\n",
+                !kSwar ? "NOT COMPILED (its rows time the scalar body)"
+                       : swarDefault ? "compiled, on by default" : "compiled, off by default");
 
     {
         cv::Mat cvSrc(static_cast<int>(kH), static_cast<int>(kW), CV_8UC1, src.data());
@@ -94,6 +108,7 @@ int main() {
              }},
             {"resizeAreaHalf 8-bit, the host's vector arm", [&](int) {
                  setVector(true);
+                 swar = swarDefault;
                  bincv::resizeAreaHalf(src.data(), kW, kH, kW, half.data(), kW2);
                  measure::g_sink += half[kW2 * 7 + 5];
              }},
@@ -113,6 +128,12 @@ int main() {
                  swar = true;
                  bincv::resizeAreaHalf(src16.data(), kW, kH, kW, half16.data(), kW2);
                  measure::g_sink += half16[kW2 * 7 + 5];
+             }},
+            {"resizeAreaHalf 16-bit, vector switch on (its gate excludes)", [&](int) {
+                 setVector(true);
+                 swar = false;
+                 bincv::resizeAreaHalf(src16.data(), kW, kH, kW, half16.data(), kW2);
+                 measure::g_sink += half16[kW2 * 7 + 5];
              }}};
         const auto t = measure::measureInterleaved(bs, kRepeats, kMinMs);
         print(bs, t);
@@ -123,8 +144,10 @@ int main() {
                     t[1].medianNs / t[0].medianNs);
         std::printf("   vector / scalar          %.2fx\n", t[2].medianNs / t[0].medianNs);
         std::printf("   vector / OpenCV          %.2fx\n", t[2].medianNs / t[3].medianNs);
-        std::printf("   16-bit on / off          %.2fx (~1.00x: the gate excludes it)\n\n",
+        std::printf("   16-bit SWAR on / off     %.2fx (~1.00x: the gate excludes it)\n",
                     t[5].medianNs / t[4].medianNs);
+        std::printf("   16-bit vector on / off   %.2fx (~1.00x: the gate excludes it)\n\n",
+                    t[6].medianNs / t[4].medianNs);
     }
     swar = swarDefault;
     setVector(true);

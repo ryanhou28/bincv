@@ -131,7 +131,10 @@ void setVectorArms(bool on) {
 /// arms to serve the same rows, so both are held to the oracle.
 void setAlignedArms(bool on) {
 #if defined(BINCV_EDGE_DSP)
+    // On, the edge's partial-chunk rows are taken at every width, not only from the
+    // default minimum, so the small widths here reach them.
     impl::edgeAlignedRowEnabled() = on;
+    impl::edgeAlignedTailMinWidth() = on ? 0 : impl::kEdgeAlignedTailMinWidth;
 #endif
 #if defined(BINCV_MEDIAN_DSP)
     impl::medianAlignedRowEnabled() = on;
@@ -268,6 +271,27 @@ BINCV_TEST(MedianEdgeStream, PatternsThatReachBelow) {
                                               256)) == 0);
             BINCV_CHECK((sweepOne<3, uint8_t>(w, h, diagonal, uint8_t{17}, 11 + w + h, 256)) == 0);
             BINCV_CHECK((sweepOne<3, uint8_t>(w, h, deep, uint8_t{17}, 13 + w + h, 256)) == 0);
+        }
+    }
+}
+
+BINCV_TEST(MedianEdgeStream, OtherShapesTheAlignedMedianTakes) {
+    // The aligned DSP median serves any three-sample pattern with two samples in column 0
+    // and one in column +1 sharing a row with one of them, not only the reference L:
+    // here the L turned down, listed in another order, and with the column-+1 sample on
+    // the row above. Widths that are multiples of 4, where it runs.
+    constexpr MedianPattern<3> down{{{1, 0}, {0, 0}, {0, 1}}};
+    constexpr MedianPattern<3> reordered{{{0, 1}, {-2, 0}, {0, 0}}};
+    constexpr MedianPattern<3> upper{{{-1, 0}, {-1, 1}, {0, 0}}};
+    for (const MedianPattern<3>* p : {&down, &reordered, &upper}) {
+#if defined(BINCV_MEDIAN_DSP)
+        size_t a = 0, b = 0, r = 0;
+        BINCV_CHECK(impl::medianAlignedShape(*p, a, b, r));
+#endif
+        for (size_t w : {size_t{4}, size_t{36}, size_t{92}}) {
+            for (size_t h : {size_t{1}, size_t{2}, size_t{3}, size_t{6}}) {
+                BINCV_CHECK((sweepOne<3, uint8_t>(w, h, *p, uint8_t{17}, 41 + w + h, 256)) == 0);
+            }
         }
     }
 }

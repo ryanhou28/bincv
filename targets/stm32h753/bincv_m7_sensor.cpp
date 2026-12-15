@@ -148,9 +148,6 @@ void setMedianAligned(bool on) {
     (void)on;
 }
 
-/// The arms before the aligned median, so the image times what it replaces.
-void setNew(bool on) { setMedianAligned(on); }
-
 size_t wordsDiffer(const uint32_t* a, const uint32_t* b, size_t n) {
     size_t bad = 0;
     for (size_t i = 0; i < n; ++i) bad += a[i] != b[i];
@@ -262,12 +259,12 @@ void cmdSensor(const char*) {
     setArms(true);
     timeChunked(g_bits);
     size_t badChunk = wordsDiffer(g_bits, g_bitsB, kH * kStride);
-    setNew(false);
+    setMedianAligned(false);
     timeChunked(g_bits);
-    setNew(true);
+    setMedianAligned(true);
     badChunk += wordsDiffer(g_bits, g_bitsB, kH * kStride);
-    boardPuts("-- sixteen rows a push, the whole frame: arms on, and the previous arms, each "
-              "against the portable arms --\n  ");
+    boardPuts("-- sixteen rows a push, the whole frame: arms on, and the median's unaligned "
+              "arm, each against the portable arms --\n  ");
     boardPutU32(static_cast<uint32_t>(badChunk));
     boardPuts(badChunk == 0 ? " words differ\n" : " words DIFFER\n");
     if (bad != 0 || badPred != 0 || badChunk != 0) {
@@ -286,12 +283,12 @@ void cmdSensor(const char*) {
         c[kMisOn][r] = timeEdge(1);
         c[kStrOn][r] = timeStream(g_bits);
         c[kChOn][r] = timeChunked(g_bits);
-        setNew(false);
+        setMedianAligned(false);
         c[kMedUn][r] = timeMedian();
         c[kMedMisOff][r] = timeMedian(1);
         c[kStrPrev][r] = timeStream(g_bits);
         c[kChPrev][r] = timeChunked(g_bits);
-        setNew(true);
+        setMedianAligned(true);
         setAligned(false);
         c[kEdgeUn][r] = timeEdge(0);
         c[kMisOff][r] = timeEdge(1);

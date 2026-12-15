@@ -316,12 +316,11 @@ class Session:
         try:
             self.sock.close()
         finally:
-            if self.bridge is None:
-                return
-            try:
-                self.bridge.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.bridge.kill()
+            if self.bridge is not None:
+                try:
+                    self.bridge.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.bridge.kill()
 
     def __enter__(self):
         return self

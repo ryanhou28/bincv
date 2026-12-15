@@ -416,8 +416,8 @@ BINCV_TEST(Stereo, StagedArmIsBitExact) {
             const bool ok = impl::stereoStagedPlan<uint32_t>(kW, kH, ax, ay, sh.winW, sh.winH,
                                                              lo, hi).ok;
             ok ? ++staged : ++declined;
-            // The case the plan once accepted: the window left of column 0, the strip
-            // of a scan below zero inside the frame.
+            // A window left of column 0 whose strip, the scan being below zero, lies
+            // inside the frame: the strip's bounds alone would pass it.
             const long long sx = ax - hi - 1, sw = sh.winW + (hi - lo) + 2;
             if (ax < 0 && sx >= 0 && sx + sw <= static_cast<long long>(kW) && sw <= 32 &&
                 ay >= 0 && ay + sh.winH <= static_cast<long long>(kH)) {
