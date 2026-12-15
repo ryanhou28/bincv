@@ -920,7 +920,7 @@ opencv	test_pyramid	262480	0
 opencv	test_derivative	48526	0
 opencv	test_covariance	17704	0
 opencv	test_corner	3925	0
-opencv	test_opticalflow	523	0
+opencv	test_opticalflow	529	0
 opencv	test_pack	72	0
 opencv	test_sequence	73	0
 opencv	test_edge	31	0
@@ -943,6 +943,7 @@ opencv	test_census	102	0
 opencv	test_dense_disparity	27	0
 opencv	test_grid_corners	74697	0
 opencv	test_lk_forms_off	61	0
+opencv	test_blockmatch	129	0
 opencv	test_edge_dsp	31	0
 opencv	test_median_wide_dsp	6	0
 opencv	test_median_edge_stream_dsp	782	0
@@ -971,7 +972,7 @@ core	test_pyramid	236587	0
 core	test_derivative	47675	0
 core	test_covariance	17704	0
 core	test_corner	3925	0
-core	test_opticalflow	431	0
+core	test_opticalflow	437	0
 core	test_pack	72	0
 core	test_sequence	73	0
 core	test_edge	30	0
@@ -994,6 +995,7 @@ core	test_census	102	0
 core	test_dense_disparity	24	0
 core	test_grid_corners	74697	0
 core	test_lk_forms_off	61	0
+core	test_blockmatch	129	0
 core	test_edge_dsp	30	0
 core	test_median_wide_dsp	5	0
 core	test_median_edge_stream_dsp	782	0
@@ -1020,7 +1022,7 @@ noexcept	test_pyramid	236587	0
 noexcept	test_derivative	47675	0
 noexcept	test_covariance	17704	0
 noexcept	test_corner	3925	0
-noexcept	test_opticalflow	431	0
+noexcept	test_opticalflow	437	0
 noexcept	test_pack	72	0
 noexcept	test_sequence	73	0
 noexcept	test_edge	30	0
@@ -1043,6 +1045,7 @@ noexcept	test_census	102	0
 noexcept	test_dense_disparity	24	0
 noexcept	test_grid_corners	74697	0
 noexcept	test_lk_forms_off	61	0
+noexcept	test_blockmatch	129	0
 noexcept	test_edge_dsp	30	0
 noexcept	test_median_wide_dsp	5	0
 noexcept	test_median_edge_stream_dsp	782	0
@@ -1069,7 +1072,7 @@ debug	test_pyramid	236587	0
 debug	test_derivative	47675	0
 debug	test_covariance	17704	0
 debug	test_corner	3925	0
-debug	test_opticalflow	429	0
+debug	test_opticalflow	435	0
 debug	test_pack	72	0
 debug	test_sequence	73	0
 debug	test_edge	30	0
@@ -1092,6 +1095,7 @@ debug	test_census	102	0
 debug	test_dense_disparity	24	0
 debug	test_grid_corners	74697	0
 debug	test_lk_forms_off	13	0
+debug	test_blockmatch	129	0
 debug	test_edge_dsp	30	0
 debug	test_median_wide_dsp	5	0
 debug	test_median_edge_stream_dsp	782	0

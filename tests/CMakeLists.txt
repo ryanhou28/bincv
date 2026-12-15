@@ -241,7 +241,7 @@ set(BINCV_CORE_TESTS test_binMat test_quantMat test_storage test_error test_erro
                      test_subpix test_view_narrow test_occupancy test_simd test_ransac test_essential
                      test_essential_known_rotation
                      test_orientation test_stereo test_census test_dense_disparity
-                     test_grid_corners test_lk_forms_off)
+                     test_grid_corners test_lk_forms_off test_blockmatch)
 
 # The default of BINCV_LK_NARROW_FORMS on cores no test host is: the gate header is
 # included under each core's predefined macros, one object per case

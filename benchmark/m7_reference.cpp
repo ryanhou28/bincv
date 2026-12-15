@@ -7,6 +7,7 @@
 //                                        (ESSENTIAL, KNOWNROT), or with --dump the lines
 //                                        its ESSENTIALDUMP prints
 //   ./m7_reference subpix [--dump]      the same for bincv_m7_subpix and SUBPIXDUMP
+//   ./m7_reference blockmatch           the digest bincv_m7_blockmatch prints (BLOCKMATCH)
 //
 // (The sparse stereo digests come from stereo_benchmark, which builds its pair from the
 // same header as bincv_m7_stereo.)
@@ -16,6 +17,8 @@
 #include <cstring>
 #include <vector>
 
+#include "bincv/ops/blockMatch.hpp"
+#include "blockmatch_scene.hpp"
 #include "essential_scene.hpp"
 #include "subpix_scene.hpp"
 
@@ -138,6 +141,39 @@ int subpix(bool dump) {
     return 0;
 }
 
+int blockmatch() {
+    using namespace bmscene;
+    std::vector<uint32_t> prev(kPlaneWords), next(kPlaneWords);
+    std::vector<bincv::Point2f> pts(kMaxPoints), out(kMaxPoints);
+    std::vector<uint8_t> status(kMaxPoints);
+    std::vector<float> err(kMaxPoints);
+    const size_t n = build(prev.data(), next.data(), pts.data());
+    bincv::BlockMatchLevel<uint32_t> level;
+    level.prev = bincv::BinMatConstView<uint32_t>{prev.data(), kW, kH, kStrideWords};
+    level.next = bincv::BinMatConstView<uint32_t>{next.data(), kW, kH, kStrideWords};
+    uint32_t digest = kFnvSeed;
+    for (const Arm& a : kArms) {
+        bincv::BlockMatchParams p;
+        p.searchRadius = a.radius;
+        p.winWidth = a.win;
+        p.winHeight = a.win;
+        p.subPixel = true;
+        p.useInitialFlow = a.start != Start::Unseeded;
+        guess(pts.data(), out.data(), n, a.start);
+        bincv::calcOpticalFlowBlockMatch<uint32_t>(&level, 1, pts.data(), out.data(),
+                                                   status.data(), err.data(), n, p);
+        size_t exact = 0;
+        for (size_t i = 0; i < n; ++i)
+            exact += status[i] == 1 && err[i] == 0.0f && found(pts[i], out[i]);
+        std::printf("  %sR=%d win=%d exact=%zu\n", startName(a.start), a.radius, a.win, exact);
+        digest = fnv1a(digest, out.data(), n * sizeof(bincv::Point2f));
+        digest = fnv1a(digest, err.data(), n * sizeof(float));
+        digest = fnv1a(digest, status.data(), n);
+    }
+    std::printf("  %zu points, digest %08x\n", n, digest);
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -146,6 +182,7 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[1], "essential") == 0) return essential(dump);
         if (std::strcmp(argv[1], "subpix") == 0) return subpix(dump);
     }
-    std::printf("usage: m7_reference essential|subpix [--dump]\n");
+    if (argc == 2 && std::strcmp(argv[1], "blockmatch") == 0) return blockmatch();
+    std::printf("usage: m7_reference essential|subpix [--dump] | blockmatch\n");
     return 2;
 }
