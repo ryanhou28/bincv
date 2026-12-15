@@ -386,10 +386,10 @@ inline bool& edgeAlignedRowEnabled() {
 
 /// @brief The narrowest row ending in a partial chunk (`width % 8 != 0`) that the
 /// aligned arm takes; a row of whole chunks takes it at any width. **INTERNAL.**
-/// On a Cortex-M7 the stage over a 188x120 frame timed 1.16x faster with the
+/// On a Cortex-M7 the stage over a 188x120 frame timed 1.17x faster with the
 /// partial-chunk arm than without it, and over a 94x60 frame 0.97x, so the arm runs
-/// from the narrower width it was measured to win at. Widths between are unmeasured.
-/// 0 takes every width, for the board's comparison and the tests.
+/// from 188, the width it was measured to win at; widths between are unmeasured. 0
+/// takes every width, for the board's comparison and the tests.
 inline constexpr size_t kEdgeAlignedTailMinWidth = 188;
 
 inline size_t& edgeAlignedTailMinWidth() {

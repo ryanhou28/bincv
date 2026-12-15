@@ -50,12 +50,13 @@
 /// ---------------------------------------------------------------------------
 /// WHICH ARM RUNS BY DEFAULT, AND WHERE THAT WAS MEASURED
 ///
-/// - x86-64: the AVX2 arm, 2.0x the scalar body and 1.6x `cv::resize` on one thread.
-///   SWAR is off: it timed level with the scalar body, which the compiler vectorizes.
-///   32-bit x86 takes the same defaults, unmeasured. MSVC states no byte order and
-///   compiles no AVX2 arm here, so it runs the scalar body.
-/// - Cortex-M7: the DSP arm, `Tree` form (below). SWAR is 1.52x the scalar body there,
-///   so it is the default on a core with neither a vector unit nor the DSP extension.
+/// - x86-64: the AVX2 arm, 2.0x the scalar body and 1.5x to 1.6x `cv::resize` on one
+///   thread. SWAR is off: it timed level with the scalar body, which the compiler
+///   vectorizes. 32-bit x86 takes the same defaults, unmeasured. MSVC states no byte
+///   order and compiles no AVX2 arm here, so it runs the scalar body.
+/// - Cortex-M7: the DSP arm, `Tree` form (below), 1.14x SWAR. SWAR is 1.52x the scalar
+///   body there, so it is the default on a core with neither a vector unit nor the DSP
+///   extension.
 /// - **aarch64: unmeasured.** The NEON arm is on by default, and SWAR behind it, by the
 ///   same reasoning as the measured targets; nothing has timed either there.
 ///
@@ -171,12 +172,14 @@ inline bool& areaHalfDspEnabled() {
 /// - `Tree`: the even and odd bytes summed in two independent pairs of `uxtab16` and
 ///   joined by one plain add, so the dependent chain is three deep instead of four.
 ///
-/// `Tree` is the default because the call it serves is the fused half-size sensor stage
-/// (ops/areaHalfMedianEdgeStream.hpp), where on a Cortex-M7 it is the faster form:
-/// 1,157,212 cycles a 752x480 frame against `Chain`'s 1,234,761. **The whole-frame call
-/// pays for that choice:** alone over a frame `Tree` takes 528,323 cycles against
-/// `Chain`'s 491,944, 7.4% more. A caller who boxes whole frames and nothing else gets
-/// the faster box by setting `Chain`.
+/// `Tree` is the default. On a Cortex-M7 neither form is reliably the faster: their
+/// order turns over with the layout of the image around them, though their own
+/// instructions do not change. Inside the fused half-size sensor stage
+/// (ops/areaHalfMedianEdgeStream.hpp) one image timed `Tree` at 1,157,212 cycles a
+/// 752x480 frame against `Chain`'s 1,234,761, another at 1,129,099 against 1,098,233;
+/// alone over a frame, 528,323 against 491,944 in one and 528,146 against 538,866 in
+/// another. Either form moves by up to 9.5% between images, more than the gap between
+/// them in any one.
 enum class AreaHalfDspForm { Chain, Tree };
 
 inline AreaHalfDspForm& areaHalfDspForm() {

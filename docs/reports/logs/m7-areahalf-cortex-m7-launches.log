@@ -4,141 +4,141 @@
 # arch:     cortex-m7
 # host:     NUCLEO-H753ZI (STM32H753ZI)
 # compiler: arm-none-eabi-g++ (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
-# commit:   2d1c0fc (dirty)
-# sources:  include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/dsp.hpp=73c287072c7d include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/ops/areaHalfMedianEdgeStream.hpp=431c30308f20 include/bincv/ops/edge.hpp=e761ed67f15b include/bincv/ops/medianEdgeStream.hpp=34f124ce2c98 include/bincv/ops/medianWide.hpp=6a7065568d79 include/bincv/ops/resizeAreaHalf.hpp=5cca2efc4f8b targets/stm32h753/bincv_m7_areahalf.cpp=bc164ffb40f9 targets/stm32h753/board.c=ab5621aa2813 targets/stm32h753/board.h=3967e62ac995 targets/stm32h753/m7_harness.cpp=a308cda46d25 targets/stm32h753/m7_harness.hpp=4ae6cf7e2678 targets/stm32h753/startup.c=db5771d4d7f2 targets/stm32h753/string.c=85ca2e9bf016 targets/stm32h753/syscalls.c=cc70640148f0
-# image:    targets/stm32h753/bincv_m7_areahalf.bin sha256 97c7278b1420
+# commit:   0228ae7 (dirty)
+# sources:  include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=19736b8d5614 include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=ba680e237764 include/bincv/impl/dsp.hpp=73c287072c7d include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/ops/areaHalfMedianEdgeStream.hpp=df4c25dac55d include/bincv/ops/edge.hpp=adcdd9f6f56d include/bincv/ops/medianEdgeStream.hpp=34f124ce2c98 include/bincv/ops/medianWide.hpp=bcedad49f81a include/bincv/ops/resizeAreaHalf.hpp=15ede860c681 targets/stm32h753/bincv_m7_areahalf.cpp=4e53ac3b017c targets/stm32h753/board.c=ab5621aa2813 targets/stm32h753/board.h=3967e62ac995 targets/stm32h753/m7_harness.cpp=a308cda46d25 targets/stm32h753/m7_harness.hpp=4ae6cf7e2678 targets/stm32h753/startup.c=db5771d4d7f2 targets/stm32h753/string.c=85ca2e9bf016 targets/stm32h753/syscalls.c=cc70640148f0
+# image:    targets/stm32h753/bincv_m7_areahalf.bin sha256 8b5a8c44efbc
 # board:    HELLO bincv-m7 image=areahalf proto=1 clock_hz=480000000 baud=4000000 stack_bytes=16384 caches=ID
-# clock:    CLOCK configured_hz=480000000 measured_hz=478889905
-# date:     2026-12-12T04:23:28-08:00
+# clock:    CLOCK configured_hz=480000000 measured_hz=478030053
+# date:     2026-12-14T18:36:30-08:00
 # Each launch is a system reset: caches, stack and statics start cold.
 # NO launch is discarded.
 
 ### run 1
-CLOCK configured_hz=480000000 measured_hz=478966553
+CLOCK configured_hz=480000000 measured_hz=478112409
 OK
 -- the box's SWAR and DSP arms against its scalar body, whole frame --
   0 values differ
 -- the fused stream and the staged one, every arm, against the portable chain --
   0 words differ
--- the stream at 376, 188 and 94 wide, aligned rows on, edge's off, all off, against the portable arms --
+-- the stream at 376, 188 and 94 wide, defaults, edge tail at every width, edge's aligned rows off, all off, against the portable arms --
   0 words differ
 -- cycles a frame, median of 5 --
-  box 752x480 -> 376x240, scalar body  919414 cyc
-  box 752x480 -> 376x240, 32-bit SWAR arm  604982 cyc
-  box 752x480 -> 376x240, DSP arm, chained  491944 cyc
-  box 752x480 -> 376x240, DSP arm, tree  528323 cyc
-  box 752x480 -> 376x240, DSP arm, mixed with SWAR  541258 cyc
-    SWAR buys over scalar 1.51x
-    DSP chained buys over SWAR 1.22x
-  fused stream 752x480 in, 376x240 out, DSP box chained  1234761 cyc
-  fused stream, DSP box tree  1157212 cyc
-  fused stream, DSP box mixed  1239746 cyc
-  fused stream, SWAR box  1296616 cyc
-  fused stream, scalar box  1518666 cyc
-  fused stream, DSP box, aligned median/edge rows off  1584360 cyc
-  staged: 8 rows boxed (DSP), pushed to MedianEdgeStream  1195801 cyc
-    staged / fused 0.96x
-  staged, DSP box tree  1271717 cyc
-    staged / fused, DSP box tree 1.09x
-  MedianEdgeStream 376x240 over a boxed frame (no box)  677845 cyc
-  MedianEdgeStream 752x480 (the stage replaced)  2491932 cyc
-    full size / fused 2.01x
-  stream 188x120, aligned rows (edge tail handled)  223433 cyc
-  stream 188x120, edge aligned off (as before)  258997 cyc
-  stream 188x120, aligned rows off  302630 cyc
-    tail buys at 188 1.15x
-  stream 184x120, aligned rows (a multiple of 8)  201261 cyc
-  stream 94x60, aligned rows (edge tail; the median's declines)  104718 cyc
-  stream 94x60, edge aligned off  102409 cyc
-  stream 94x60, aligned rows off (as before)  101699 cyc
+  box 752x480 -> 376x240, scalar body  919713 cyc
+  box 752x480 -> 376x240, 32-bit SWAR arm  604031 cyc
+  box 752x480 -> 376x240, DSP arm, chained  538866 cyc
+  box 752x480 -> 376x240, DSP arm, tree (the default)  528146 cyc
+    SWAR buys over scalar 1.52x
+    DSP chained buys over SWAR 1.12x
+    DSP tree buys over SWAR 1.14x
+  fused stream 752x480 in, 376x240 out, DSP box tree (the default)  1129099 cyc
+  fused stream, DSP box chained  1098233 cyc
+  fused stream, SWAR box  1207198 cyc
+  fused stream, scalar box  1522149 cyc
+  fused stream, DSP box tree, aligned median/edge rows off  1467335 cyc
+  staged: 8 rows boxed (DSP tree), pushed to MedianEdgeStream  1224709 cyc
+    staged / fused, DSP box tree 1.08x
+  staged, DSP box chained  1222450 cyc
+    staged chained / fused tree 1.08x
+  MedianEdgeStream 376x240 over a boxed frame (no box)  672925 cyc
+  MedianEdgeStream 752x480 (the stage replaced)  2495447 cyc
+    full size / fused 2.21x
+  stream 188x120, defaults (edge partial chunk on)  226266 cyc
+  stream 188x120, edge's aligned rows off, median's on  266652 cyc
+  stream 188x120, aligned rows off  306903 cyc
+    edge tail buys at 188 1.17x
+  stream 184x120, defaults (a multiple of 8)  198190 cyc
+  stream 94x60, defaults (edge partial chunk off below its minimum width)  104578 cyc
+  stream 94x60, edge partial chunk at every width  105589 cyc
+  stream 94x60, aligned rows off  102449 cyc
+    defaults against aligned rows off at 94 (~1.00x: the width gate excludes it) 0.97x
     edge tail buys at 94 0.97x
 OK
-STACK used_bytes=1204 of 16384
+STACK used_bytes=1196 of 16384
 OK
 ### run 2
-CLOCK configured_hz=480000000 measured_hz=479001925
+CLOCK configured_hz=480000000 measured_hz=478183733
 OK
 -- the box's SWAR and DSP arms against its scalar body, whole frame --
   0 values differ
 -- the fused stream and the staged one, every arm, against the portable chain --
   0 words differ
--- the stream at 376, 188 and 94 wide, aligned rows on, edge's off, all off, against the portable arms --
+-- the stream at 376, 188 and 94 wide, defaults, edge tail at every width, edge's aligned rows off, all off, against the portable arms --
   0 words differ
 -- cycles a frame, median of 5 --
-  box 752x480 -> 376x240, scalar body  919482 cyc
-  box 752x480 -> 376x240, 32-bit SWAR arm  604983 cyc
-  box 752x480 -> 376x240, DSP arm, chained  491914 cyc
-  box 752x480 -> 376x240, DSP arm, tree  528327 cyc
-  box 752x480 -> 376x240, DSP arm, mixed with SWAR  541272 cyc
-    SWAR buys over scalar 1.51x
-    DSP chained buys over SWAR 1.22x
-  fused stream 752x480 in, 376x240 out, DSP box chained  1231815 cyc
-  fused stream, DSP box tree  1158396 cyc
-  fused stream, DSP box mixed  1239588 cyc
-  fused stream, SWAR box  1295950 cyc
-  fused stream, scalar box  1518542 cyc
-  fused stream, DSP box, aligned median/edge rows off  1581943 cyc
-  staged: 8 rows boxed (DSP), pushed to MedianEdgeStream  1195326 cyc
-    staged / fused 0.97x
-  staged, DSP box tree  1272961 cyc
-    staged / fused, DSP box tree 1.09x
-  MedianEdgeStream 376x240 over a boxed frame (no box)  678436 cyc
-  MedianEdgeStream 752x480 (the stage replaced)  2492889 cyc
-    full size / fused 2.02x
-  stream 188x120, aligned rows (edge tail handled)  223456 cyc
-  stream 188x120, edge aligned off (as before)  259100 cyc
-  stream 188x120, aligned rows off  302630 cyc
-    tail buys at 188 1.15x
-  stream 184x120, aligned rows (a multiple of 8)  201276 cyc
-  stream 94x60, aligned rows (edge tail; the median's declines)  104632 cyc
-  stream 94x60, edge aligned off  102422 cyc
-  stream 94x60, aligned rows off (as before)  101698 cyc
+  box 752x480 -> 376x240, scalar body  919713 cyc
+  box 752x480 -> 376x240, 32-bit SWAR arm  604031 cyc
+  box 752x480 -> 376x240, DSP arm, chained  538866 cyc
+  box 752x480 -> 376x240, DSP arm, tree (the default)  528146 cyc
+    SWAR buys over scalar 1.52x
+    DSP chained buys over SWAR 1.12x
+    DSP tree buys over SWAR 1.14x
+  fused stream 752x480 in, 376x240 out, DSP box tree (the default)  1129099 cyc
+  fused stream, DSP box chained  1098233 cyc
+  fused stream, SWAR box  1207198 cyc
+  fused stream, scalar box  1522149 cyc
+  fused stream, DSP box tree, aligned median/edge rows off  1467335 cyc
+  staged: 8 rows boxed (DSP tree), pushed to MedianEdgeStream  1224709 cyc
+    staged / fused, DSP box tree 1.08x
+  staged, DSP box chained  1222450 cyc
+    staged chained / fused tree 1.08x
+  MedianEdgeStream 376x240 over a boxed frame (no box)  672925 cyc
+  MedianEdgeStream 752x480 (the stage replaced)  2495447 cyc
+    full size / fused 2.21x
+  stream 188x120, defaults (edge partial chunk on)  226266 cyc
+  stream 188x120, edge's aligned rows off, median's on  266652 cyc
+  stream 188x120, aligned rows off  306903 cyc
+    edge tail buys at 188 1.17x
+  stream 184x120, defaults (a multiple of 8)  198190 cyc
+  stream 94x60, defaults (edge partial chunk off below its minimum width)  104578 cyc
+  stream 94x60, edge partial chunk at every width  105589 cyc
+  stream 94x60, aligned rows off  102449 cyc
+    defaults against aligned rows off at 94 (~1.00x: the width gate excludes it) 0.97x
     edge tail buys at 94 0.97x
 OK
-STACK used_bytes=1204 of 16384
+STACK used_bytes=1196 of 16384
 OK
 ### run 3
-CLOCK configured_hz=480000000 measured_hz=479142837
+CLOCK configured_hz=480000000 measured_hz=478016149
 OK
 -- the box's SWAR and DSP arms against its scalar body, whole frame --
   0 values differ
 -- the fused stream and the staged one, every arm, against the portable chain --
   0 words differ
--- the stream at 376, 188 and 94 wide, aligned rows on, edge's off, all off, against the portable arms --
+-- the stream at 376, 188 and 94 wide, defaults, edge tail at every width, edge's aligned rows off, all off, against the portable arms --
   0 words differ
 -- cycles a frame, median of 5 --
-  box 752x480 -> 376x240, scalar body  919414 cyc
-  box 752x480 -> 376x240, 32-bit SWAR arm  604982 cyc
-  box 752x480 -> 376x240, DSP arm, chained  491944 cyc
-  box 752x480 -> 376x240, DSP arm, tree  528323 cyc
-  box 752x480 -> 376x240, DSP arm, mixed with SWAR  541258 cyc
-    SWAR buys over scalar 1.51x
-    DSP chained buys over SWAR 1.22x
-  fused stream 752x480 in, 376x240 out, DSP box chained  1234761 cyc
-  fused stream, DSP box tree  1157212 cyc
-  fused stream, DSP box mixed  1239746 cyc
-  fused stream, SWAR box  1296616 cyc
-  fused stream, scalar box  1518666 cyc
-  fused stream, DSP box, aligned median/edge rows off  1584360 cyc
-  staged: 8 rows boxed (DSP), pushed to MedianEdgeStream  1195801 cyc
-    staged / fused 0.96x
-  staged, DSP box tree  1271717 cyc
-    staged / fused, DSP box tree 1.09x
-  MedianEdgeStream 376x240 over a boxed frame (no box)  677845 cyc
-  MedianEdgeStream 752x480 (the stage replaced)  2491932 cyc
-    full size / fused 2.01x
-  stream 188x120, aligned rows (edge tail handled)  223433 cyc
-  stream 188x120, edge aligned off (as before)  258997 cyc
-  stream 188x120, aligned rows off  302630 cyc
-    tail buys at 188 1.15x
-  stream 184x120, aligned rows (a multiple of 8)  201261 cyc
-  stream 94x60, aligned rows (edge tail; the median's declines)  104718 cyc
-  stream 94x60, edge aligned off  102409 cyc
-  stream 94x60, aligned rows off (as before)  101699 cyc
+  box 752x480 -> 376x240, scalar body  919713 cyc
+  box 752x480 -> 376x240, 32-bit SWAR arm  604031 cyc
+  box 752x480 -> 376x240, DSP arm, chained  538866 cyc
+  box 752x480 -> 376x240, DSP arm, tree (the default)  528146 cyc
+    SWAR buys over scalar 1.52x
+    DSP chained buys over SWAR 1.12x
+    DSP tree buys over SWAR 1.14x
+  fused stream 752x480 in, 376x240 out, DSP box tree (the default)  1129099 cyc
+  fused stream, DSP box chained  1098233 cyc
+  fused stream, SWAR box  1207198 cyc
+  fused stream, scalar box  1522149 cyc
+  fused stream, DSP box tree, aligned median/edge rows off  1467335 cyc
+  staged: 8 rows boxed (DSP tree), pushed to MedianEdgeStream  1224709 cyc
+    staged / fused, DSP box tree 1.08x
+  staged, DSP box chained  1222450 cyc
+    staged chained / fused tree 1.08x
+  MedianEdgeStream 376x240 over a boxed frame (no box)  672925 cyc
+  MedianEdgeStream 752x480 (the stage replaced)  2495447 cyc
+    full size / fused 2.21x
+  stream 188x120, defaults (edge partial chunk on)  226266 cyc
+  stream 188x120, edge's aligned rows off, median's on  266652 cyc
+  stream 188x120, aligned rows off  306903 cyc
+    edge tail buys at 188 1.17x
+  stream 184x120, defaults (a multiple of 8)  198190 cyc
+  stream 94x60, defaults (edge partial chunk off below its minimum width)  104578 cyc
+  stream 94x60, edge partial chunk at every width  105589 cyc
+  stream 94x60, aligned rows off  102449 cyc
+    defaults against aligned rows off at 94 (~1.00x: the width gate excludes it) 0.97x
     edge tail buys at 94 0.97x
 OK
-STACK used_bytes=1204 of 16384
+STACK used_bytes=1196 of 16384
 OK
 
-# date:     2026-12-12T04:23:32-08:00
+# date:     2026-12-14T18:36:35-08:00
 # done

@@ -126,6 +126,7 @@ declare -A EXCLUDED=(
   [test_opencv_interop]="needs OpenCV, which is not an embedded dependency."
   [test_equivalence]="needs OpenCV; guarded by its own #error."
   [test_covariance_n_bound]="a deliberate compile FAILURE, driven by tests/expect_fatal.cmake. Checked below rather than skipped."
+  [test_area_half_signed]="a deliberate compile FAILURE, once per entry point (tests/CMakeLists.txt). Checked below rather than skipped."
 )
 
 echo "  not compiled here, by design:"
@@ -196,15 +197,20 @@ echo "  ${compiled} suite(s) compiled clean, ${failed} failed"
 # fail is not known to work, and a static_assert that stopped firing on this
 # target would look exactly like a pass.
 echo
-echo "  checking that the deliberate-failure suite still fails to compile..."
-if "${CXX}" ${MCPU} ${LANG_FLAGS} ${WARN} ${INCLUDES} \
-        -c "${SRC_DIR}/tests/test_covariance_n_bound.cpp" -o /dev/null 2>/dev/null; then
-    echo "    FAILED: test_covariance_n_bound COMPILED. Its static_assert is not firing"
-    echo "            on this target, so the bound it guards is unguarded here."
-    failed=$((failed + 1))
-else
-    echo "    ok -- it fails, as it must"
-fi
+echo "  checking that the deliberate-failure suites still fail to compile..."
+for fatal in "test_covariance_n_bound" "test_area_half_signed" \
+             "test_area_half_signed -DBINCV_SIGNED_STREAM=1"; do
+    read -r fatal_src fatal_def <<< "${fatal}"
+    # shellcheck disable=SC2086
+    if "${CXX}" ${MCPU} ${LANG_FLAGS} ${WARN} ${INCLUDES} ${fatal_def} \
+            -c "${SRC_DIR}/tests/${fatal_src}.cpp" -o /dev/null 2>/dev/null; then
+        echo "    FAILED: ${fatal} COMPILED. Its static_assert is not firing"
+        echo "            on this target, so what it refuses is accepted here."
+        failed=$((failed + 1))
+    else
+        echo "    ok -- ${fatal} fails, as it must"
+    fi
+done
 
 # --- the library must link into a real image ---------------------------------
 # Compiling every suite proves the headers are portable. It does not prove the
