@@ -2531,8 +2531,9 @@ BINCV_TEST(Flow, KeypointBatchIsBitExact_uint32_t) {
 // `[row][plane][lane]` arrays at every density, and the oracle is in turn held to a
 // third spelling that shares nothing with either -- the window sum `V * G`
 // accumulated pixel by pixel from the bits -- so the oracle is checked where the
-// batch is not compiled too. Where AVX2 is absent the batch's column repeats the
-// oracle's, so every machine executes the same checks.
+// batch is not compiled too. The batch's outputs start as the complement of the
+// oracle's, so a batch that wrote nothing would fail; where AVX2 is absent they are
+// the oracle's, so every machine executes the same checks.
 // ---------------------------------------------------------------------------
 namespace {
 
@@ -2597,9 +2598,14 @@ void batchMatchesOracle(const char* label) {
                                                   t10.data(), t11.data(), magX.data(),
                                                   signX.data(), magY.data(), signY.data(), rows,
                                                   oX, oY);
+            // The complement of the oracle's values, so a batch that writes nothing
+            // fails every lane; the oracle's own where there is no batch to run.
             int32_t bX[5 * L], bY[5 * L];
-            std::memcpy(bX, oX, sizeof bX);
-            std::memcpy(bY, oY, sizeof bY);
+            for (size_t k = 0; k < 5 * L; ++k) {
+                bX[k] = ~oX[k];
+                bY[k] = ~oY[k];
+            }
+            bool batchRan = false;
 #if defined(BINCV_X86_LK_BATCH)
             if (bincv::impl::hasLkBatch()) {
                 std::vector<uint32_t> splitP(planeWords), splitN(planeWords);
@@ -2607,8 +2613,13 @@ void batchMatchesOracle(const char* label) {
                                                 t11.data(), magX.data(), signX.data(),
                                                 magY.data(), signY.data(), rows, splitP.data(),
                                                 splitN.data(), bX, bY);
+                batchRan = true;
             }
 #endif
+            if (!batchRan) {
+                std::memcpy(bX, oX, sizeof bX);
+                std::memcpy(bY, oY, sizeof bY);
+            }
             const uint32_t* const values[5] = {t00.data(), t01.data(), t10.data(), t11.data(),
                                                self.data()};
             for (size_t v = 0; v < 5; ++v) {
