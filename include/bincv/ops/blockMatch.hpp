@@ -51,8 +51,8 @@
 /// * **Views, never containers**.
 /// * **No heap, anywhere, and no scratch buffer.** The search keeps a running
 /// minimum rather than a cost surface: a `(2R+1)²` surface would be scratch,
-/// and the sub-pixel fit re-evaluates its four neighbours instead -- four window
-/// scores against the `(2R+1)²` the search already paid.
+/// and the sub-pixel fit re-evaluates the minimum and its four neighbours instead --
+/// five window scores against the `(2R+1)²` the search already paid.
 /// * **Never throws.** A track that fails reports `status[i] == 0`.
 /// * **Windows clip at the frame edge** and next-frame reads outside the level
 /// **replicate**, through the same `impl::clipRegion` and
@@ -94,7 +94,8 @@ struct BlockMatchParams {
     /// Hamming cost along each axis.
     /// @note This is the ONLY floating-point arithmetic in the operation, it runs
     /// once per point at level 0, and it exists because the integer floor is
-    /// 0.408 px (see the header). Four extra window scores per point.
+    /// 0.408 px (see the header). Five extra window scores per point: the four
+    /// neighbours of the integer minimum and the minimum again.
     bool subPixel = true;
 
     /// @brief Center each point's search on the estimate already in `nextPts`
@@ -121,8 +122,15 @@ struct BlockMatchParams {
     /// @note A guess whose displacement is not finite, or is more than 2^24 pixels
     /// on an axis, loses the point (`status` 0) rather than being converted: the
     /// conversion would be undefined. Its `nextPts` entry is left as the guess.
-    /// @note Off, the default, the operation is exactly what it was before the field
-    /// existed: the same nextPts and status, bit for bit.
+    /// @note **A point whose answer leaves the frame is lost**, by the LK tracker's
+    /// loss rule 3: the window centered on the returned position must have its origin,
+    /// `floor(next - (win - 1) / 2)`, inside `[-winWidth, width) x [-winHeight, height)`
+    /// of level 0. Without a guess the search stays within `searchRadius * (2^L - 1)`
+    /// pixels of the point; a guess removes that bound, and a search entirely in the
+    /// replicated border would otherwise report a match and a cost a caller's gate
+    /// could accept. Such a point keeps the guess in `nextPts`.
+    /// @note Off, the default, `nextPts` and `status` do not depend on any of this:
+    /// `test_blockmatch` pins their digest over a fixed set of scenes and parameters.
     bool useInitialFlow = false;
 };
 
@@ -195,9 +203,9 @@ BINCV_HOST_DEVICE inline double parabolicOffset(long long cm, long long c0, long
 
 /// @brief `v` rounded to the nearest integer, halves away from zero. **INTERNAL.**
 /// @note The caller range-checks `v` first; the conversion is otherwise undefined.
-inline long long roundHalfAwayToLL(float v) {
-    return static_cast<long long>(v < 0.0f ? -std::floor(0.5f - v) : std::floor(v + 0.5f));
-}
+/// `floor(v + 0.5f)` is not this: the add rounds, so 0.49999997f gives 1 and
+/// 8388609.0f gives 8388610.
+inline long long roundHalfAwayToLL(float v) { return std::llround(v); }
 
 } // namespace impl
 
@@ -205,15 +213,17 @@ inline long long roundHalfAwayToLL(float v) {
 /// **API TIER 3.**
 /// @param levels `levelCount` levels, **LEVEL 0 FIRST**, one bit per pixel.
 /// @param prevPts `pointCount` keypoints in LEVEL-0 coordinates. Read only.
-/// @param nextPts Out: tracked positions in LEVEL-0 coordinates, written for every
-/// point whether or not it was tracked.
+/// @param nextPts Tracked positions in LEVEL-0 coordinates. Out: written for every
+/// point, with `prevPts` where a point is lost. Under `useInitialFlow` also In: the
+/// guess each search is centered on, and a lost point's entry keeps its guess.
 /// @param status Out: 1 if tracked, 0 if lost. Every entry is written.
 /// @param err Out, optional (nullptr skips it): each point's best window cost at
 /// level 0, as the fraction of the window's pixels that differ -- the Hamming
 /// distance at the integer minimum over the number of pixels in the window, after
-/// clipping at the frame edge. On binary pixels that is the mean absolute
-/// difference, the LK tracker's `err`: 0 for an identical window, 1 for its
-/// complement. A lost point's entry is 0. Every entry is written.
+/// clipping at the frame edge: 0 for an identical window, 1 for its complement. The
+/// same units and denominator as the LK tracker's `err` (on binary pixels the mean
+/// absolute difference), but taken at the INTEGER minimum, not at the returned
+/// sub-pixel position. A lost point's entry is 0. Every entry is written.
 /// @param pointCount Number of keypoints.
 /// @param params Window, search radius, sub-pixel refinement, and whether
 /// `nextPts` carries a guess in (`useInitialFlow`).
@@ -347,7 +357,7 @@ inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, s
                                                        (region.x1 - region.x0));
             }
 
-            // SUB-PIXEL, level 0 only, four extra window scores. The integer floor
+            // SUB-PIXEL, level 0 only, five extra window scores. The integer floor
             // is 0.408 px and this is the only thing that addresses it.
             if (li == 0 && params.subPixel) {
                 const long long c0 = impl::hammingAt<WordType>(lv, region, estX, estY);
@@ -364,8 +374,23 @@ inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, s
             status[p] = 0;
             continue;
         }
-        nextPts[p].x = prevPts[p].x + static_cast<float>(static_cast<double>(estX) + subX);
-        nextPts[p].y = prevPts[p].y + static_cast<float>(static_cast<double>(estY) + subY);
+        const float nextX = prevPts[p].x + static_cast<float>(static_cast<double>(estX) + subX);
+        const float nextY = prevPts[p].y + static_cast<float>(static_cast<double>(estY) + subY);
+        // The LK tracker's loss rule 3 on the returned position, under a guess only:
+        // see `useInitialFlow`. Unseeded, the search's reach bounds the answer.
+        if (params.useInitialFlow) {
+            const long long originX = impl::floorToLL(nextX - halfWinX);
+            const long long originY = impl::floorToLL(nextY - halfWinY);
+            if (originX < -static_cast<long long>(winW) ||
+                originX >= static_cast<long long>(levels[0].width()) ||
+                originY < -static_cast<long long>(winH) ||
+                originY >= static_cast<long long>(levels[0].height())) {
+                status[p] = 0;
+                continue;
+            }
+        }
+        nextPts[p].x = nextX;
+        nextPts[p].y = nextY;
         if (err != nullptr) {
             err[p] = static_cast<float>(static_cast<double>(bestCost0) /
                                         static_cast<double>(windowPixels0));
@@ -373,8 +398,8 @@ inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, s
     }
 }
 
-/// @brief `calcOpticalFlowBlockMatch` without the per-point cost. **API TIER 3.**
-/// @note The original signature, kept: the same operation with `err` null.
+/// @brief `calcOpticalFlowBlockMatch` without the per-point cost: the convenience
+/// form, the same operation with `err` null. **API TIER 3.**
 template <typename WordType>
 inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, size_t levelCount,
                                       const Point2f* prevPts, Point2f* nextPts, uint8_t* status,
