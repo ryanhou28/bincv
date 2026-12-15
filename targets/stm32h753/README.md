@@ -1014,12 +1014,12 @@ block of rows into a staging buffer and pushing that to `MedianEdgeStream`, whic
 staged rows (8 × 376) beside that stream's own 4 rows (4,512 bytes) and copies one row a push.
 
 The same image times the stage at 188×120 and 94×60, the widths a quarter- and
-eighth-size frame has. There the DSP arms' aligned rows used to decline the row: the edge
-test's needed a width that is a multiple of 8, the median's a multiple of 4, and 188 and 94
-fell back to the unaligned arms. The edge test's aligned row now takes the row's last,
-partial chunk through a load that reads the bytes past the row as zero without loading
-them. The median's was given the same treatment, measured slower at 94 wide (below), and
-taken out: its aligned rows still need a multiple of 4.
+eighth-size frame has. Neither is a multiple of 8, which the edge test's aligned row needs
+for whole chunks, and 94 is not a multiple of 4, which the median's needs. The edge test's
+aligned row takes a row's last, partial chunk through a load that reads the bytes past the
+row as zero without loading them, from 188 wide (below). The median's aligned row was given
+the same treatment, measured slower at 94 wide, and is not in the library: it still needs a
+multiple of 4.
 
 ### The rule, written before measuring
 
