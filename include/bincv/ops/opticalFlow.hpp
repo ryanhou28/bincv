@@ -306,12 +306,12 @@
 #define BINCV_LK_UNROLL
 #endif
 
-// THE PER-ITERATION WINDOW SUMS ARE INLINED WHERE THE DOUBLE FORM CALLS THEM. They were
-// written into the Double form's loop, and the compiler inlined them there because that
-// was their only caller. With the Float and Fixed forms calling them too, it kept them
-// out of line, and the Double form's tracking measured 3.9% slower on the Cortex-M7 for
-// it. So the Double form inlines them by request, and the narrow forms share one
-// out-of-line copy (`LkWindowSums::getShared`) rather than taking two more.
+// THE PER-ITERATION WINDOW SUMS ARE INLINED WHERE THE DOUBLE FORM CALLS THEM, by
+// request. Left to the compiler (plain `inline`), the Double form's tracking measured
+// 1.4% to 3.8% slower on the Cortex-M7, in each of the four tracking images timed: stored
+// levels, on-demand levels with and without the narrow forms, and no FPU (200 frames of
+// EuRoC V1_02, every point the same either way). The narrow forms share one out-of-line
+// copy (`LkWindowSums::getShared`) rather than taking two more.
 #if defined(__GNUC__) || defined(__clang__)
 #define BINCV_LK_ALWAYS_INLINE __attribute__((always_inline)) inline
 #else
@@ -3006,6 +3006,10 @@ inline bool narrowFormFits(LKArithmetic arith, size_t bits, int winW, int winH) 
 
 /// @brief Loss rule 3's test, and rule 1's: a window origin outside the range the
 /// reference allows, which admits a window almost entirely outside the level.
+/// Only the narrow forms call it. The `Double` form spells the same test out, in
+/// `trackOnePoint` and in the batch: a call there, inlined or not, changes how GCC inlines
+/// the rest of `trackOnePoint`, and on the Cortex-M7 the `Double` form's tracking
+/// measured 0.9% to 5.4% slower with it, in each of the four tracking images timed.
 /// **INTERNAL.**
 inline bool originOutOfRange(long long x, long long y, const LKContext& c,
                              long long levelWidth, long long levelHeight) {
@@ -3236,7 +3240,8 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
     // LOSS RULE 1 -- the window's origin is out of range. The reference's
     // own bounds, which allow a window almost entirely outside; what is
     // outside is then clipped away rather than padded (deviation (ii)).
-    if (originOutOfRange(anchorX, anchorY, c, levelWidth, levelHeight)) {
+    if (anchorX < -static_cast<long long>(c.winW) || anchorX >= levelWidth ||
+        anchorY < -static_cast<long long>(c.winH) || anchorY >= levelHeight) {
         if (finest) c.status[p] = 0;
         return;
     }
@@ -3333,7 +3338,8 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
             const long long originY = floorToLL(nextY);
 
             // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
-            if (originOutOfRange(originX, originY, c, levelWidth, levelHeight)) {
+            if (originX < -static_cast<long long>(c.winW) || originX >= levelWidth ||
+                originY < -static_cast<long long>(c.winH) || originY >= levelHeight) {
                 if (finest) c.status[p] = 0;
                 inRange = false;
                 break;
@@ -3428,7 +3434,8 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
         const float finalY = c.nextPts[p].y - c.halfWinY;
         const long long finalOriginX = floorToLL(finalX);
         const long long finalOriginY = floorToLL(finalY);
-        if (originOutOfRange(finalOriginX, finalOriginY, c, levelWidth, levelHeight)) {
+        if (finalOriginX < -static_cast<long long>(c.winW) || finalOriginX >= levelWidth ||
+            finalOriginY < -static_cast<long long>(c.winH) || finalOriginY >= levelHeight) {
             // LOSS RULE 3, applied to the RETURNED estimate. The last
             // iteration's step can carry the point out of range after the
             // in-loop test has already passed, and `status` describes the
@@ -3740,7 +3747,8 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
             const float finalY = c.nextPts[s.p].y - c.halfWinY;
             const long long fx0 = floorToLL(finalX);
             const long long fy0 = floorToLL(finalY);
-            if (originOutOfRange(fx0, fy0, c, levelWidth, levelHeight)) {
+            if (fx0 < -static_cast<long long>(c.winW) || fx0 >= levelWidth ||
+                fy0 < -static_cast<long long>(c.winH) || fy0 >= levelHeight) {
                 c.status[s.p] = 0;
             } else if (c.err != nullptr || c.maxResidual > 0.0) {
                 const double offX = static_cast<double>(finalX) - static_cast<double>(s.prevX);
@@ -3771,7 +3779,8 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
             const float prevY = c.prevPts[p].y * scale - c.halfWinY;
             const long long anchorX = floorToLL(prevX);
             const long long anchorY = floorToLL(prevY);
-            if (originOutOfRange(anchorX, anchorY, c, levelWidth, levelHeight)) {
+            if (anchorX < -static_cast<long long>(c.winW) || anchorX >= levelWidth ||
+                anchorY < -static_cast<long long>(c.winH) || anchorY >= levelHeight) {
                 if (finest) c.status[p] = 0;
                 continue;
             }
@@ -3851,7 +3860,8 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
             const long long originX = floorToLL(s.nextX);
             const long long originY = floorToLL(s.nextY);
             // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
-            if (originOutOfRange(originX, originY, c, levelWidth, levelHeight)) {
+            if (originX < -static_cast<long long>(c.winW) || originX >= levelWidth ||
+                originY < -static_cast<long long>(c.winH) || originY >= levelHeight) {
                 if (finest) c.status[s.p] = 0;
                 s.inRange = false;
                 finishLane(L);

@@ -259,7 +259,7 @@ BINCV_TEST(MedianEdgeStream, EdgeTailAtTheLibrarysMinimum) {
     gEdgeTailMin = impl::kEdgeAlignedTailMinWidth;
     const size_t lo = impl::kEdgeAlignedTailMinWidth - 8;
 #else
-    const size_t lo = 116;
+    const size_t lo = 90;
 #endif
     size_t cases = 0;
     for (size_t w = lo; w < lo + 16; ++w) {
