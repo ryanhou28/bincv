@@ -1,6 +1,8 @@
 // sensorBinHalf (ops/sensorBinHalf.hpp): every arm against a per-pixel definition
-// written here, which is the MT9V034 model binVIO's dataset tool applies to its videos
-// (rows first, the darker kept at a difference of 50 or more, each mean rounded half up).
+// written here, which is the 8-bit model of the MT9V034's rule that binVIO's dataset
+// tool applies to its videos (rows first, the darker kept at a difference of 50 or
+// more, each mean rounded half up). It is the model that is held exact here; the header
+// says how far the model is from the sensor's own 10-bit arithmetic.
 //
 // WHAT IS SWEPT, AND WHY.
 //  * output widths 1 to 41 and a few far past them: the DSP arm steps four outputs,

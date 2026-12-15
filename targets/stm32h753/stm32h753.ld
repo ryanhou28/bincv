@@ -4,7 +4,8 @@
  * 752x480 BinMat pair plus a pyramid does not fit there, so measuring out of DTCM
  * would measure a configuration a real frame cannot use. The stack is the
  * exception -- it is small, hot, and the tracker's staging buffers live on it, so
- * it gets DTCM.
+ * it gets DTCM. An image can also ask for a buffer there by name (.dtcm, below the
+ * stack), as the sensor-stage bench does to time a stream's scratch in each bank.
  */
 ENTRY(Reset_Handler)
 

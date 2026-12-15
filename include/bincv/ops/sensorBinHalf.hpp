@@ -1,10 +1,10 @@
 #pragma once
 
 /// @file sensorBinHalf.hpp
-/// @brief An 8-bit image at half size in each axis by an image sensor's own 2x2
-/// binning rule: each column's two rows averaged unless they differ by `limit` or more,
-/// where the darker is kept; then each row's two columns averaged. Every mean rounds
-/// half up. **API TIER 3.**
+/// @brief An 8-bit image at half size in each axis by an 8-bit model of an image
+/// sensor's 2x2 binning rule: each column's two rows averaged unless they differ by
+/// `limit` or more, where the darker is kept; then each row's two columns averaged.
+/// Every mean rounds half up. **API TIER 3.**
 ///
 /// ---------------------------------------------------------------------------
 /// WHY THIS EXISTS
@@ -12,18 +12,28 @@
 /// A camera that bins on its sensor does not take the plain mean of a 2x2 block. The
 /// MT9V034 (onsemi MT9V034/D Rev. 7, "Pixel Binning") combines rows first, averaging
 /// the two unless they differ by 200 LSB or more of its 10-bit range, where it keeps
-/// the darker, and then averages columns. At 8 bits that limit is 50
-/// (`kMt9v034BinLimit`). A stereo rig whose right camera bins on its sensor while the
-/// left delivers full resolution needs the left camera's rows binned by the same rule,
-/// in software, for the two cameras' half-size edge maps to be one representation:
-/// edge maps from a box mean and from this rule disagree on 8-14% of pixels on EuRoC.
+/// the darker, and then averages columns. A stereo rig whose right camera bins on its
+/// sensor while the left delivers full resolution needs the left camera's rows binned
+/// by that rule, in software, for the two cameras' half-size edge maps to be one
+/// representation: edge maps from a box mean and from this rule disagree on 8-14% of
+/// pixels on EuRoC.
+///
+/// This is a model of the sensor's rule, not a bit-exact copy of it. The sensor bins
+/// its 10-bit values and then delivers 8 bits; this bins the 8-bit values a
+/// full-resolution camera delivers, with the limit scaled to 8 bits (200 of 1,023 is
+/// 50 of 255, `kMt9v034BinLimit`). The two can differ: 10-bit 400 and 405 deliver as
+/// 100 and 101, which this averages to 101, where the sensor's mean of 402.5 delivers as
+/// 100. Where both take the same branch of the rule they agree to within 1 LSB; a column
+/// pair whose 8-bit difference is exactly the limit can fall on the other side of the
+/// sensor's 200, and there they differ by up to about a quarter of the limit (13 LSB at
+/// 50).
 ///
 /// ops/areaHalfMedianEdgeStream.hpp's `SensorBinMedianEdgeStream` is the streaming
 /// form, fused ahead of the sensor stage; this is the whole-frame call and the row
 /// body both share.
 ///
 /// ---------------------------------------------------------------------------
-/// THE RULE, EXACTLY
+/// THE RULE THIS COMPUTES, EXACTLY
 ///
 /// For output pixel (x, y), with `a b` source row 2y's pixels 2x and 2x + 1 and `c d`
 /// row 2y + 1's:
@@ -41,9 +51,11 @@
 /// - the scalar body, which is also every row's tail and the oracle the arms are held
 ///   to;
 /// - the host's vector unit, AVX2 on x86 or NEON on aarch64: each has the rounded
-///   average, the minimum and the absolute difference of bytes as one instruction, so
-///   a column pair is five instructions for 32 or 16 of them, and the row pair is a
-///   pairwise widening add and a rounding shift (`impl::sensorBinSimdEnabled`);
+///   average and the minimum of bytes as one instruction, so a column pair is five
+///   instructions for 16 of them on NEON, which has the absolute difference and an
+///   unsigned compare too, and eight for 32 on AVX2, which makes both from saturating
+///   subtracts and a maximum; the row pair is a pairwise widening add and a rounding
+///   shift (`impl::sensorBinSimdEnabled`);
 /// - the ARMv7E-M DSP extension: `uqsub8` gives each byte's `max(p - q, 0)`, from which
 ///   the minimum is a plain subtract and the absolute difference an or; `usub8` against
 ///   the limit sets the GE flags `sel` reads; the rounded average is
