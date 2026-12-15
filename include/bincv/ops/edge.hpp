@@ -386,11 +386,13 @@ inline bool& edgeAlignedRowEnabled() {
 
 /// @brief The narrowest row ending in a partial chunk (`width % 8 != 0`) that the
 /// aligned arm takes; a row of whole chunks takes it at any width. **INTERNAL.**
-/// On a Cortex-M7 the stage over a 188x120 frame timed 1.17x faster with the
-/// partial-chunk arm than without it, and over a 94x60 frame 0.97x, so the arm runs
-/// from 188, the width it was measured to win at; widths between are unmeasured. 0
-/// takes every width, for the board's comparison and the tests.
-inline constexpr size_t kEdgeAlignedTailMinWidth = 188;
+/// On a Cortex-M7, timing the median-and-edge stream at every even width from 90 to 186
+/// that is not a multiple of 8, the partial-chunk arm was faster than the unaligned one
+/// at every width from 98 up, by 1.5% (122) to 31% (164), and slower at 94 (2.3%) and
+/// 90 (4.0%); 92 gained 3.7% on its own. So the arm runs from 98, where the unbroken run
+/// of widths that gain starts. 0 takes every width, for the board's comparison and the
+/// tests.
+inline constexpr size_t kEdgeAlignedTailMinWidth = 98;
 
 inline size_t& edgeAlignedTailMinWidth() {
     static size_t w = kEdgeAlignedTailMinWidth;

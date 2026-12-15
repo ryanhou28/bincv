@@ -250,8 +250,11 @@ size_t sweepOne(size_t ow, size_t oh, uint8_t threshold, uint64_t seed, unsigned
 } // namespace
 
 BINCV_TEST(AreaHalfMedianEdgeStream, EveryWidthAndHeight) {
-    static const size_t kWidths[] = {1,  2,  3,  4,  5,  15, 16, 17, 31, 32, 33, 34, 35,
-                                     36, 37, 38, 39, 40, 41, 42, 47, 63, 64, 65, 66, 94, 97};
+    // 34 to 42 and 124 to 131 put every residue mod 8 where the edge's aligned rows serve.
+    static const size_t kWidths[] = {1,   2,   3,   4,   5,   15,  16,  17,  31,  32,
+                                     33,  34,  35,  36,  37,  38,  39,  40,  41,  42,
+                                     47,  63,  64,  65,  66,  94,  97,  124, 125, 126,
+                                     127, 128, 129, 130, 131};
     size_t cases = 0;
     for (size_t ow : kWidths) {
         for (size_t oh = 1; oh <= 5; ++oh) {

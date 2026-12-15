@@ -285,7 +285,8 @@
 // every target, so the tests hold it to the arm a hardware count takes.
 // The window-count arms are kept OUT OF LINE: one call per window is nothing beside
 // the window's counting, and inlined they would grow the residual's dispatch past the
-// point the compiler goes on inlining it into the tracker.
+// point the compiler goes on inlining it into the tracker. BINCV_LK_OUT_OF_LINE is also
+// what keeps the other functions out of line that say so where they are defined.
 #if defined(__GNUC__) || defined(__clang__)
 #define BINCV_LK_OUT_OF_LINE __attribute__((noinline))
 #else
@@ -303,6 +304,18 @@
 #define BINCV_LK_UNROLL _Pragma("GCC unroll 16")
 #else
 #define BINCV_LK_UNROLL
+#endif
+
+// THE PER-ITERATION WINDOW SUMS ARE INLINED WHERE THE DOUBLE FORM CALLS THEM, by
+// request. Left to the compiler (plain `inline`), the Double form's tracking measured
+// 1.4% to 3.8% slower on the Cortex-M7, in each of the four tracking images timed: stored
+// levels, on-demand levels with and without the narrow forms, and no FPU (200 frames of
+// EuRoC V1_02, every point the same either way). The narrow forms share one out-of-line
+// copy (`LkWindowSums::getShared`) rather than taking two more.
+#if defined(__GNUC__) || defined(__clang__)
+#define BINCV_LK_ALWAYS_INLINE __attribute__((always_inline)) inline
+#else
+#define BINCV_LK_ALWAYS_INLINE inline
 #endif
 
 // The window-count arms: selected by default where a population count is software,
@@ -351,6 +364,10 @@
 #error "BINCV_LK_NARROW_CONVERT=0 on a target whose default selects the narrowed conversions"
 #endif
 
+// Whether the Float and Fixed forms (`LKParams::arithmetic`) are compiled: by default
+// only where the compiler reports no double-precision FPU. See the header.
+#include "../impl/lkForms.hpp"
+
 #include "../core/error.hpp"
 #include "../core/parallel.hpp"
 #include "../core/types.hpp"
@@ -397,6 +414,60 @@ enum class LKEntryLevel {
     /// a point near the edge gets a shallower pyramid rather than a padded one or
     /// a rejection. Level 0 is always used, whatever it clips -- it is the frame.
     DeepestFitting,
+};
+
+/// @brief The arithmetic of each tracking iteration: the bilinear weights, the
+/// right-hand side, the 2x2 solve and the stopping tests. **API TIER 3** -- OpenCV's
+/// tracker has one (single-precision solve, 14-bit fixed-point interpolation weights).
+/// @note The window sums are exact integers in every form; only what is done with
+/// them per iteration differs. `Double` gives the same points on every target whose
+/// `double` arithmetic is IEEE and correctly rounded -- in hardware, or in a software
+/// routine that rounds correctly -- where the compiler fuses none of its multiplies and
+/// adds. Neither is a given. GCC's default, `-ffp-contract=fast`, fuses them wherever the
+/// target has a fused multiply-add (an x86-64 build with `-mfma` or `-march=haswell`,
+/// AArch64), and the `Double` form does not ask otherwise. And not every software
+/// `double` rounds correctly: the Cortex-M7 board's images built without a double FPU
+/// link their own add, because the toolchain's is a unit in the last place off in one
+/// case (targets/stm32h753/board_dadd.c). The other two forms are for cores where
+/// `double` is not in hardware: there each `Double` iteration is about 50 calls into the
+/// compiler's software floating point. They give different points, so they are a
+/// caller's choice, never a silent default.
+/// @note **Measured on a Cortex-M7 (targets/stm32h753/README.md sections 9 and 10):
+/// `Float` is the choice for a core without a double FPU, with a single-precision FPU
+/// or with none.** It agreed with `Double` on every point of a 1,710-frame sequence at
+/// two sizes, and took 46% fewer cycles a point without a double FPU and 24% fewer with
+/// no FPU. `Fixed` was faster still with no FPU (39% fewer than `Double`) but failed the
+/// accuracy rule there -- one point in 15,666 settled 1 px away from `Double`'s answer
+/// where a control moved none -- so it is not recommended; a caller whose own accuracy
+/// rule admits it may select it.
+/// @note `Float` and `Fixed` are compiled where the compiler reports no double FPU
+/// (`BINCV_LK_NARROW_FORMS`, bincv/impl/lkForms.hpp); elsewhere a translation unit
+/// defines it to 1 to have them. Without them, selecting either loses every point (and
+/// asserts in a debug build).
+/// @note **Their integers have a bound.** A window's sums are at most
+/// `M = winWidth * winHeight * (2^N - 1)^2` in magnitude at an `N`-bit level. `Float`
+/// converts each through 32 bits and needs `M < 2^31`; `Fixed` forms its solve's
+/// numerator in 64 bits and needs `M < 2^22`. Every depth up to 6 meets both at the
+/// default 31x31 window (`N = 6` up to 32x32 for `Fixed`); `N = 7` meets `Float`'s
+/// there and not `Fixed`'s. A level that does not meet its form's bound loses every point (and asserts
+/// in a debug build) rather than overflow.
+enum class LKArithmetic {
+    /// IEEE `double` throughout. **What ships**: the same points on every target that
+    /// computes `double` as the note above says, and what every published tracker
+    /// figure measures.
+    Double,
+    /// IEEE `float` throughout, for a core whose FPU is single precision (Cortex-M4F,
+    /// M33, Xtensa LX7) or that has none: the measured choice for both. The determinant
+    /// and the eigenvalue gate start from exact integers; the eigenvalue is formed as
+    /// `2 det / (S + sqrt(D))`, which keeps its precision in `float` where
+    /// `(S - sqrt(D)) / 2` would cancel. Needs `M < 2^31` (above).
+    Float,
+    /// Integers, for a core with no FPU at all. OpenCV's 14-bit bilinear weights
+    /// (`W_BITS`), an exact integer right-hand side, the displacement in 16-bit fixed
+    /// point and one rounded integer division per component per iteration. The
+    /// eigenvalue gate and the final write of each point are `float`, once per point
+    /// and level. Failed the accuracy rule `Float` passed (above). Needs `M < 2^22`.
+    Fixed,
 };
 
 /// @brief The tracker's parameters, defaulted to the reference pipeline's verbatim.
@@ -484,6 +555,13 @@ struct LKParams {
     /// has to come from a measurement against track lifetime, not from the
     /// synthetic gap above, which is the easy case.
     float maxResidual = 0.0f;
+
+    /// @brief The per-iteration arithmetic; see `LKArithmetic`. **`Double` by default**,
+    /// the only form whose points are the same on every target.
+    /// @note `Float` and `Fixed` are judged against `Double` on real frame pairs by
+    /// `benchmark/lk_arith_accuracy.cpp`. The residual behind `err` and `maxResidual` is
+    /// `double` in every form: it is computed once per point, only when asked for.
+    LKArithmetic arithmetic = LKArithmetic::Double;
 };
 
 /// @brief One pyramid level's six planes: both frames, and the previous frame's
@@ -1023,8 +1101,9 @@ constexpr unsigned kSelfTerm = 1u << 4;
 /// @note One traversal, four tap words and one previous-frame word per word index,
 /// twenty popcounts per word. Nothing float is touched inside the loop.
 template <typename WordType>
-inline void residualSums(const LKLevel<WordType>& lv, const RegionWords<WordType>& r,
-                         long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
+BINCV_LK_ALWAYS_INLINE void residualSums(const LKLevel<WordType>& lv,
+                                         const RegionWords<WordType>& r,
+                                         long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
                          const StagedWindow<1, WordType>* = nullptr,
                          TapCache<1, WordType>* = nullptr, bool = false) {
     for (size_t y = r.y0; y < r.y1; ++y) {
@@ -1969,6 +2048,22 @@ inline void alignedResidualSumsImpl(const LKLevelN<N, WordType>& lv,
     }
 }
 
+/// @brief `alignedResidualSums` for a window known to be staged (an on-demand level's).
+/// **INTERNAL.** Kept out of line, as `alignedResidualSums` is wherever the tracker calls
+/// it: it is the popcount arm, which the window-count default does not run. Inlined
+/// into the `Double` form's `trackOnePoint`, its only caller where the narrow forms are
+/// not compiled, it made that form's tracking 2.8% slower on the Cortex-M7 although it
+/// never executed there.
+template <size_t N, typename WordType, bool UseNeon>
+BINCV_LK_OUT_OF_LINE inline void alignedResidualSumsStaged(
+    const LKLevelN<N, WordType>& lv, const RegionWords<WordType>& r, long long tapX,
+    long long tapY, TapSums& sumsX, TapSums& sumsY, const StagedWindow<N, WordType>* staged,
+    TapCache<N, WordType>* taps) {
+    if (r.x1 == r.x0) return;
+    alignedResidualSumsImpl<N, WordType, UseNeon, true>(lv, r, tapX, tapY, sumsX, sumsY, staged,
+                                                        taps);
+}
+
 template <size_t N, typename WordType, bool UseNeon>
 inline void alignedResidualSums(const LKLevelN<N, WordType>& lv, const RegionWords<WordType>& r,
                                 long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
@@ -2251,100 +2346,18 @@ BINCV_LK_OUT_OF_LINE inline void alignedResidualSumsWindowCount(const LKLevelN<N
     sumsY.self += sum[1][4];
 }
 
-/// @brief `b = sum(diff * grad)` at **N bits per pixel**, as ten exact integers.
-/// **INTERNAL, and the generic-N form of the function above.**
-///
-/// **THE RESIDUAL IDENTITY SURVIVES AN N-BIT ALPHABET UNCHANGED, AND THAT IS THE
-/// WHOLE REASON AN N-BIT TRACKER IS AFFORDABLE AT ALL.** Item 3 of THE BOUNDARY
-/// rests on bilinear interpolation being LINEAR in the four taps -- not on the
-/// taps being bits. A linear functional of a bit-sliced value is the weighted sum
-/// of its planes' popcounts, so widening the alphabet moves `sum(T * Ix)` from two
-/// popcounts to `2N^2` and changes nothing else: the four weights still leave the
-/// per-pixel loop, still combine five exact integers ONCE per window per
-/// iteration, and still round nothing before they are applied.
-///
-/// @note **`20 N^2` popcounts per word**, against 20 at N = 1, which this reduces
-/// to exactly: five plane sums (four taps and the previous frame) for each
-/// of two gradient components, `2N^2` popcounts each. That quadratic is the
-/// cost side of going to N bits and it is the same `3N^2 + N`-shaped growth
-/// ops/covariance.hpp pays -- both come from the SAME source, a product of
-/// two bit-sliced values needing every plane pair.
-/// @note The per-row partial sums are the same ten `long long`s at every N, for
-/// the reason the 1-bit form has them: a single accumulator
-/// across every row is one serialized dependency chain through the popcount
-/// latency. The count does not grow with N because `slicedSignedSum` folds
-/// its `N^2` terms internally.
-/// @note `4N` displaced row readers per row, not `4`. They are built once per row
-/// and are word-aligned reads of the same two next-frame rows per plane, so
-/// item 5 of THE BOUNDARY also survives: still no gather, still no per-pixel
-/// address arithmetic.
-template <size_t N, typename WordType, bool UseNeon = true>
-inline void residualSums(const LKLevelN<N, WordType>& lv, const RegionWords<WordType>& r,
-                         long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
-                         const StagedWindow<N, WordType>* staged = nullptr,
-                         TapCache<N, WordType>* taps = nullptr, unsigned skipTerms = 0) {
-    (void)skipTerms;  // only the window-count arm skips; every other path counts all ten
-    // ===================================================================
-    // THE ALIGNED FAST PATH. A 31-pixel window at an arbitrary offset
-    // spans 1.94 `uint32_t` words on average -- it fits in one only when
-    // `x0 % 32 <= 1`, two cases in thirty-two -- so the general path below issues
-    // TWICE THE POPCOUNTS IT NEEDS, each covering 15.5 useful pixels instead of
-    // 31. Extracting the region into bits [0, width) of a single word makes every
-    // popcount cover the whole window, and removes the per-word loop and its
-    // head/tail masking with it.
-    //
-    // THE TAPS COST NOTHING EXTRA: `ReplicatedShiftedRow` already shifts, so
-    // asking it for `word(0)` with `off = x0 + tapX` returns exactly the source
-    // bits at the window's left edge, aligned. Only the previous-frame planes need
-    // an explicit extraction, and the region is already clipped, so every bit that
-    // survives the mask is inside the frame and no border handling arises.
-    //
-    // Measured on the reference device: **2.13x**, bit-exact.
-    //
-    // Guarded on the window fitting a word -- `LKParams` allows any `winWidth`,
-    // and at 31x31 (the reference pipeline's window) it fits at every word type binCV supports.
-    // ===================================================================
-    if (r.x1 - r.x0 <= bitsPerWord<WordType>()) {
-#if BINCV_LK_WINDOW_COUNT
-        if constexpr (sizeof(WordType) == 4) {
-            // Staged windows only. One is unstaged only past kStagedMaxRows rows, which
-            // no window here comes near, and a path for it cost 14 KB of flash.
-            if (lkWindowCountEnabled() && r.x1 > r.x0 && staged != nullptr) {
-                alignedResidualSumsWindowCount<N, WordType>(lv, r, tapX, tapY, sumsX, sumsY,
-                                                            staged, taps, skipTerms);
-                return;
-            }
-        }
-#endif
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-        // N == 1 is level 0 of every ladder and got NOTHING from the plane-pair
-        // batching, because at N == 1 there is one pair. Batching across the four
-        // TAPS is what applies here.
-        if constexpr (UseNeon && N == 1 && sizeof(WordType) == 4) {
-            alignedResidualSumsNeon1<WordType>(lv, r, tapX, tapY, sumsX, sumsY, staged,
-                                              taps);
-            return;
-        }
-        // N == 2 is levels 1-3 of the shipped ladder. Batching the plane pairs into
-        // lanes but reducing once per call still crosses the register domain per
-        // call; this kernel folds the pairs into a window-carried accumulator instead.
-        if constexpr (UseNeon && N == 2 && sizeof(WordType) == 4) {
-            if (r.x1 > r.x0) {
-                alignedResidualSumsNeon2<WordType>(lv, r, tapX, tapY, sumsX, sumsY, staged,
-                                                   taps);
-                return;
-            }
-        }
-#endif
-        alignedResidualSums<N, WordType, UseNeon>(lv, r, tapX, tapY, sumsX, sumsY, staged,
-                                                  taps);
-        return;
-    }
-    // The general path reads `ReplicatedShiftedRow` SPANS, not single words, so a
-    // staged buffer cannot serve it. `stageWindow` already declines for these
-    // windows; the pointers are ignored here rather than silently half-used.
-    (void)staged;
-    (void)taps;
+/// @brief `residualSums` for a window wider than a word: `ReplicatedShiftedRow` spans,
+/// a word loop per row. **INTERNAL.**
+/// @note A function of its own so that a level whose windows always stage (an on-demand
+/// one) compiles none of it: no window binCV's own configurations track reaches it (31
+/// pixels fit a 32-bit word), yet written inside `residualSums` it was a copy in each
+/// form of `trackOnePoint` and in the narrow forms' shared window sums. Left to the
+/// compiler's inlining: kept out of line by request, it measured 6.7 KB larger on a
+/// Cortex-M7 image that tracks stored levels, as a separately optimized copy per depth.
+template <size_t N, typename WordType, bool UseNeon>
+inline void residualSumsSpans(const LKLevelN<N, WordType>& lv, const RegionWords<WordType>& r,
+                              long long tapX, long long tapY, TapSums& sumsX,
+                              TapSums& sumsY) {
     for (size_t y = r.y0; y < r.y1; ++y) {
         const WordType* mx[N];
         const WordType* my[N];
@@ -2404,6 +2417,119 @@ inline void residualSums(const LKLevelN<N, WordType>& lv, const RegionWords<Word
         sumsX.t11 += rowX.t11; sumsX.self += rowX.self;
         sumsY.t00 += rowY.t00; sumsY.t01 += rowY.t01; sumsY.t10 += rowY.t10;
         sumsY.t11 += rowY.t11; sumsY.self += rowY.self;
+    }
+}
+
+/// @brief `b = sum(diff * grad)` at **N bits per pixel**, as ten exact integers.
+/// **INTERNAL, and the generic-N form of the function above.**
+///
+/// **THE RESIDUAL IDENTITY SURVIVES AN N-BIT ALPHABET UNCHANGED, AND THAT IS THE
+/// WHOLE REASON AN N-BIT TRACKER IS AFFORDABLE AT ALL.** Item 3 of THE BOUNDARY
+/// rests on bilinear interpolation being LINEAR in the four taps -- not on the
+/// taps being bits. A linear functional of a bit-sliced value is the weighted sum
+/// of its planes' popcounts, so widening the alphabet moves `sum(T * Ix)` from two
+/// popcounts to `2N^2` and changes nothing else: the four weights still leave the
+/// per-pixel loop, still combine five exact integers ONCE per window per
+/// iteration, and still round nothing before they are applied.
+///
+/// @note **`20 N^2` popcounts per word**, against 20 at N = 1, which this reduces
+/// to exactly: five plane sums (four taps and the previous frame) for each
+/// of two gradient components, `2N^2` popcounts each. That quadratic is the
+/// cost side of going to N bits and it is the same `3N^2 + N`-shaped growth
+/// ops/covariance.hpp pays -- both come from the SAME source, a product of
+/// two bit-sliced values needing every plane pair.
+/// @note The per-row partial sums are the same ten `long long`s at every N, for
+/// the reason the 1-bit form has them: a single accumulator
+/// across every row is one serialized dependency chain through the popcount
+/// latency. The count does not grow with N because `slicedSignedSum` folds
+/// its `N^2` terms internally.
+/// @note `4N` displaced row readers per row, not `4`. They are built once per row
+/// and are word-aligned reads of the same two next-frame rows per plane, so
+/// item 5 of THE BOUNDARY also survives: still no gather, still no per-pixel
+/// address arithmetic.
+/// @tparam AlwaysStaged Every window this level type tracks has been staged (an
+/// on-demand level's, `LkLevelAlwaysStages`): only the staged arms are compiled, and
+/// `staged` and `taps` must be the window's.
+template <size_t N, typename WordType, bool UseNeon = true, bool AlwaysStaged = false>
+BINCV_LK_ALWAYS_INLINE void residualSums(const LKLevelN<N, WordType>& lv,
+                                         const RegionWords<WordType>& r,
+                         long long tapX, long long tapY, TapSums& sumsX, TapSums& sumsY,
+                         const StagedWindow<N, WordType>* staged = nullptr,
+                         TapCache<N, WordType>* taps = nullptr, unsigned skipTerms = 0) {
+    (void)skipTerms;  // only the window-count arm skips; every other path counts all ten
+    if constexpr (AlwaysStaged) {
+        BINCV_ASSERT(staged != nullptr && taps != nullptr &&
+                         r.x1 - r.x0 <= bitsPerWord<WordType>(),
+                     "opticalFlow: a level whose windows always stage was given one that did not");
+    }
+    // ===================================================================
+    // THE ALIGNED FAST PATH. A 31-pixel window at an arbitrary offset
+    // spans 1.94 `uint32_t` words on average -- it fits in one only when
+    // `x0 % 32 <= 1`, two cases in thirty-two -- so the general path below issues
+    // TWICE THE POPCOUNTS IT NEEDS, each covering 15.5 useful pixels instead of
+    // 31. Extracting the region into bits [0, width) of a single word makes every
+    // popcount cover the whole window, and removes the per-word loop and its
+    // head/tail masking with it.
+    //
+    // THE TAPS COST NOTHING EXTRA: `ReplicatedShiftedRow` already shifts, so
+    // asking it for `word(0)` with `off = x0 + tapX` returns exactly the source
+    // bits at the window's left edge, aligned. Only the previous-frame planes need
+    // an explicit extraction, and the region is already clipped, so every bit that
+    // survives the mask is inside the frame and no border handling arises.
+    //
+    // Measured on the reference device: **2.13x**, bit-exact.
+    //
+    // Guarded on the window fitting a word -- `LKParams` allows any `winWidth`,
+    // and at 31x31 (the reference pipeline's window) it fits at every word type binCV supports.
+    // ===================================================================
+    if (AlwaysStaged || r.x1 - r.x0 <= bitsPerWord<WordType>()) {
+#if BINCV_LK_WINDOW_COUNT
+        if constexpr (sizeof(WordType) == 4) {
+            // Staged windows only. One is unstaged only past kStagedMaxRows rows, which
+            // no window here comes near, and a path for it cost 14 KB of flash.
+            if (lkWindowCountEnabled() && r.x1 > r.x0 && staged != nullptr) {
+                alignedResidualSumsWindowCount<N, WordType>(lv, r, tapX, tapY, sumsX, sumsY,
+                                                            staged, taps, skipTerms);
+                return;
+            }
+        }
+#endif
+#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+        // N == 1 is level 0 of every ladder and got NOTHING from the plane-pair
+        // batching, because at N == 1 there is one pair. Batching across the four
+        // TAPS is what applies here.
+        if constexpr (UseNeon && N == 1 && sizeof(WordType) == 4) {
+            alignedResidualSumsNeon1<WordType>(lv, r, tapX, tapY, sumsX, sumsY, staged,
+                                              taps);
+            return;
+        }
+        // N == 2 is levels 1-3 of the shipped ladder. Batching the plane pairs into
+        // lanes but reducing once per call still crosses the register domain per
+        // call; this kernel folds the pairs into a window-carried accumulator instead.
+        if constexpr (UseNeon && N == 2 && sizeof(WordType) == 4) {
+            if (r.x1 > r.x0) {
+                alignedResidualSumsNeon2<WordType>(lv, r, tapX, tapY, sumsX, sumsY, staged,
+                                                   taps);
+                return;
+            }
+        }
+#endif
+        if constexpr (AlwaysStaged) {
+            alignedResidualSumsStaged<N, WordType, UseNeon>(lv, r, tapX, tapY, sumsX, sumsY,
+                                                            staged, taps);
+        } else {
+            alignedResidualSums<N, WordType, UseNeon>(lv, r, tapX, tapY, sumsX, sumsY, staged,
+                                                      taps);
+        }
+        return;
+    }
+    if constexpr (!AlwaysStaged) {
+        // The general path reads `ReplicatedShiftedRow` SPANS, not single words, so a
+        // staged buffer cannot serve it. `stageWindow` already declines for these
+        // windows; the pointers are ignored here rather than silently half-used.
+        (void)staged;
+        (void)taps;
+        residualSumsSpans<N, WordType, UseNeon>(lv, r, tapX, tapY, sumsX, sumsY);
     }
 }
 
@@ -2639,6 +2765,9 @@ struct LKContext {
     LKEntryLevel entryLevel = LKEntryLevel::Coarsest;
     bool useInitialFlow = false;
     double maxResidual = 0.0;   ///< 0 disables; the residual reject
+    LKArithmetic arithmetic = LKArithmetic::Double;
+    float eps2F = 0.0f;              ///< `eps2` for the Float form
+    long long eps2Q32 = 0;           ///< `eps2` in pixels^2 * 2^32, for the Fixed form
 
     /// Every usable level's extent, so that a point's entry level can be RECOMPUTED
     /// rather than cached. A per-point array would be scratch, and this operation
@@ -2725,6 +2854,367 @@ inline GradientCovariance levelCovariance(const LKLevelN<N, WordType>& lv, Rect 
     return gradientCovariance<N, WordType>(lv.dxMag, lv.dyMag, lv.dxSign, lv.dySign, window);
 }
 
+// THE NARROW FORMS ARE COMPILED WITHOUT FUSED MULTIPLY-ADDS. GCC's default for GNU
+// dialects, `-ffp-contract=fast`, fuses `a * b + c` wherever the target has an FMA, and
+// the x86-64 baseline does not: a `float` form fused on a Cortex-M and unfused on the
+// host would give two sets of points, and the board could not be held to the host.
+// Per function, so nothing else in the library changes. (The Double form's results
+// have matched the host on the M7 bit for bit with contraction on.)
+#if defined(__GNUC__) && !defined(__clang__)
+#define BINCV_LK_NO_CONTRACT __attribute__((optimize("fp-contract=off")))
+#else
+#define BINCV_LK_NO_CONTRACT
+#endif
+
+/// @brief Whether every window a level type tracks is staged. **INTERNAL.**
+/// True for an on-demand level (ops/opticalFlowOnDemand.hpp), whose entry points admit
+/// only windows that stage, so the tracker compiles none of the paths an unstaged window
+/// takes for it: they could only read derivative planes such a level does not have.
+template <typename LevelT>
+struct LkLevelAlwaysStages : std::false_type {};
+
+/// @brief The ten window sums at an integer displacement, counted or reused.
+/// **INTERNAL.** One copy of the reuse logic for every `LKArithmetic` form.
+/// @note THE SUMS ARE COUNTED AT AN INTEGER DISPLACEMENT, AND MOST ITERATIONS DO NOT
+/// MOVE IT. The ten integers are a function of the level, the window and
+/// (tapX, tapY) and of nothing else -- the subpixel part enters only through the four
+/// weights, after the counting. So an iteration whose displacement floors to the
+/// previous one's has exactly the previous one's sums, and counting them again would
+/// recompute the same integers. Under the window-count arm only (`reuse`).
+template <typename LevelT, typename WordType>
+struct LkWindowSums {
+    const LevelT& lv;
+    const RegionWords<WordType>& region;
+    StagedWindow<LevelT::Bits, WordType>* staged;
+    TapCache<LevelT::Bits, WordType>* tapCache;
+    bool reuse;
+    TapSums lastX{};
+    TapSums lastY{};
+    long long lastTapX = 0;
+    long long lastTapY = 0;
+    bool have = false;
+
+    /// The narrow forms' entry: one out-of-line copy for both.
+    BINCV_LK_OUT_OF_LINE void getShared(long long tapX, long long tapY, TapSums& sumsX,
+                                     TapSums& sumsY) {
+        get(tapX, tapY, sumsX, sumsY);
+    }
+
+    BINCV_LK_ALWAYS_INLINE void get(long long tapX, long long tapY, TapSums& sumsX,
+                                    TapSums& sumsY) {
+        if (have && tapX == lastTapX && tapY == lastTapY) {
+            sumsX = lastX;
+            sumsY = lastY;
+            return;
+        }
+#ifdef BINCV_LK_STAGE_TIMING
+        ++impl::stageTiming().iterations;
+#endif
+        // WHAT THE LAST COUNT ALREADY HAS, when the displacement did move. The two
+        // `self` sums -- the previous frame against the gradient -- do not depend
+        // on it at all. And a tap's sum is the next frame at one ABSOLUTE offset
+        // against the gradient, so positions a pixel apart share taps: after a
+        // step right, t00 here is t01 there. Two of the four for a step along an
+        // axis, one for a diagonal step; every move between counted iterations
+        // measured at most a pixel on each axis. Where the counting path can skip
+        // a term it does; one that cannot counts it again and gets the same integer.
+        unsigned known = 0;
+        if (have) {
+            known = kSelfTerm;
+            const long long dx = tapX - lastTapX;
+            const long long dy = tapY - lastTapY;
+            for (long long ey = 0; ey < 2; ++ey) {
+                for (long long ex = 0; ex < 2; ++ex) {
+                    const long long ox = ex + dx;
+                    const long long oy = ey + dy;
+                    if (ox >= 0 && ox <= 1 && oy >= 0 && oy <= 1)
+                        known |= 1u << static_cast<unsigned>(ey * 2 + ex);
+                }
+            }
+        }
+        if constexpr (LkLevelAlwaysStages<LevelT>::value) {
+            residualSums<LevelT::Bits, WordType, true, true>(lv, region, tapX, tapY, sumsX,
+                                                             sumsY, staged, tapCache, known);
+        } else {
+            residualSums(lv, region, tapX, tapY, sumsX, sumsY, staged, tapCache, known);
+        }
+        if (have) {
+            const long long dx = tapX - lastTapX;
+            const long long dy = tapY - lastTapY;
+            for (size_t t = 0; t < 5; ++t) {
+                if (!(known & (1u << t))) continue;
+                const size_t from =
+                    t == 4 ? 4
+                           : static_cast<size_t>((static_cast<long long>(t / 2) + dy) * 2 +
+                                                 static_cast<long long>(t % 2) + dx);
+                tapSumsTerm(sumsX, t) = tapSumsTerm(lastX, from);
+                tapSumsTerm(sumsY, t) = tapSumsTerm(lastY, from);
+            }
+        }
+        if (reuse) {
+            lastX = sumsX;
+            lastY = sumsY;
+            lastTapX = tapX;
+            lastTapY = tapY;
+            have = true;
+        }
+    }
+};
+
+/// @brief `floor(v / 2^k)` for a signed `v`, without relying on how `>>` treats a
+/// negative operand. **INTERNAL.**
+inline long long floorShift(long long v, unsigned k) {
+    return v >= 0 ? (v >> k) : ~((~v) >> k);
+}
+
+/// @brief `n / d` rounded to nearest, halves away from zero, for `d > 0`. **INTERNAL.**
+/// Through the 32-bit divide every Cortex-M3 and later has in hardware when both
+/// operands fit one; a 64-bit divide is a library call there.
+inline long long roundDiv(long long n, long long d) {
+    const long long half = d / 2;
+    const long long m = n >= 0 ? n : -n;
+    long long q;
+    if (m <= 0x7FFFFFFFLL - half && d <= 0x7FFFFFFFLL)
+        q = static_cast<long long>(static_cast<int32_t>(m + half) / static_cast<int32_t>(d));
+    else
+        q = (m + half) / d;
+    return n >= 0 ? q : -q;
+}
+
+/// @brief `v` in pixels as a Q16 fixed-point integer, rounded to nearest, halves up.
+/// **INTERNAL.** `v * 2^16` is exact, and the fraction `s - floor(s)` is exact wherever
+/// it decides the result, so the comparison is the one rounding. `floor(v * 2^16 + 0.5f)`
+/// would round the sum in `float` first, and comes out one unit high for half the floats
+/// in [128, 256) px and for the float just below 2^-17.
+inline long long toQ16(float v) {
+    const float s = v * 65536.0f;
+    const float f = std::floor(s);
+    return static_cast<long long>(f) + (s - f >= 0.5f ? 1 : 0);
+}
+
+/// @brief Whether the `Float` or `Fixed` form's integers fit at an `N`-bit level with
+/// this window (`LKArithmetic`'s bound). **INTERNAL.** A window's sums are at most
+/// `M = w h (2^N - 1)^2` in magnitude, the right-hand side `|b| <= 2^15 M` in `Fixed`'s
+/// units of 2^-14, so its numerator `8 (a12 b2 - a22 b1)` is below `2^19 M^2`: 64 bits
+/// while `M < 2^22`. `Float` converts each sum through 32 bits: `M < 2^31`.
+inline bool narrowFormFits(LKArithmetic arith, size_t bits, int winW, int winH) {
+    const unsigned long long g = (1ULL << bits) - 1;
+    const unsigned long long m = static_cast<unsigned long long>(winW) *
+                                 static_cast<unsigned long long>(winH) * g * g;
+    return m < (arith == LKArithmetic::Fixed ? (1ULL << 22) : (1ULL << 31));
+}
+
+/// @brief Loss rule 3's test, and rule 1's: a window origin outside the range the
+/// reference allows, which admits a window almost entirely outside the level.
+/// Only the narrow forms call it. The `Double` form spells the same test out, in
+/// `trackOnePoint` and in the batch: a call there, inlined or not, changes how GCC inlines
+/// the rest of `trackOnePoint`, and on the Cortex-M7 the `Double` form's tracking
+/// measured 0.9% to 5.4% slower with it, in each of the four tracking images timed.
+/// **INTERNAL.**
+inline bool originOutOfRange(long long x, long long y, const LKContext& c,
+                             long long levelWidth, long long levelHeight) {
+    return x < -static_cast<long long>(c.winW) || x >= levelWidth ||
+           y < -static_cast<long long>(c.winH) || y >= levelHeight;
+}
+
+/// @brief One iteration counted, where the diagnostic histogram is compiled.
+/// **INTERNAL.**
+inline void countIteration(size_t li, size_t p) {
+#ifdef BINCV_LK_ITERATION_HISTOGRAM
+    const IterationTrace& tr = iterationTrace();
+    if (tr.counts != nullptr) ++tr.counts[li * tr.pointCount + p];
+#else
+    (void)li;
+    (void)p;
+#endif
+}
+
+/// @brief The eigenvalue gate for the `Float` and `Fixed` forms. **INTERNAL.**
+/// @return true when the window is trackable: `det > 0` and the smaller eigenvalue
+/// is at least `minEigLevel`, the threshold already in this level's raw units.
+/// @note `det` is exact in 64-bit integers. The eigenvalue is `2 det / (S + sqrt(D))`,
+/// the same number as `(S - sqrt(D)) / 2` and the form that keeps its precision in
+/// `float`: the smaller eigenvalue of a well-conditioned window is a small
+/// difference of two large numbers.
+inline bool narrowGateAccepts(const GradientCovariance& a, long long det, float minEigLevel) {
+    if (det <= 0) return false;
+    const long long d = a.sumXX - a.sumYY;
+    const float s = static_cast<float>(a.sumXX + a.sumYY);
+    const float disc = static_cast<float>(d * d + 4 * a.sumXY * a.sumXY);
+    const float minEig = 2.0f * static_cast<float>(det) / (s + std::sqrt(disc));
+    return !(minEig < minEigLevel);
+}
+
+/// @brief `trackOnePoint`'s iterations in the `Float` or `Fixed` form, for a window
+/// that passed the eigenvalue gate. **INTERNAL.** The same loop as the `Double` form's
+/// -- loss rule 3, the two stopping tests and the oscillation back-off, in the same
+/// order -- spelled in `float` or in integers. `trackOnePoint` does what comes before
+/// (staging, the covariance, the gate) and after (the final pass) for every form.
+/// @param det The covariance's determinant, exact.
+/// `inRange` is cleared where loss rule 3 stopped the loop.
+template <LKArithmetic Arith, typename Sums>
+BINCV_LK_NO_CONTRACT inline void trackIterationsNarrow(const GradientCovariance& a,
+                                                       long long det, const LKContext& c,
+                                                       size_t li, size_t p, bool finest,
+                                                       float prevX, float prevY,
+                                                       long long levelWidth,
+                                                       long long levelHeight, Sums& sums,
+                                                       bool& inRange) {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+    static_assert(Arith != LKArithmetic::Double, "the Double form is trackOnePoint's own");
+
+    if constexpr (Arith == LKArithmetic::Float) {
+        const float a11 = static_cast<float>(a.sumXX);
+        const float a22 = static_cast<float>(a.sumYY);
+        const float a12 = static_cast<float>(a.sumXY);
+        // The central-difference factor of 2 over the determinant: one division per
+        // point and level, a multiply per component per iteration.
+        const float k = 2.0f / static_cast<float>(det);
+        float nextX = c.nextPts[p].x - c.halfWinX;
+        float nextY = c.nextPts[p].y - c.halfWinY;
+        float prevDeltaX = 0.0f;
+        float prevDeltaY = 0.0f;
+        for (int it = 0; it < c.maxIterations; ++it) {
+            countIteration(li, p);
+            // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
+            if (originOutOfRange(floorToLL(nextX), floorToLL(nextY), c, levelWidth,
+                                 levelHeight)) {
+                if (finest) c.status[p] = 0;
+                inRange = false;
+                break;
+            }
+            // Measured from `prevX`, as the Double form is (see there). Loss rules 1
+            // and 3 bound both positions to the level, so the taps fit 32 bits.
+            const float offX = nextX - prevX;
+            const float offY = nextY - prevY;
+            const int32_t tapX = static_cast<int32_t>(std::floor(offX));
+            const int32_t tapY = static_cast<int32_t>(std::floor(offY));
+            const float fx = offX - static_cast<float>(tapX);
+            const float fy = offY - static_cast<float>(tapY);
+            const float w00 = (1.0f - fx) * (1.0f - fy);
+            const float w01 = fx * (1.0f - fy);
+            const float w10 = (1.0f - fx) * fy;
+            const float w11 = fx * fy;
+
+            TapSums sumsX;
+            TapSums sumsY;
+            sums.getShared(tapX, tapY, sumsX, sumsY);
+            // A window's sums fit 32 bits (`narrowFormFits`, checked per level), and a
+            // 32-bit conversion is one instruction where a 64-bit one is a call.
+            // Spelled out rather than through a lambda: a lambda is a function of its
+            // own and would not carry BINCV_LK_NO_CONTRACT.
+#define BINCV_LK_COMBINE_FLOAT(t)                                     \
+    (w00 * static_cast<float>(static_cast<int32_t>((t).t00)) +        \
+     w01 * static_cast<float>(static_cast<int32_t>((t).t01)) +        \
+     w10 * static_cast<float>(static_cast<int32_t>((t).t10)) +        \
+     w11 * static_cast<float>(static_cast<int32_t>((t).t11)) -        \
+     static_cast<float>(static_cast<int32_t>((t).self)))
+            const float b1 = BINCV_LK_COMBINE_FLOAT(sumsX);
+            const float b2 = BINCV_LK_COMBINE_FLOAT(sumsY);
+#undef BINCV_LK_COMBINE_FLOAT
+            const float deltaX = k * (a12 * b2 - a22 * b1);
+            const float deltaY = k * (a12 * b1 - a11 * b2);
+
+            nextX += deltaX;
+            nextY += deltaY;
+            c.nextPts[p].x = nextX + c.halfWinX;
+            c.nextPts[p].y = nextY + c.halfWinY;
+
+            // TERMINATION 1 -- converged.
+            if (deltaX * deltaX + deltaY * deltaY <= c.eps2F) break;
+            // TERMINATION 2 -- oscillation; back off by half a step and stop.
+            if (it > 0 && std::fabs(deltaX + prevDeltaX) < 0.01f &&
+                std::fabs(deltaY + prevDeltaY) < 0.01f) {
+                c.nextPts[p].x -= deltaX * 0.5f;
+                c.nextPts[p].y -= deltaY * 0.5f;
+                break;
+            }
+            prevDeltaX = deltaX;
+            prevDeltaY = deltaY;
+        }
+    } else {
+        // Q16: the window origin as `(base + d) / 2^16` px, `base` from `prevX` and `d`
+        // the displacement the iterations move. Q14: OpenCV's bilinear weights.
+        constexpr unsigned kQ = 16;
+        constexpr long long kW = 1LL << 14;
+        const long long baseX = toQ16(prevX);
+        const long long baseY = toQ16(prevY);
+        long long dX = toQ16(c.nextPts[p].x - c.halfWinX) - baseX;
+        long long dY = toQ16(c.nextPts[p].y - c.halfWinY) - baseY;
+        long long prevStepX = 0;
+        long long prevStepY = 0;
+        bool moved = false;
+        for (int it = 0; it < c.maxIterations; ++it) {
+            countIteration(li, p);
+            // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
+            if (originOutOfRange(floorShift(baseX + dX, kQ), floorShift(baseY + dY, kQ), c,
+                                 levelWidth, levelHeight)) {
+                if (finest) c.status[p] = 0;
+                inRange = false;
+                break;
+            }
+            const long long tapX = floorShift(dX, kQ);
+            const long long tapY = floorShift(dY, kQ);
+            // The fraction to Q14, rounded: 0 .. 2^14 inclusive.
+            const long long fx = ((dX - tapX * (1LL << kQ)) + 2) >> 2;
+            const long long fy = ((dY - tapY * (1LL << kQ)) + 2) >> 2;
+            // OpenCV's tracker's weights, `cvRound((1 - a)(1 - b) 2^14)` and so on with
+            // the fourth the remainder, here rounded twice: the fraction to Q14 above,
+            // then each product. Products fit 32 bits.
+            const int32_t w00 = static_cast<int32_t>(((kW - fx) * (kW - fy) + (kW >> 1)) >> 14);
+            const int32_t w01 = static_cast<int32_t>((fx * (kW - fy) + (kW >> 1)) >> 14);
+            const int32_t w10 = static_cast<int32_t>(((kW - fx) * fy + (kW >> 1)) >> 14);
+            const int32_t w11 = static_cast<int32_t>(kW) - w00 - w01 - w10;
+
+            TapSums sumsX;
+            TapSums sumsY;
+            sums.getShared(tapX, tapY, sumsX, sumsY);
+            // `b` in units of 2^-14, exact.
+            const auto combine = [&](const TapSums& t) {
+                return static_cast<long long>(w00) * t.t00 + static_cast<long long>(w01) * t.t01 +
+                       static_cast<long long>(w10) * t.t10 + static_cast<long long>(w11) * t.t11 -
+                       t.self * kW;
+            };
+            const long long b1 = combine(sumsX);
+            const long long b2 = combine(sumsY);
+            // delta = 2 (A^-1 b) in pixels; in Q16 that is 2 * 2^16 / 2^14 = 8 times the
+            // integer quotient, rounded once.
+            const long long stepX = roundDiv(8 * (a.sumXY * b2 - a.sumYY * b1), det);
+            const long long stepY = roundDiv(8 * (a.sumXY * b1 - a.sumXX * b2), det);
+            dX += stepX;
+            dY += stepY;
+            moved = true;
+
+            // TERMINATION 1 -- converged: |step|^2 <= eps^2, in units of 2^-32 px^2.
+            // A step of 2^30 (16,384 px) is not converged, and squaring it overflows.
+            constexpr long long kBig = 1LL << 30;
+            if (stepX > -kBig && stepX < kBig && stepY > -kBig && stepY < kBig &&
+                stepX * stepX + stepY * stepY <= c.eps2Q32)
+                break;
+            // TERMINATION 2 -- oscillation: |step + previous| < 0.01 px is <= 655 in Q16.
+            if (it > 0) {
+                const long long sx = stepX + prevStepX;
+                const long long sy = stepY + prevStepY;
+                if (sx >= -655 && sx <= 655 && sy >= -655 && sy <= 655) {
+                    dX -= stepX / 2;
+                    dY -= stepY / 2;
+                    break;
+                }
+            }
+            prevStepX = stepX;
+            prevStepY = stepY;
+        }
+        // One conversion per point and level, written once: nothing reads `nextPts[p]`
+        // inside the loop, and a point that never moved keeps its seed exactly.
+        if (moved) {
+            c.nextPts[p].x = static_cast<float>(baseX + dX) * (1.0f / 65536.0f) + c.halfWinX;
+            c.nextPts[p].y = static_cast<float>(baseY + dY) * (1.0f / 65536.0f) + c.halfWinY;
+        }
+    }
+}
+
 /// @brief One point, one level — the whole tracking body for a single keypoint.
 /// **INTERNAL.**
 ///
@@ -2733,10 +3223,12 @@ inline GradientCovariance levelCovariance(const LKLevelN<N, WordType>& lv, Rect 
 /// `kLkBatchMaxRows` — must still be tracked, and tracked identically. Naming the
 /// body once is what keeps "identically" a property of the code rather than of two
 /// copies staying in step.
-template <typename LevelT, typename WordType = typename LevelT::Word>
+template <typename LevelT, typename WordType = typename LevelT::Word,
+          LKArithmetic Arith = LKArithmetic::Double>
 inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_t p,
                           bool finest, float scale, long long levelWidth,
-                          long long levelHeight, double kLevelMinEigScale) {
+                          long long levelHeight, double kLevelMinEigScale,
+                          float minEigLevel = 0.0f) {
     if (li > entryLevelFor(c, p)) return;
     BINCV_STAGE_MARK();
     BINCV_STAGE_POINT();
@@ -2785,7 +3277,12 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
                   "is the exact figure.");
     StagedWindow<LevelT::Bits, WordType> stagedWindow;
     TapCache<LevelT::Bits, WordType> tapCache;   // invalid until first use
-    const bool staged = stageWindow(lv, region, stagedWindow);
+    // A level whose every window stages compiles no unstaged path (LkLevelAlwaysStages).
+    constexpr bool kAlwaysStaged = LkLevelAlwaysStages<LevelT>::value;
+    const bool stagedHere = stageWindow(lv, region, stagedWindow);
+    BINCV_ASSERT(stagedHere || !kAlwaysStaged,
+                 "opticalFlow: a level whose windows always stage was given one that did not");
+    const bool staged = stagedHere || kAlwaysStaged;
     BINCV_STAGE_LAP(staging);
 
     // BIT-PARALLEL: the 2x2 matrix, from the STAGED window when there is one,
@@ -2794,190 +3291,136 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
     const GradientCovariance a =
         staged ? stagedCovariance<LevelT::Bits, WordType>(stagedWindow, region.y1 - region.y0)
                : levelCovariance(lv, window);
-    const double a11 = static_cast<double>(a.sumXX);
-    const double a22 = static_cast<double>(a.sumYY);
-    const double a12 = static_cast<double>(a.sumXY);
-    const double det = a11 * a22 - a12 * a12;
-
-    // LOSS RULE 2 -- a degenerate window. `det` is a difference of
-    // products of exact popcounts, so it is 0 or at least 1 and the test
-    // needs no epsilon (deviation (iv)).
-    const double minEig = static_cast<double>(minEigenValue(a.sumXX, a.sumYY,
-                                                                  a.sumXY));
-    const double referenceMinEig = kLevelMinEigScale * minEig /
-                                   static_cast<double>(c.winW * c.winH);
-    if (det <= 0.0 || referenceMinEig < static_cast<double>(c.minEigThreshold)) {
-        if (finest) c.status[p] = 0;
-        return;
-    }
-
-    BINCV_STAGE_LAP(covariance);
-    float nextX = c.nextPts[p].x - c.halfWinX;
-    float nextY = c.nextPts[p].y - c.halfWinY;
-    double prevDeltaX = 0.0;
-    double prevDeltaY = 0.0;
-    bool inRange = true;
     // The last counted sums and the integer displacement they were counted at, for
     // the reuse inside the loop. Sums only: nothing after the loop reads them. The
     // reuse belongs to the window-count arm -- it is where the counting is expensive
     // enough to matter, and it is the only arm it has been measured on -- so it
     // runs when that arm is selected and leaves every other path as it was.
-    const bool reuseSums = lkWindowCountSelected();
-    TapSums lastSumsX;
-    TapSums lastSumsY;
-    long long lastTapX = 0;
-    long long lastTapY = 0;
-    bool haveSums = false;
+    LkWindowSums<LevelT, WordType> sums{lv, region, staged ? &stagedWindow : nullptr,
+                                        staged ? &tapCache : nullptr,
+                                        lkWindowCountSelected()};
+    bool inRange = true;
+    if constexpr (Arith == LKArithmetic::Double) {
+        const double a11 = static_cast<double>(a.sumXX);
+        const double a22 = static_cast<double>(a.sumYY);
+        const double a12 = static_cast<double>(a.sumXY);
+        const double det = a11 * a22 - a12 * a12;
 
-    // The tap offset and the four weights live INSIDE the loop, and
-    // deliberately do not survive it. Declared out here, they would let the
-    // error term below reuse them, which makes `err` the residual at the
-    // previous ITERATE rather than at the position actually returned --
-    // 134% high at c.maxIterations = 1, and wrong by a whole half-step
-    // whenever the oscillation rule fired. The reference pipeline's LK
-    // invoker recomputes them in a separate pass after the loop; so does
-    // this, below.
-    for (int it = 0; it < c.maxIterations; ++it) {
-#ifdef BINCV_LK_ITERATION_HISTOGRAM
-        {
-            const IterationTrace& tr = iterationTrace();
-            if (tr.counts != nullptr) ++tr.counts[li * tr.pointCount + p];
-        }
-#endif
-        const long long originX = floorToLL(nextX);
-        const long long originY = floorToLL(nextY);
-
-        // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
-        if (originX < -static_cast<long long>(c.winW) || originX >= levelWidth ||
-            originY < -static_cast<long long>(c.winH) || originY >= levelHeight) {
+        // LOSS RULE 2 -- a degenerate window. `det` is a difference of
+        // products of exact popcounts, so it is 0 or at least 1 and the test
+        // needs no epsilon (deviation (iv)).
+        const double minEig = static_cast<double>(minEigenValue(a.sumXX, a.sumYY,
+                                                                      a.sumXY));
+        const double referenceMinEig = kLevelMinEigScale * minEig /
+                                       static_cast<double>(c.winW * c.winH);
+        if (det <= 0.0 || referenceMinEig < static_cast<double>(c.minEigThreshold)) {
             if (finest) c.status[p] = 0;
-            inRange = false;
-            break;
+            return;
         }
 
-        // FLOAT, once per iteration: split the displacement of the whole
-        // window into an integer tap offset and a fraction. Every pixel of
-        // the window shares both, which is exactly why the four weights
-        // can leave the per-pixel loop.
-        // THE DISPLACEMENT IS MEASURED FROM `prevX`, NOT FROM THE
-        // INTEGER ANCHOR. `nextX - anchorX` looks equivalent and is not:
-        // it differs by `frac(prevX)`, which is zero at level 0 for
-        // integer keypoints and is NOT zero at any coarser level, where
-        // `prevPt / 2^level` is fractional. Anchoring the window on the
-        // grid moves which pixels the aperture covers (deviation (i));
-        // it must not move what the residual is a residual OF, which is
-        // `I(z)` against `J(z + d)` for `d` the full-precision flow.
-        // Measured on the repo's real frame with prev == next: the wrong
-        // spelling put a stationary point up to 1.4 px off through four
-        // levels, because each level converged to `d - frac` and handed
-        // twice that error to the next one down.
-        const double offX = static_cast<double>(nextX) - static_cast<double>(prevX);
-        const double offY = static_cast<double>(nextY) - static_cast<double>(prevY);
-        const long long tapX = floorToInteger(offX);
-        const long long tapY = floorToInteger(offY);
-        const double fx = offX - exactToDouble(tapX);
-        const double fy = offY - exactToDouble(tapY);
-        const double w00 = (1.0 - fx) * (1.0 - fy);
-        const double w01 = fx * (1.0 - fy);
-        const double w10 = (1.0 - fx) * fy;
-        const double w11 = fx * fy;
+        BINCV_STAGE_LAP(covariance);
+        float nextX = c.nextPts[p].x - c.halfWinX;
+        float nextY = c.nextPts[p].y - c.halfWinY;
+        double prevDeltaX = 0.0;
+        double prevDeltaY = 0.0;
+
+        // The tap offset and the four weights live INSIDE the loop, and
+        // deliberately do not survive it. Declared out here, they would let the
+        // error term below reuse them, which makes `err` the residual at the
+        // previous ITERATE rather than at the position actually returned --
+        // 134% high at c.maxIterations = 1, and wrong by a whole half-step
+        // whenever the oscillation rule fired. The reference pipeline's LK
+        // invoker recomputes them in a separate pass after the loop; so does
+        // this, below.
+        for (int it = 0; it < c.maxIterations; ++it) {
+            countIteration(li, p);
+            const long long originX = floorToLL(nextX);
+            const long long originY = floorToLL(nextY);
+
+            // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
+            if (originX < -static_cast<long long>(c.winW) || originX >= levelWidth ||
+                originY < -static_cast<long long>(c.winH) || originY >= levelHeight) {
+                if (finest) c.status[p] = 0;
+                inRange = false;
+                break;
+            }
+
+            // FLOAT, once per iteration: split the displacement of the whole
+            // window into an integer tap offset and a fraction. Every pixel of
+            // the window shares both, which is exactly why the four weights
+            // can leave the per-pixel loop.
+            // THE DISPLACEMENT IS MEASURED FROM `prevX`, NOT FROM THE
+            // INTEGER ANCHOR. `nextX - anchorX` looks equivalent and is not:
+            // it differs by `frac(prevX)`, which is zero at level 0 for
+            // integer keypoints and is NOT zero at any coarser level, where
+            // `prevPt / 2^level` is fractional. Anchoring the window on the
+            // grid moves which pixels the aperture covers (deviation (i));
+            // it must not move what the residual is a residual OF, which is
+            // `I(z)` against `J(z + d)` for `d` the full-precision flow.
+            // Measured on the repo's real frame with prev == next: the wrong
+            // spelling put a stationary point up to 1.4 px off through four
+            // levels, because each level converged to `d - frac` and handed
+            // twice that error to the next one down.
+            const double offX = static_cast<double>(nextX) - static_cast<double>(prevX);
+            const double offY = static_cast<double>(nextY) - static_cast<double>(prevY);
+            const long long tapX = floorToInteger(offX);
+            const long long tapY = floorToInteger(offY);
+            const double fx = offX - exactToDouble(tapX);
+            const double fy = offY - exactToDouble(tapY);
+            const double w00 = (1.0 - fx) * (1.0 - fy);
+            const double w01 = fx * (1.0 - fy);
+            const double w10 = (1.0 - fx) * fy;
+            const double w11 = fx * fy;
 
             // BIT-PARALLEL: ten exact integers, twenty popcounts per word --
-        // reading the previous frame's eight words from `staged` when this
-        // window could be staged. Bit-exact either way; the staged
-        // path differs only in where the words come from.
-        // THE SUMS ARE COUNTED AT AN INTEGER DISPLACEMENT, AND MOST ITERATIONS DO NOT MOVE
-        // IT. The ten integers are a function of the level, the window and
-        // (tapX, tapY) and of nothing else -- the subpixel part enters only through
-        // the four weights, after the counting. So an iteration whose displacement
-        // floors to the previous one's has exactly the previous one's sums, and
-        // counting them again would recompute the same integers. Under the
-        // window-count arm only (`reuseSums` above).
-        TapSums sumsX;
-        TapSums sumsY;
-        if (haveSums && tapX == lastTapX && tapY == lastTapY) {
-            sumsX = lastSumsX;
-            sumsY = lastSumsY;
-        } else {
-#ifdef BINCV_LK_STAGE_TIMING
-            ++impl::stageTiming().iterations;
-#endif
-            // WHAT THE LAST COUNT ALREADY HAS, when the displacement did move. The two
-            // `self` sums -- the previous frame against the gradient -- do not depend
-            // on it at all. And a tap's sum is the next frame at one ABSOLUTE offset
-            // against the gradient, so positions a pixel apart share taps: after a
-            // step right, t00 here is t01 there. Two of the four for a step along an
-            // axis, one for a diagonal step; every move between counted iterations
-            // measured at most a pixel on each axis. Where the counting path can skip
-            // a term it does; one that cannot counts it again and gets the same integer.
-            unsigned known = 0;
-            if (haveSums) {
-                known = kSelfTerm;
-                const long long dx = tapX - lastTapX;
-                const long long dy = tapY - lastTapY;
-                for (long long ey = 0; ey < 2; ++ey) {
-                    for (long long ex = 0; ex < 2; ++ex) {
-                        const long long ox = ex + dx;
-                        const long long oy = ey + dy;
-                        if (ox >= 0 && ox <= 1 && oy >= 0 && oy <= 1)
-                            known |= 1u << static_cast<unsigned>(ey * 2 + ex);
-                    }
-                }
+            // reading the previous frame's eight words from `staged` when this
+            // window could be staged. Bit-exact either way; the staged
+            // path differs only in where the words come from.
+            TapSums sumsX;
+            TapSums sumsY;
+            sums.get(tapX, tapY, sumsX, sumsY);
+
+            const double b1 = sumsX.combine(w00, w01, w10, w11);
+            const double b2 = sumsY.combine(w00, w01, w10, w11);
+
+            // FLOAT, once per iteration: the 2x2 solve. The factor of 2 turns
+            // the raw [-1, 0, 1] tap into a central difference; see UNITS.
+            const double deltaX = kCentralDifferenceScale * (a12 * b2 - a22 * b1) / det;
+            const double deltaY = kCentralDifferenceScale * (a12 * b1 - a11 * b2) / det;
+
+            nextX += static_cast<float>(deltaX);
+            nextY += static_cast<float>(deltaY);
+            c.nextPts[p].x = nextX + c.halfWinX;
+            c.nextPts[p].y = nextY + c.halfWinY;
+
+            // TERMINATION 1 -- converged.
+            if (deltaX * deltaX + deltaY * deltaY <= c.eps2) break;
+
+            // TERMINATION 2 -- oscillation: this step almost exactly undoes
+            // the last one. Back off by half a step and stop. The reference's
+            // rule, thresholds included.
+            if (it > 0 && std::fabs(deltaX + prevDeltaX) < 0.01 &&
+                std::fabs(deltaY + prevDeltaY) < 0.01) {
+                c.nextPts[p].x -= static_cast<float>(deltaX * 0.5);
+                c.nextPts[p].y -= static_cast<float>(deltaY * 0.5);
+                nextX = c.nextPts[p].x - c.halfWinX;
+                nextY = c.nextPts[p].y - c.halfWinY;
+                break;
             }
-            residualSums(lv, region, tapX, tapY, sumsX, sumsY,
-                         staged ? &stagedWindow : nullptr, staged ? &tapCache : nullptr,
-                         known);
-            if (haveSums) {
-                const long long dx = tapX - lastTapX;
-                const long long dy = tapY - lastTapY;
-                for (size_t t = 0; t < 5; ++t) {
-                    if (!(known & (1u << t))) continue;
-                    const size_t from =
-                        t == 4 ? 4
-                               : static_cast<size_t>((static_cast<long long>(t / 2) + dy) * 2 +
-                                                     static_cast<long long>(t % 2) + dx);
-                    tapSumsTerm(sumsX, t) = tapSumsTerm(lastSumsX, from);
-                    tapSumsTerm(sumsY, t) = tapSumsTerm(lastSumsY, from);
-                }
-            }
-            if (reuseSums) {
-                lastSumsX = sumsX;
-                lastSumsY = sumsY;
-                lastTapX = tapX;
-                lastTapY = tapY;
-                haveSums = true;
-            }
+            prevDeltaX = deltaX;
+            prevDeltaY = deltaY;
         }
-
-        const double b1 = sumsX.combine(w00, w01, w10, w11);
-        const double b2 = sumsY.combine(w00, w01, w10, w11);
-
-        // FLOAT, once per iteration: the 2x2 solve. The factor of 2 turns
-        // the raw [-1, 0, 1] tap into a central difference; see UNITS.
-        const double deltaX = kCentralDifferenceScale * (a12 * b2 - a22 * b1) / det;
-        const double deltaY = kCentralDifferenceScale * (a12 * b1 - a11 * b2) / det;
-
-        nextX += static_cast<float>(deltaX);
-        nextY += static_cast<float>(deltaY);
-        c.nextPts[p].x = nextX + c.halfWinX;
-        c.nextPts[p].y = nextY + c.halfWinY;
-
-        // TERMINATION 1 -- converged.
-        if (deltaX * deltaX + deltaY * deltaY <= c.eps2) break;
-
-        // TERMINATION 2 -- oscillation: this step almost exactly undoes
-        // the last one. Back off by half a step and stop. The reference's
-        // rule, thresholds included.
-        if (it > 0 && std::fabs(deltaX + prevDeltaX) < 0.01 &&
-            std::fabs(deltaY + prevDeltaY) < 0.01) {
-            c.nextPts[p].x -= static_cast<float>(deltaX * 0.5);
-            c.nextPts[p].y -= static_cast<float>(deltaY * 0.5);
-            nextX = c.nextPts[p].x - c.halfWinX;
-            nextY = c.nextPts[p].y - c.halfWinY;
-            break;
+    } else {
+        (void)kLevelMinEigScale;
+        // LOSS RULE 2 -- a degenerate or ill-conditioned window.
+        const long long det = a.sumXX * a.sumYY - a.sumXY * a.sumXY;
+        if (!narrowGateAccepts(a, det, minEigLevel)) {
+            if (finest) c.status[p] = 0;
+            return;
         }
-        prevDeltaX = deltaX;
-        prevDeltaY = deltaY;
+        BINCV_STAGE_LAP(covariance);
+        trackIterationsNarrow<Arith>(a, det, c, li, p, finest, prevX, prevY, levelWidth,
+                                     levelHeight, sums, inRange);
     }
 
     BINCV_STAGE_LAP(residual);
@@ -3583,7 +4026,7 @@ inline void trackOneLevel(const LevelT& lv, size_t li, const LKContext& c) {
     // range per thread, since a short final batch is the one thing a range boundary
     // costs and idle lanes were measured to be expensive.
     if constexpr (kBatchableLevel<LevelT>) {
-        if (hasLkBatch() && lkBatchEnabled()) {
+        if (hasLkBatch() && lkBatchEnabled() && c.arithmetic == LKArithmetic::Double) {
             size_t groups = c.pointCount / kLkBatchLanes;
             const size_t threads = static_cast<size_t>(getNumThreads());
             if (groups > threads) groups = threads;
@@ -3595,6 +4038,37 @@ inline void trackOneLevel(const LevelT& lv, size_t li, const LKContext& c) {
             });
             return;
         }
+    }
+#endif
+#if BINCV_LK_NARROW_FORMS
+    if (c.arithmetic != LKArithmetic::Double) {
+        // A level whose sums would overflow the form's integers loses every point, as a
+        // form that is not compiled in does: no other form is run in its place.
+        const bool fits = narrowFormFits(c.arithmetic, LevelT::Bits, c.winW, c.winH);
+        BINCV_ASSERT(fits, "opticalFlow: the window is too large for the Float or Fixed "
+                           "form at this level's bit depth (LKArithmetic's bound)");
+        if (!fits) {
+            for (size_t p = 0; p < c.pointCount; ++p) c.status[p] = 0;
+            return;
+        }
+        // The gate's threshold in this level's raw units, `minEig` before the scale
+        // and the window area, worked out once here rather than per point.
+        const float minEigLevel = static_cast<float>(
+            c.minEigThreshold * static_cast<double>(c.winW * c.winH) / kLevelMinEigScale);
+        if (c.arithmetic == LKArithmetic::Float) {
+            parallelFor(c.pointCount, [&](size_t p) {
+                trackOnePoint<LevelT, WordType, LKArithmetic::Float>(
+                    lv, li, c, p, finest, scale, levelWidth, levelHeight, kLevelMinEigScale,
+                    minEigLevel);
+            });
+        } else {
+            parallelFor(c.pointCount, [&](size_t p) {
+                trackOnePoint<LevelT, WordType, LKArithmetic::Fixed>(
+                    lv, li, c, p, finest, scale, levelWidth, levelHeight, kLevelMinEigScale,
+                    minEigLevel);
+            });
+        }
+        return;
     }
 #endif
     parallelFor(c.pointCount, [&](size_t p) {
@@ -3622,6 +4096,20 @@ inline bool lkPrologue(size_t levelCount, const Point2f* prevPts, Point2f* nextP
                  "opticalFlow: nextPts must not overlap prevPts");
     BINCV_ASSERT(params.winWidth > 2 && params.winHeight > 2,
                  "opticalFlow: the window must be more than 2 pixels on a side");
+#if !BINCV_LK_NARROW_FORMS
+    // A form that is not compiled in loses every point rather than quietly running
+    // another: the points would differ from the ones asked for.
+    BINCV_ASSERT(params.arithmetic == LKArithmetic::Double,
+                 "opticalFlow: the Float and Fixed forms are not compiled in "
+                 "(BINCV_LK_NARROW_FORMS)");
+    if (params.arithmetic != LKArithmetic::Double) {
+        for (size_t i = 0; i < pointCount; ++i) {
+            status[i] = 0;
+            if (err != nullptr) err[i] = 0.0f;
+        }
+        return false;
+    }
+#endif
 
     c.prevPts = prevPts;
     c.nextPts = nextPts;
@@ -3646,6 +4134,11 @@ inline bool lkPrologue(size_t levelCount, const Point2f* prevPts, Point2f* nextP
     c.entryLevel = params.entryLevel;
     c.useInitialFlow = params.useInitialFlow;
     c.maxResidual = static_cast<double>(params.maxResidual);
+    c.arithmetic = params.arithmetic;
+    c.eps2F = eps * eps;
+    // Squared Q16 steps are in units of 2^-32 px^2, and they are integers, so
+    // `step^2 <= eps2` is exactly `step^2 <= floor(eps2 * 2^32)`.
+    c.eps2Q32 = static_cast<long long>(std::floor(c.eps2 * 4294967296.0));
 
     // Written BEFORE the degenerate exit below, not after it: "every entry is
     // written" is the documented contract, and a caller that reads `status` after

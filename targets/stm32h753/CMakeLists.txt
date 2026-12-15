@@ -51,6 +51,15 @@ function(bincv_m7_image target)
         -Wl,-Map=$<TARGET_FILE_DIR:${target}>/${target}.map
         -Wl,--print-memory-usage)
 
+    # Without a double FPU, libgcc's software double add is a unit in the last place
+    # off in one case (board_dadd.c), which would part an image from the host reference
+    # it is held to. Every double add goes through the wrapper instead.
+    if(NOT BINCV_M7_FPU STREQUAL "dp")
+        target_sources(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/board_dadd.c)
+        target_link_options(${target} PRIVATE -Wl,--wrap=__aeabi_dadd -Wl,--wrap=__aeabi_dsub
+                                               -Wl,--wrap=__aeabi_drsub)
+    endif()
+
     set_target_properties(${target} PROPERTIES
         SUFFIX ".elf"
         LINK_DEPENDS "${BINCV_M7_LDSCRIPT}")

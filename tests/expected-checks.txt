@@ -890,7 +890,18 @@
 # expectBitExact's own failure path through VerdictCapture -- so deleting the
 # WILL_FAIL targets no longer deletes the proof, and the in-process version does
 # have a floor: the row below.
+#
+# test_corner rose 3920 -> 3925 and test_opticalflow by 74 in every configuration
+# (431 -> 505 opencv, 339 -> 413 core and noexcept, 338 -> 412 debug) with the
+# forms for cores without a double FPU. Corner.ResponseTable_EveryWindowCount holds
+# the 1,000-entry response table to minEigenValue at all 1,900 window counts and
+# over whole rows. The optical-flow checks are the narrow forms' exact helpers
+# (floor shifts, rounded divisions, the Q16 conversion, at their edges), their
+# tolerances against the Double form on synthetic and on-demand sequences, and the
+# on-demand equality suite run again under each narrow form, window count on and
+# off.
 
+opencv	test_lk_forms_gate	12	0
 opencv	test_parallel	14	0
 opencv	test_binMat	845	0
 opencv	test_quantMat	443	0
@@ -908,15 +919,15 @@ opencv	test_resample	245312	0
 opencv	test_pyramid	262480	0
 opencv	test_derivative	48526	0
 opencv	test_covariance	17704	0
-opencv	test_corner	3920	0
-opencv	test_opticalflow	431	0
+opencv	test_corner	3925	0
+opencv	test_opticalflow	523	0
 opencv	test_pack	72	0
 opencv	test_sequence	73	0
 opencv	test_edge	31	0
 opencv	test_median_wide	6	0
-opencv	test_median_edge_stream	626	0
+opencv	test_median_edge_stream	779	0
 opencv	test_resize_area_half	846	0
-opencv	test_area_half_median_edge_stream	464	0
+opencv	test_area_half_median_edge_stream	584	0
 opencv	test_descriptor	116	0
 opencv	test_fast	39	0
 opencv	test_subpix	1385	0
@@ -931,15 +942,17 @@ opencv	test_stereo	155722	0
 opencv	test_census	102	0
 opencv	test_dense_disparity	27	0
 opencv	test_grid_corners	74697	0
+opencv	test_lk_forms_off	61	0
 opencv	test_edge_dsp	31	0
 opencv	test_median_wide_dsp	6	0
-opencv	test_median_edge_stream_dsp	629	0
+opencv	test_median_edge_stream_dsp	782	0
 opencv	test_resize_area_half_dsp	846	0
-opencv	test_area_half_median_edge_stream_dsp	464	0
+opencv	test_area_half_median_edge_stream_dsp	584	0
 opencv	test_harness	8	0
 opencv	test_opencv_interop	169	0
 opencv	test_equivalence	16403	0
 
+core	test_lk_forms_gate	12	0
 core	test_parallel	14	0
 core	test_binMat	845	0
 core	test_quantMat	443	0
@@ -957,15 +970,15 @@ core	test_resample	245312	0
 core	test_pyramid	236587	0
 core	test_derivative	47675	0
 core	test_covariance	17704	0
-core	test_corner	3920	0
-core	test_opticalflow	339	0
+core	test_corner	3925	0
+core	test_opticalflow	431	0
 core	test_pack	72	0
 core	test_sequence	73	0
 core	test_edge	30	0
 core	test_median_wide	5	0
-core	test_median_edge_stream	626	0
+core	test_median_edge_stream	779	0
 core	test_resize_area_half	802	0
-core	test_area_half_median_edge_stream	464	0
+core	test_area_half_median_edge_stream	584	0
 core	test_descriptor	114	0
 core	test_fast	8	0
 core	test_subpix	1354	0
@@ -980,13 +993,15 @@ core	test_stereo	155598	0
 core	test_census	102	0
 core	test_dense_disparity	24	0
 core	test_grid_corners	74697	0
+core	test_lk_forms_off	61	0
 core	test_edge_dsp	30	0
 core	test_median_wide_dsp	5	0
-core	test_median_edge_stream_dsp	629	0
+core	test_median_edge_stream_dsp	782	0
 core	test_resize_area_half_dsp	802	0
-core	test_area_half_median_edge_stream_dsp	464	0
+core	test_area_half_median_edge_stream_dsp	584	0
 core	test_harness	8	0
 
+noexcept	test_lk_forms_gate	12	0
 noexcept	test_parallel	14	0
 noexcept	test_binMat	801	44
 noexcept	test_quantMat	427	16
@@ -1004,15 +1019,15 @@ noexcept	test_resample	245312	0
 noexcept	test_pyramid	236587	0
 noexcept	test_derivative	47675	0
 noexcept	test_covariance	17704	0
-noexcept	test_corner	3920	0
-noexcept	test_opticalflow	339	0
+noexcept	test_corner	3925	0
+noexcept	test_opticalflow	431	0
 noexcept	test_pack	72	0
 noexcept	test_sequence	73	0
 noexcept	test_edge	30	0
 noexcept	test_median_wide	5	0
-noexcept	test_median_edge_stream	626	0
+noexcept	test_median_edge_stream	779	0
 noexcept	test_resize_area_half	802	0
-noexcept	test_area_half_median_edge_stream	464	0
+noexcept	test_area_half_median_edge_stream	584	0
 noexcept	test_descriptor	114	0
 noexcept	test_fast	8	0
 noexcept	test_subpix	1354	0
@@ -1027,13 +1042,15 @@ noexcept	test_stereo	155598	0
 noexcept	test_census	102	0
 noexcept	test_dense_disparity	24	0
 noexcept	test_grid_corners	74697	0
+noexcept	test_lk_forms_off	61	0
 noexcept	test_edge_dsp	30	0
 noexcept	test_median_wide_dsp	5	0
-noexcept	test_median_edge_stream_dsp	629	0
+noexcept	test_median_edge_stream_dsp	782	0
 noexcept	test_resize_area_half_dsp	802	0
-noexcept	test_area_half_median_edge_stream_dsp	464	0
+noexcept	test_area_half_median_edge_stream_dsp	584	0
 noexcept	test_harness	8	0
 
+debug	test_lk_forms_gate	12	0
 debug	test_parallel	14	0
 debug	test_binMat	845	0
 debug	test_quantMat	443	0
@@ -1051,15 +1068,15 @@ debug	test_resample	245312	0
 debug	test_pyramid	236587	0
 debug	test_derivative	47675	0
 debug	test_covariance	17704	0
-debug	test_corner	3920	0
-debug	test_opticalflow	338	0
+debug	test_corner	3925	0
+debug	test_opticalflow	429	0
 debug	test_pack	72	0
 debug	test_sequence	73	0
 debug	test_edge	30	0
 debug	test_median_wide	5	0
-debug	test_median_edge_stream	626	0
+debug	test_median_edge_stream	779	0
 debug	test_resize_area_half	802	0
-debug	test_area_half_median_edge_stream	464	0
+debug	test_area_half_median_edge_stream	584	0
 debug	test_descriptor	114	0
 debug	test_fast	8	0
 debug	test_subpix	1354	0
@@ -1074,10 +1091,11 @@ debug	test_stereo	155598	0
 debug	test_census	102	0
 debug	test_dense_disparity	24	0
 debug	test_grid_corners	74697	0
+debug	test_lk_forms_off	13	0
 debug	test_edge_dsp	30	0
 debug	test_median_wide_dsp	5	0
-debug	test_median_edge_stream_dsp	629	0
+debug	test_median_edge_stream_dsp	782	0
 debug	test_resize_area_half_dsp	802	0
-debug	test_area_half_median_edge_stream_dsp	464	0
+debug	test_area_half_median_edge_stream_dsp	584	0
 debug	test_harness	8	0
 

@@ -2085,6 +2085,71 @@ BINCV_TEST(Corner, RootTable_EveryWindowCount) {
 }
 
 // ---------------------------------------------------------------------------
+// The whole 3x3 response from a table (`impl::kCornerResponse3x3`), built by the
+// compiler: every entry against `minEigenValue` at run time, bit for bit, both signs
+// of xy, and then whole response rows read through the table against rows computed
+// around the tabled root and around `std::sqrt`.
+// ---------------------------------------------------------------------------
+BINCV_TEST(Corner, ResponseTable_EveryWindowCount) {
+    size_t differing = 0, inputs = 0;
+    for (int xx = 0; xx <= 9; ++xx) {
+        for (int yy = 0; yy <= 9; ++yy) {
+            for (int xy = -9; xy <= 9; ++xy) {
+                const float table = bincv::impl::kCornerResponse3x3.v[xx][yy][xy < 0 ? -xy : xy];
+                const float root = bincv::impl::minEigenValue(xx, yy, xy);
+                if (std::memcmp(&table, &root, sizeof(float)) != 0) ++differing;
+                ++inputs;
+            }
+        }
+    }
+    BINCV_CHECK_EQ(inputs, static_cast<size_t>(1900));
+    BINCV_CHECK_EQ(differing, static_cast<size_t>(0));
+    BINCV_CHECK_EQ(sizeof(bincv::impl::kCornerResponse3x3), static_cast<size_t>(4000));
+    std::printf(" response table, every 3x3 window count: %zu inputs, %zu differ\n", inputs,
+                differing);
+
+#if BINCV_CORNER_ROOT_TABLE
+    bool& root = bincv::impl::cornerRootTableEnabled();
+    bool& resp = bincv::impl::cornerResponseTableEnabled();
+    const bool savedRoot = root, savedResp = resp;
+    const Frame frames[] = {checkerboardFrame(kWideW, kWideH, 4), diagonalFrame(kWideW, kWideH),
+                            randomFrame(kWideW, kWideH, 0x5EED5EEDULL),
+                            randomFrame(kNarrowW, kNarrowH, 0x9911ULL)};
+    size_t rowDiffering = 0, positions = 0, live = 0;
+    for (const Frame& f : frames) {
+        const Derived<uint32_t> d(f, BORDER_REFLECT_101);
+        const size_t w = static_cast<size_t>(f.width);
+        std::vector<float> table(w), tabledRoot(w), sqrtRoot(w);
+        const auto row = [&](int y, bool rootOn, bool respOn, std::vector<float>& out) {
+            root = rootOn;
+            resp = respOn;
+            bincv::cornerMinEigenValRow<uint32_t>(d.dx.constMagnitude(0), d.dy.constMagnitude(0),
+                                                  d.dx.constSign(), d.dy.constSign(), 3, y,
+                                                  out.data());
+        };
+        for (int y = 0; y < f.height; ++y) {
+            row(y, true, true, table);
+            row(y, true, false, tabledRoot);
+            row(y, false, true, sqrtRoot);   // the response table needs the root table on
+            rowDiffering += static_cast<size_t>(
+                std::memcmp(table.data(), tabledRoot.data(), w * sizeof(float)) != 0);
+            rowDiffering += static_cast<size_t>(
+                std::memcmp(table.data(), sqrtRoot.data(), w * sizeof(float)) != 0);
+            for (float v : table) live += v != 0.0f;
+            positions += w;
+        }
+    }
+    root = savedRoot;
+    resp = savedResp;
+    BINCV_CHECK_EQ(rowDiffering, static_cast<size_t>(0));
+    BINCV_CHECK(live > 0);
+    std::printf(" response rows, response table against tabled root and sqrt: %zu positions "
+                "(%zu non-zero), %zu rows differ\n",
+                positions, live, rowDiffering);
+#endif
+}
+
+// ---------------------------------------------------------------------------
 // The sweep's skip of eight-pixel groups whose response is zero, against the same
 // sweep reading every pixel: every streaming form that carries the response row's
 // group flags -- stored planes with a bounded pool and without, and the on-demand

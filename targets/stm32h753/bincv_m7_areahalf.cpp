@@ -14,6 +14,12 @@
 ///                edge's partial-chunk rows at every width, the edge's aligned rows
 ///                off, and all aligned rows off, against the portable arms;
 ///              then cycles a frame, median of 5 interleaved repeats.
+///   TAILSWEEP  the stream at every even width from 90 to 186 that is not a multiple
+///              of 8, 120 rows cropped from the quarter frame, with the edge's aligned
+///              rows taking the partial last chunk at every width, with them off (the
+///              unaligned arm), and with the library's defaults (the partial chunk from
+///              impl::kEdgeAlignedTailMinWidth); each against the portable arms first,
+///              then cycles, median of 5.
 ///
 /// Raw rows arrive sixteen at a time from a 752x480 frame in the AXI SRAM, each chunk
 /// copied to a receive buffer and read once, untimed, as bincv_m7_sensor's chunked
@@ -358,7 +364,60 @@ void cmdAreaHalf(const char*) {
     boardPuts("OK\n");
 }
 
-const m7::Command kCommands[] = {{"AREAHALF", &cmdAreaHalf}};
+/// Where the edge's partial last chunk starts to pay: the stream at widths between the
+/// eighth frame's 94 and the quarter frame's 188, the edge's aligned rows on and off.
+void cmdTailSweep(const char*) {
+    fill();
+    setBox(kBoxScalar);
+    bincv::resizeAreaHalf(g_frame, kW, kH, kW, g_half, kW2);
+    bincv::resizeAreaHalf(g_half, kW2, kH2, kW2, g_q188, kW4);
+    defaults();
+    boardPuts("-- width, edge partial chunk at every width, edge aligned rows off, "
+              "defaults (cycles, median of 5); off/on, off/defaults x1000 --\n");
+    size_t badAll = 0;
+    for (size_t w = 90; w <= 186; w += 2) {
+        if (w % 8 == 0) continue;
+        uint8_t* crop = g_halfB;   // free here: w x 120 fits a half frame
+        for (size_t y = 0; y < kH4; ++y) std::memcpy(crop + y * w, g_q188 + y * kW4, w);
+        const size_t bad = smallWidthDisagrees(crop, w, kH4);
+        badAll += bad;
+        uint32_t on[kRepeats], off[kRepeats], dflt[kRepeats];
+        for (size_t r = 0; r < kRepeats; ++r) {
+            setSensor(2, false, true);
+            on[r] = timeStream(crop, w, kH4, g_bitsB);
+            setSensor(1, true);
+            off[r] = timeStream(crop, w, kH4, g_bitsB);
+            setSensor(2);
+            dflt[r] = timeStream(crop, w, kH4, g_bitsB);
+        }
+        defaults();
+        const uint32_t a = m7::medianOf(on, kRepeats), b = m7::medianOf(off, kRepeats);
+        const uint32_t d = m7::medianOf(dflt, kRepeats);
+        const auto ratio = [](uint32_t num, uint32_t den) {
+            return static_cast<uint32_t>((static_cast<uint64_t>(num) * 1000u + den / 2) / den);
+        };
+        boardPuts("  ");
+        boardPutU32(static_cast<uint32_t>(w));
+        boardPutc(' ');
+        boardPutU32(a);
+        boardPutc(' ');
+        boardPutU32(b);
+        boardPutc(' ');
+        boardPutU32(d);
+        boardPutc(' ');
+        boardPutU32(ratio(b, a));
+        boardPutc(' ');
+        boardPutU32(ratio(b, d));
+        boardPuts(bad == 0 ? "\n" : " DIFFER\n");
+    }
+    if (badAll != 0) {
+        boardPuts("ERR the arms do not compute what the portable ones do\n");
+        return;
+    }
+    boardPuts("OK\n");
+}
+
+const m7::Command kCommands[] = {{"AREAHALF", &cmdAreaHalf}, {"TAILSWEEP", &cmdTailSweep}};
 
 }  // namespace
 

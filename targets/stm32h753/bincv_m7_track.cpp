@@ -12,6 +12,10 @@
 ///                      default on this core), for the same reason
 ///   SET gs <0|1>       the corner sweep's skip of groups whose response is zero off
 ///                      or on (on by default on this core), for the same reason
+///   SET resp <0|1>     the 3x3 corner response read whole from its table (with `rt`
+///                      on), off or on (on by default on this core), for the same reason
+///   SET lkar <0|1|2>   Lucas–Kanade's per-iteration arithmetic: Double, Float or Fixed
+///                      (LKParams::arithmetic; Double by default)
 ///   SET topup <0|1>    bincv_m7_track_grid only: after every frame, also time a top-up
 ///                      detection over the cells the live tracks hold, with
 ///                      `skipFullCells` off and on, and count the frames where the two
@@ -30,6 +34,12 @@
 /// Placement: pyramids, derivatives and the response ring in the AXI SRAM (436,704
 /// bytes at 752x480); the corner pool, tracks, sensor rows and the receive buffer in
 /// the D2 SRAM. Nothing here allocates.
+
+// The Float and Fixed forms are compiled by default only where there is no double FPU;
+// the tracking images carry them on every FPU so `SET lkar` can time them in one image.
+#ifndef BINCV_LK_NARROW_FORMS
+#define BINCV_LK_NARROW_FORMS 1
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -102,6 +112,20 @@ __attribute__((section(".sram2"), aligned(32))) uint8_t g_existing[kGrid ? kPool
 
 bool g_topUp = false;
 bool& topUpEnabled() { return g_topUp; }
+
+bincv::LKArithmetic g_lkArithmetic = bincv::LKArithmetic::Double;
+
+/// The FPU this image was compiled for, from the compiler's own macro: bit 3 of
+/// __ARM_FP is double precision.
+const char* fpuName() {
+#if defined(__ARM_FP) && (__ARM_FP & 8)
+    return "dp";
+#elif defined(__ARM_FP)
+    return "sp";
+#else
+    return "none";
+#endif
+}
 
 struct CycleClock {
     uint64_t operator()() const { return boardCycles64(); }
@@ -203,7 +227,8 @@ void cmdTrack(const char* args) {
     boardStackPaint();
 
     const bincv::GoodFeaturesParams gftt;
-    const bincv::LKParams lk;
+    bincv::LKParams lk;
+    lk.arithmetic = g_lkArithmetic;
     size_t truncated = 0, multiPass = 0, maxPasses = 0;
     uint64_t topUpCycles[2] = {0, 0};
     size_t topUpCorners[2] = {0, 0}, topUpFrames = 0, topUpDiffer = 0;
@@ -272,6 +297,11 @@ void cmdTrack(const char* args) {
 
     const frontend::StageTimes& t = tr.times();
     const size_t n = tr.frames();
+    boardPuts("-- image built for FPU ");
+    boardPuts(fpuName());
+    boardPuts(", LK arithmetic ");
+    boardPutU32(static_cast<uint32_t>(g_lkArithmetic));
+    boardPuts(" --\n");
     boardPuts("-- per frame, mean cycles over ");
     boardPutU32(static_cast<uint32_t>(n));
     boardPuts(" frame pairs --\n");
@@ -357,10 +387,24 @@ const Setting kSettings[] = {
 #if BINCV_CORNER_GROUP_SKIP
     {"gs", &bincv::impl::cornerGroupSkipEnabled},
 #endif
+    {"resp", &bincv::impl::cornerResponseTableEnabled},
     {"topup", &topUpEnabled},
 };
 
 void cmdSet(const char* args) {
+    if (std::strncmp(args, "lkar", 4) == 0 && (args[4] == ' ' || args[4] == '\0')) {
+        uint32_t v = 0;
+        const char* a = args + 4;
+        if (!m7::parseU32(a, v) || v > 2) {
+            boardPuts("ERR SET lkar <0|1|2>\n");
+            return;
+        }
+        g_lkArithmetic = static_cast<bincv::LKArithmetic>(v);
+        boardPuts("SET lkar=");
+        boardPutU32(v);
+        boardPuts("\nOK\n");
+        return;
+    }
     for (const Setting& setting : kSettings) {
         const size_t n = std::strlen(setting.name);
         if (std::strncmp(args, setting.name, n) != 0 || (args[n] != ' ' && args[n] != '\0'))

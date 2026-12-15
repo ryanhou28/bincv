@@ -232,6 +232,9 @@ using bincv::TernaryMat;
 constexpr double kRmsTolerance = 0.25;     ///< T1, pixels
 constexpr double kMaxTolerance = 1.00;     ///< T2, pixels
 constexpr double kMinTrackedFraction = 0.80;  ///< T3
+/// The per-iteration arithmetic `runPoints` tracks with: `Double`, what ships, except
+/// where a case sets another to hold it to the same tolerances.
+bincv::LKArithmetic gArithmetic = bincv::LKArithmetic::Double;
 /// T3's second half. Ground truth moved by at least this much -- the 1-bit
 /// localization bound, the smallest motion the representation resolves at all...
 constexpr double kTruthMoved = 0.50;
@@ -763,6 +766,7 @@ template <typename WordType>
 FlowStats runPoints(const char* label, Pipeline<WordType>& fe, const Warp& warp,
                     const std::vector<Point2f>& pts, double modelError, bool enforce) {
     LKParams params;  // the reference pipeline's parameters verbatim
+    params.arithmetic = gArithmetic;
     std::vector<Point2f> out(pts.size());
     std::vector<uint8_t> status(pts.size());
     std::vector<float> err(pts.size());
@@ -954,6 +958,7 @@ FlowStats runLadder(const char* label, const BinMat<WordType>& prevSrc,
     if (bytesOut != nullptr) *bytesOut = fe.bytes();
 
     LKParams params;  // the reference pipeline's parameters verbatim
+    params.arithmetic = gArithmetic;
     std::vector<Point2f> out(pts.size());
     std::vector<uint8_t> status(pts.size());
     bincv::calcOpticalFlowPyrLK(fe.levels, pts.data(), out.data(), status.data(), nullptr,
@@ -4328,7 +4333,8 @@ BINCV_TEST(Flow, OnDemandStagingMatchesStoredDerivatives) {
 // through on-demand levels, every depth the tracker runs and three borders. Points,
 // status and error must be the same bits.
 template <size_t... LevelBits>
-size_t onDemandTrackingMismatches(bincv::BorderType border, size_t& tracked, size_t& points) {
+size_t onDemandTrackingMismatches(bincv::BorderType border, size_t& tracked, size_t& points,
+                                  bincv::LKArithmetic arithmetic = bincv::LKArithmetic::Double) {
     const int width = kW, height = kH;
     BinMat<uint32_t> prevSrc(width, height), nextSrc(width, height);
     renderWarped(prevSrc, Warp{});
@@ -4350,6 +4356,7 @@ size_t onDemandTrackingMismatches(bincv::BorderType border, size_t& tracked, siz
     std::vector<uint8_t> stA(n), stB(n);
     std::vector<float> errA(n), errB(n);
     LKParams params;
+    params.arithmetic = arithmetic;
     calcOpticalFlowPyrLK(fe.levels, pts.data(), outA.data(), stA.data(), errA.data(), n, params);
     calcOpticalFlowPyrLK(od, pts.data(), outB.data(), stB.data(), errB.data(), n, params);
     size_t bad = 0;
@@ -4377,6 +4384,16 @@ BINCV_TEST(Flow, OnDemandTrackingMatchesStoredDerivatives) {
     const bool saved = sw;
     sw = true;
     bad += onDemandTrackingMismatches<1, 2, 2, 2>(bincv::BORDER_REFLECT_101, tracked, points);
+    // And the two narrow forms, with the window count's sum reuse off and on.
+    for (const bool on : {false, true}) {
+        sw = on;
+        for (const bincv::LKArithmetic a : {bincv::LKArithmetic::Float, bincv::LKArithmetic::Fixed}) {
+            bad += onDemandTrackingMismatches<1, 2, 2, 2>(bincv::BORDER_REFLECT_101, tracked,
+                                                          points, a);
+            bad += onDemandTrackingMismatches<2, 3, 3>(bincv::BORDER_REPLICATE, tracked, points,
+                                                       a);
+        }
+    }
     sw = saved;
     std::printf(" on-demand vs stored tracking: %zu points, %zu tracked, %zu differ\n", points,
                 tracked, bad);
@@ -4626,4 +4643,282 @@ BINCV_TEST(Flow, NarrowConvertIsBitExact) {
     }
     std::printf(" narrowed conversions vs 64-bit: %zu tracked points differ\n", bad);
     BINCV_CHECK_EQ(bad, static_cast<size_t>(0));
+}
+
+// ---------------------------------------------------------------------------
+// THE NARROW FORMS (`LKArithmetic::Float` and `Fixed`). They are not bit-exact against
+// `Double` and are not meant to be: benchmark/lk_arith_accuracy.cpp judges them on
+// real frame pairs. What is held here is what must hold whatever that finds -- the
+// integer helpers exact, the default unchanged, the tolerances every form must meet,
+// each form actually running, each form the same points whether the window sums are
+// reused or recounted, and a window past a form's integer bound refused.
+// ---------------------------------------------------------------------------
+BINCV_TEST(Flow, NarrowArithmeticHelpersAreExact) {
+    BINCV_CHECK(LKParams{}.arithmetic == bincv::LKArithmetic::Double);
+    uint64_t seed = 0xF1C5ED5EEDULL;
+    size_t bad = 0, checked = 0;
+    const long long edges[] = {0, 1, -1, 2, -2, 65535, 65536, -65536, -65537, 2147483647LL,
+                               -2147483648LL, 2147483648LL, (1LL << 44) + 3, -(1LL << 44) - 5};
+    for (const long long v : edges) {
+        for (const unsigned k : {0u, 1u, 14u, 16u, 31u}) {
+            const long double exact = std::floor(static_cast<long double>(v) /
+                                                 static_cast<long double>(1ULL << k));
+            bad += bincv::impl::floorShift(v, k) != static_cast<long long>(exact);
+            ++checked;
+        }
+    }
+    const long long dens[] = {1, 2, 3, 7, 961, 65536, 2147483647LL, 2147483648LL, 1LL << 40};
+    for (int i = 0; i < 20000; ++i) {
+        const long long d = i < 9 ? dens[i] : 1 + static_cast<long long>(nextRand(seed) >> (i % 40 + 20));
+        long long n = static_cast<long long>(nextRand(seed) >> (i % 50 + 14));
+        if (i & 1) n = -n;
+        if (i % 7 == 0) n = (i & 2) ? d / 2 : -(d / 2);   // halves, and the 32-bit edge
+        if (i % 11 == 0) n = (i & 2) ? 0x7FFFFFFFLL - d / 2 : -(0x7FFFFFFFLL - d / 2) - 1;
+        // Round half away from zero, from exact integer arithmetic.
+        const long long m = n >= 0 ? n : -n;
+        const long long q = m / d, r = m % d;
+        const long long up = (2 * r >= d) ? q + 1 : q;
+        const long long want = n >= 0 ? up : -up;
+        bad += bincv::impl::roundDiv(n, d) != want;
+        ++checked;
+    }
+    std::printf(" floorShift and roundDiv: %zu checked, %zu wrong\n", checked, bad);
+    BINCV_CHECK_EQ(bad, static_cast<size_t>(0));
+
+    // toQ16: round(v * 2^16), halves up, against the same in long double, where every
+    // step is exact. Every float in [128, 256) px with the low bits stepped (half of them
+    // came out one unit high when the sum was rounded in float first), the floats around
+    // 2^-17 (the one just below it did too), every integer and half-integer pixel and
+    // their neighbours, both signs.
+    size_t q16Bad = 0, q16Checked = 0;
+    const auto q16 = [&](float v) {
+        for (const float x : {v, -v}) {
+            const long long want = static_cast<long long>(
+                std::floor(static_cast<long double>(x) * 65536.0L + 0.5L));
+            q16Bad += bincv::impl::toQ16(x) != want;
+            ++q16Checked;
+        }
+    };
+    for (float v = 128.0f; v < 256.0f; v = std::nextafter(v + 1.0f / 4096.0f, 512.0f)) q16(v);
+    for (const float unit : {std::ldexp(1.0f, -17), std::ldexp(3.0f, -17)}) {
+        float v = unit;
+        for (int k = 0; k < 4; ++k) v = std::nextafter(v, 0.0f);
+        for (int k = 0; k < 9; ++k, v = std::nextafter(v, 1.0f)) q16(v);
+    }
+    for (int i = 0; i <= 1600; ++i) {
+        const float v = static_cast<float>(i) * 0.5f;
+        q16(v);
+        q16(std::nextafter(v, 0.0f));
+        q16(std::nextafter(v, 1000.0f));
+    }
+    for (int i = 0; i < 100000; ++i) {
+        // Any float from 2^-27 to 2^10 px: a random exponent and mantissa.
+        const uint64_t r = nextRand(seed);
+        const uint32_t bits = static_cast<uint32_t>((100 + r % 37) << 23) |
+                              static_cast<uint32_t>((r >> 8) & 0x7FFFFFu);
+        float v;
+        std::memcpy(&v, &bits, sizeof v);
+        q16(v);
+    }
+    std::printf(" toQ16: %zu checked, %zu wrong\n", q16Checked, q16Bad);
+    BINCV_CHECK_EQ(q16Bad, static_cast<size_t>(0));
+    BINCV_CHECK(q16Checked > 200000);
+}
+
+BINCV_TEST(Flow, NarrowArithmeticMeetsTheTolerances_uint32_t) {
+    LKParams params;
+    const double halfWin = 0.5 * static_cast<double>(params.winWidth - 1);
+    const double rotModel = halfWin * 1.0 * 3.14159265358979323846 / 180.0;
+    const double scaleModel = halfWin * 0.02;
+    for (const bincv::LKArithmetic a : {bincv::LKArithmetic::Float, bincv::LKArithmetic::Fixed}) {
+        gArithmetic = a;
+        std::printf("\n %s form, the Double form's tolerances\n",
+                    a == bincv::LKArithmetic::Float ? "Float" : "Fixed");
+        runCase<uint32_t>("shift (0.25, 0.25)", kW, kH, translation(0.25, 0.25), 0.0);
+        runCase<uint32_t>("shift (0.75, 0.25)", kW, kH, translation(0.75, 0.25), 0.0);
+        runCase<uint32_t>("shift (2.25, -1.50)", kW, kH, translation(2.25, -1.50), 0.0);
+        runCase<uint32_t>("shift (-5, 4)", kW, kH, translation(-5.0, 4.0), 0.0);
+        runCase<uint32_t>("rotate 1 deg", kW, kH, rotation(1.0, kW * 0.5, kH * 0.5), rotModel);
+        runCase<uint32_t>("scale 1.02", kW, kH, scaling(1.02, kW * 0.5, kH * 0.5), scaleModel);
+    }
+    gArithmetic = bincv::LKArithmetic::Double;
+}
+
+namespace {
+
+/// Each narrow form against Double over one translation of the synthetic field, on
+/// the shipped 1/2/2/2 ladder: how many points differ at all, how many change status,
+/// and the median and largest distance where both tracked.
+template <size_t... LevelBits>
+void narrowAgainstDouble(bincv::LKArithmetic arithmetic, const Warp& warp, size_t& differ,
+                         size_t& statusDiffer, size_t& both, double& median, double& largest) {
+    BinMat<uint32_t> prevSrc(kW, kH), nextSrc(kW, kH);
+    renderWarped(prevSrc, Warp{});
+    renderWarped(nextSrc, warp);
+    LadderPipeline<uint32_t, LevelBits...> fe(kW, kH);
+    seedLevelZero(fe, prevSrc, nextSrc);
+    fe.build();
+    std::vector<Point2f> pts;
+    for (int y = 20; y < kH - 20; y += 6)
+        for (int x = 20; x < kW - 20; x += 6)
+            pts.push_back(Point2f{static_cast<float>(x), static_cast<float>(y)});
+    const size_t n = pts.size();
+    std::vector<Point2f> outD(n), outN(n);
+    std::vector<uint8_t> stD(n), stN(n);
+    LKParams params;
+    calcOpticalFlowPyrLK(fe.levels, pts.data(), outD.data(), stD.data(), nullptr, n, params);
+    params.arithmetic = arithmetic;
+    calcOpticalFlowPyrLK(fe.levels, pts.data(), outN.data(), stN.data(), nullptr, n, params);
+    std::vector<double> d;
+    for (size_t i = 0; i < n; ++i) {
+        differ += std::memcmp(&outD[i], &outN[i], sizeof(Point2f)) != 0 || stD[i] != stN[i];
+        statusDiffer += stD[i] != stN[i];
+        if (stD[i] && stN[i]) {
+            const double ex = static_cast<double>(outD[i].x) - static_cast<double>(outN[i].x);
+            const double ey = static_cast<double>(outD[i].y) - static_cast<double>(outN[i].y);
+            d.push_back(std::sqrt(ex * ex + ey * ey));
+        }
+    }
+    both += d.size();
+    std::sort(d.begin(), d.end());
+    median = d.empty() ? 0.0 : d[d.size() / 2];
+    largest = d.empty() ? 0.0 : d.back();
+}
+
+}  // namespace
+
+BINCV_TEST(Flow, NarrowArithmeticRunsAndStaysNearDouble_uint32_t) {
+    const LKParams defaults;
+    for (const bincv::LKArithmetic a : {bincv::LKArithmetic::Float, bincv::LKArithmetic::Fixed}) {
+        for (const Warp& w : {translation(0.3, -0.4), translation(2.6, 1.2)}) {
+            size_t differ = 0, statusDiffer = 0, both = 0;
+            double median = 0.0, largest = 0.0;
+            narrowAgainstDouble<1, 2, 2, 2>(a, w, differ, statusDiffer, both, median, largest);
+            std::printf(" %s vs Double: %zu tracked by both, %zu points differ, %zu in status, "
+                        "median %.2e px, largest %.2e px\n",
+                        a == bincv::LKArithmetic::Float ? "Float" : "Fixed", both, differ,
+                        statusDiffer, median, largest);
+            // The form runs: something differs in the last bits.
+            BINCV_CHECK(differ > 0);
+            BINCV_CHECK(both > 100);
+            // The Double form's own answer is only defined to within its stopping
+            // tolerance, so a typical point must land inside it.
+            BINCV_CHECK(median <= static_cast<double>(defaults.epsilon));
+        }
+    }
+}
+
+namespace {
+
+/// One narrow form over one translation, the window sums counted by the window-count
+/// arm (which reuses them across iterations that keep the integer displacement) and by
+/// the popcount arm (which recounts them): how many points differ in any bit or status.
+template <size_t... LevelBits>
+size_t narrowReuseMismatches(bincv::LKArithmetic arithmetic, const Warp& warp,
+                             size_t& tracked) {
+    BinMat<uint32_t> prevSrc(kW, kH), nextSrc(kW, kH);
+    renderWarped(prevSrc, Warp{});
+    renderWarped(nextSrc, warp);
+    LadderPipeline<uint32_t, LevelBits...> fe(kW, kH);
+    seedLevelZero(fe, prevSrc, nextSrc);
+    fe.build();
+    std::vector<Point2f> pts;
+    for (int y = 20; y < kH - 20; y += 6)
+        for (int x = 20; x < kW - 20; x += 6)
+            pts.push_back(Point2f{static_cast<float>(x), static_cast<float>(y)});
+    const size_t n = pts.size();
+    std::vector<Point2f> outOn(n), outOff(n);
+    std::vector<uint8_t> stOn(n), stOff(n);
+    LKParams params;
+    params.arithmetic = arithmetic;
+    bool& sw = bincv::impl::lkWindowCountEnabled();
+    const bool saved = sw;
+    sw = true;
+    calcOpticalFlowPyrLK(fe.levels, pts.data(), outOn.data(), stOn.data(), nullptr, n, params);
+    sw = false;
+    calcOpticalFlowPyrLK(fe.levels, pts.data(), outOff.data(), stOff.data(), nullptr, n, params);
+    sw = saved;
+    size_t bad = 0;
+    for (size_t i = 0; i < n; ++i) {
+        bad += std::memcmp(&outOn[i], &outOff[i], sizeof(Point2f)) != 0 || stOn[i] != stOff[i];
+        tracked += stOn[i] != 0;
+    }
+    return bad;
+}
+
+}  // namespace
+
+BINCV_TEST(Flow, NarrowFormsSamePointsWhetherSumsAreReusedOrRecounted) {
+    for (const bincv::LKArithmetic a : {bincv::LKArithmetic::Float, bincv::LKArithmetic::Fixed}) {
+        size_t bad = 0, tracked = 0;
+        for (const Warp& w : {translation(0.3, -0.4), translation(2.6, 1.2)}) {
+            bad += narrowReuseMismatches<1, 2, 2, 2>(a, w, tracked);
+            bad += narrowReuseMismatches<2, 3, 3>(a, w, tracked);
+        }
+        std::printf(" %s, window count against popcount: %zu tracked, %zu differ\n",
+                    a == bincv::LKArithmetic::Float ? "Float" : "Fixed", tracked, bad);
+        BINCV_CHECK_EQ(bad, static_cast<size_t>(0));
+        BINCV_CHECK(tracked > 400);
+    }
+}
+
+BINCV_TEST(Flow, NarrowFormsRefuseAWindowPastTheirBound) {
+    using bincv::LKArithmetic;
+    // M = w h (2^N - 1)^2: Fixed needs M < 2^22, Float M < 2^31.
+    BINCV_CHECK(bincv::impl::narrowFormFits(LKArithmetic::Fixed, 2, 31, 31));
+    BINCV_CHECK(bincv::impl::narrowFormFits(LKArithmetic::Fixed, 6, 32, 32));
+    BINCV_CHECK(!bincv::impl::narrowFormFits(LKArithmetic::Fixed, 6, 33, 33));
+    BINCV_CHECK(!bincv::impl::narrowFormFits(LKArithmetic::Fixed, 7, 31, 31));
+    BINCV_CHECK(bincv::impl::narrowFormFits(LKArithmetic::Float, 7, 31, 31));
+    BINCV_CHECK(bincv::impl::narrowFormFits(LKArithmetic::Float, 7, 364, 364));
+    BINCV_CHECK(!bincv::impl::narrowFormFits(LKArithmetic::Float, 7, 366, 366));
+    BINCV_CHECK(bincv::impl::narrowFormFits(LKArithmetic::Float, 1, 2048, 1024));
+
+    // On a 6-bit level a 33x33 window is past Fixed's bound and inside Float's: Fixed
+    // loses every point, Float tracks.
+    BinMat<uint32_t> prevSrc(kW, kH), nextSrc(kW, kH);
+    renderWarped(prevSrc, Warp{});
+    renderWarped(nextSrc, translation(0.3, -0.4));
+    LadderPipeline<uint32_t, 6> fe(kW, kH);
+    for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+            fe.prev.template level<0>().set(y, x, prevSrc.at(y, x) ? 63u : 0u);
+            fe.next.template level<0>().set(y, x, nextSrc.at(y, x) ? 63u : 0u);
+        }
+    }
+    fe.build();
+    std::vector<Point2f> pts;
+    for (int y = 24; y < kH - 24; y += 8)
+        for (int x = 24; x < kW - 24; x += 8)
+            pts.push_back(Point2f{static_cast<float>(x), static_cast<float>(y)});
+    const size_t n = pts.size();
+    std::vector<Point2f> out(n);
+    std::vector<uint8_t> st(n);
+    LKParams params;
+    params.winWidth = 33;
+    params.winHeight = 33;
+    const auto trackedBy = [&](LKArithmetic a) {
+        params.arithmetic = a;
+        calcOpticalFlowPyrLK(fe.levels, pts.data(), out.data(), st.data(), nullptr, n, params);
+        size_t t = 0;
+        for (size_t i = 0; i < n; ++i) t += st[i] != 0;
+        return t;
+    };
+    const size_t byDouble = trackedBy(LKArithmetic::Double);
+    const size_t byFloat = trackedBy(LKArithmetic::Float);
+    std::printf(" 6-bit level, 33x33 window: %zu points, Double tracks %zu, Float %zu\n", n,
+                byDouble, byFloat);
+    BINCV_CHECK(byDouble > 10);
+    BINCV_CHECK(byFloat + byFloat / 10 >= byDouble);
+    // At 32x32, inside Fixed's bound, Fixed tracks.
+    params.winWidth = 32;
+    params.winHeight = 32;
+    BINCV_CHECK(trackedBy(LKArithmetic::Fixed) > n / 2);
+    params.winWidth = 33;
+    params.winHeight = 33;
+#if BINCV_DEBUG_CHECKS
+    // There the refusal is an assertion, which would end the run.
+#else
+    BINCV_CHECK_EQ(trackedBy(LKArithmetic::Fixed), static_cast<size_t>(0));
+#endif
 }
