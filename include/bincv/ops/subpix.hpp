@@ -82,11 +82,20 @@
 
 #include "../quantMat.hpp"
 #include "../core/error.hpp"
+#include "../core/fpContract.hpp"
 #include "../core/types.hpp"
 #include "../impl/kernel_util.hpp"
 
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
+
+// EVERY PRODUCT AND SUM BELOW IS ROUNDED ON ITS OWN. The walk ends when a step falls
+// under `epsilon` or the position leaves its half-window, so a sum fused into one
+// rounding on one target and not on another can end it a step apart -- seen as 3 corners
+// in 12,612 when the test's oracle and this kernel were compiled for a target with an FMA
+// and fused differently. Unfused, the answer is the same on every target, and the
+// oracle, unfused the same way, holds it to the bit.
+BINCV_FP_CONTRACT_OFF_BEGIN
 
 /// @brief `cv::cornerSubPix`'s `winSize`, `zeroZone` and `criteria`, in one struct.
 /// **API TIER 2** -- the same meanings `cv::cornerSubPix` gives them.
@@ -697,6 +706,8 @@ inline SubPixResult cornerSubPix(const SignedQuantMat<N, WordType>& dx,
     }
     return out;
 }
+
+BINCV_FP_CONTRACT_OFF_END
 
 }  // inline namespace BINCV_ABI_NAMESPACE
 }  // namespace bincv

@@ -116,19 +116,20 @@ if that case does not report ~1.00×, the fast path is not running where you thi
 ## Verify before committing
 
 ```bash
-./scripts/verify.sh           # ~35 s, four configurations, warnings fatal
+./scripts/verify.sh           # ~10 min, five configurations on x86-64 (four on aarch64), warnings fatal
 ./scripts/verify_cross.sh     # the other architecture under emulation; skips without Docker
 ./scripts/verify_cortex_m.sh  # Cortex-M7 compile gate; skips without arm-none-eabi
 python3 scripts/check_links.py
+python3 scripts/check_report_figures.py      # a summary table's figure, against the report it cites
 python3 scripts/check_figure_staleness.py   # a kernel change under a published figure
 python3 scripts/gen_writeup_figures.py --check   # a writeup figure behind its script or its report
 ```
 
-**CI runs on every push** (`.github/workflows/verify.yml`): x86-64 correctness, **aarch64
-correctness on a native arm64 runner**, the Cortex-M7 compile gate, the four documentation
-checks, and a job comparing the two architectures' check counts suite by suite. aarch64 is
-native rather than emulated because GitHub's arm64 runners are free for public repositories
-and QEMU took 40 minutes to do it worse.
+**CI runs on every push** (`.github/workflows/verify.yml`): x86-64 correctness, x86-64 with
+FMA, **aarch64 correctness on a native arm64 runner**, the Cortex-M7 compile gate, the four
+documentation checks, and a job comparing the two architectures' check counts suite by
+suite. aarch64 is native rather than emulated because GitHub's arm64 runners are free for
+public repositories and QEMU took 40 minutes to do it worse.
 **It is deliberately not a merge requirement** — `main` is unprotected and stays that way, so
 a push is never blocked waiting on a runner.
 
@@ -147,8 +148,12 @@ Two things about it are worth knowing before reading a green tick:
 
 `verify.sh` builds and tests four configurations — Release+OpenCV, Release core-only,
 `-fno-exceptions` core-only, and **Debug** core-only — with `-DBINCV_WERROR=ON`, and exits
-non-zero if anything fails. It starts with a **gate self-check**: two throwaway builds
-that are *supposed* to fail. A gate nobody has watched fail is not known to work.
+non-zero if anything fails. On x86-64 it adds a fifth, **core built `-march=x86-64-v3`**:
+the x86-64 baseline has no fused multiply-add and aarch64 does, so without it a kernel and
+its oracle that GCC fuses differently pass here and fail there (`core/fpContract.hpp`). It
+starts with a **gate self-check**: two throwaway builds that are *supposed* to fail, and
+checks that the script itself still reads what it parses. A gate nobody has watched fail
+is not known to work.
 
 Read the two numbers in its summary table:
 
