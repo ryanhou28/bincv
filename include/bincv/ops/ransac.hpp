@@ -77,9 +77,20 @@
 /// What IS pinned:
 ///
 ///   * **Determinism.** The same seed, correspondences and parameters give the same
-///     model, bit for bit, on every run and on both architectures. A caller who
-///     cannot reproduce a result cannot debug one, so the sampler is a counter-based
-///     generator seeded from `RansacParams::seed` and nothing reads a global.
+///     model, bit for bit, on every run of the same build: the same compiler, flags and
+///     math library. A caller who cannot reproduce a result cannot debug one, so the
+///     sampler is a counter-based generator seeded from `RansacParams::seed` and
+///     nothing reads a global. The sample indices are integers and the same
+///     everywhere; the MODEL is not promised across builds, because the solvers'
+///     floating point is compiled as the build compiles it. GCC fuses multiply-adds
+///     wherever the target has an FMA -- aarch64 always, x86-64 at `-march=x86-64-v3`
+///     and up -- and on 200 synthetic problems the same GCC gave different essential
+///     matrices, and 32 more iterations in all, at `-march=x86-64-v3` than at the
+///     baseline. Compiling the solvers unfused (core/fpContract.hpp) made the two
+///     agree, and cost the x86-64-v3 build 1 to 18% -- 6 to 10% on most rows -- of
+///     benchmark/ransac_benchmark.cpp and benchmark/essential_benchmark.cpp, so the
+///     solvers are left to the build. A caller who needs one model on every target
+///     compiles the translation unit that calls them `-ffp-contract=off`.
 ///   * **The consensus rule.** A correspondence is an inlier when its residual is
 ///     strictly below `threshold`, which is what OpenCV's `ransacReprojThreshold`
 ///     means, so the two agree about what a given model's support is even when they
@@ -364,8 +375,9 @@ inline int ransacIterationsNeeded(size_t inliers, size_t total, size_t minimalSe
 /// unlike `cv::estimateAffine2D`, not asking for it costs nothing.
 /// @return `{inliers, iterations, found}`.
 ///
-/// @note **Deterministic.** Same seed, same inputs, same answer, on both
-/// architectures. Nothing here reads a global generator.
+/// @note **Deterministic.** Same seed, same inputs, same answer, from the same build
+/// (compiler, flags, math library); see PRECISION at the top of this file for why a
+/// target with an FMA can give a different model. Nothing here reads a global generator.
 /// @note **No allocation and no throw**, as everywhere else in this library.
 /// @note **The returned model is refit over its consensus set** when the policy
 /// offers a refit and `RansacParams::refine` is on, which is the default;

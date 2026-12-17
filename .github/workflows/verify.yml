@@ -60,10 +60,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: What the compiler targets by default
+        # Whether this image's compiler emits fused multiply-adds unasked is a
+        # property of the image, not of the repository, and it decides whether a
+        # floating-point kernel and its oracle can round differently here. Printed so
+        # the answer is in every log rather than inferred from a failure.
+        run: |
+          c++ --version | sed -n 1p
+          c++ -Q --help=target | grep -E '^ +-(march|mtune|mfma|mavx2)[ =]' || true
+          echo | c++ -dM -E -x c++ - | grep -E '__(FMA|AVX2)__' || echo "no __FMA__ / __AVX2__ predefined"
+          env | grep -E 'FLAGS' || echo "no *FLAGS in the environment"
       - name: verify.sh -- core, -fno-exceptions, Debug
         # The `opencv` configuration is left out because OpenCV is not installed;
         # it would otherwise degrade to core-only and fail on the two suites that
         # then vanish, which is verify.sh correctly refusing to call that a pass.
+        # `fma` is the next job, so the two run side by side.
         run: ./scripts/verify.sh --only core,noexcept,debug
       - name: Keep the check counts for the parity job
         uses: actions/upload-artifact@v4
@@ -71,6 +82,34 @@ jobs:
           name: checks-x86_64
           path: build-logs/checks-*.txt
           if-no-files-found: error
+      - name: Keep the logs
+        # Above all when the run failed: a ctest log is the evidence, and a runner
+        # is gone by the time anyone reads the summary.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-x86_64
+          path: build-logs/
+
+  x86-64-fma:
+    name: x86-64 with FMA (core, -march=x86-64-v3)
+    # The x86-64 baseline has no FMA, so the job above never compiles a fused
+    # multiply-add, while aarch64 does by default. A kernel and its oracle that
+    # fuse differently pass there and fail here -- or the other way round -- and
+    # this is the configuration that sees it on x86. One core build is enough:
+    # contraction is a code-generation question, and the error policy does not
+    # change it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: verify.sh -- core at x86-64-v3
+        run: ./scripts/verify.sh --only fma
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-x86_64-fma
+          path: build-logs/
 
   aarch64:
     name: aarch64 correctness (native)
@@ -95,6 +134,12 @@ jobs:
           name: checks-aarch64
           path: build-logs/checks-*.txt
           if-no-files-found: error
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-aarch64
+          path: build-logs/
 
   opencv-interop:
     name: OpenCV interop (${{ matrix.arch }})
@@ -131,6 +176,12 @@ jobs:
           pkg-config --modversion opencv4
       - name: verify.sh -- the OpenCV configuration
         run: ./scripts/verify.sh --only opencv
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-opencv-${{ matrix.arch }}
+          path: build-logs/
 
   cortex-m:
     name: Cortex-M7 (32-bit size_t, bare metal)

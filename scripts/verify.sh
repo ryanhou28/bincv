@@ -45,6 +45,18 @@
 # --only debug` fails rather than passing with every assertion compiled away.
 #
 # ---------------------------------------------------------------------------
+# Why a fifth, on x86-64
+#
+# GCC fuses `a * b + c` into one rounding wherever the target has an FMA, and the
+# x86-64 baseline has none, so the four configurations above never see a fused
+# multiply-add on x86 -- while aarch64 has one in its baseline and fuses by
+# default. A kernel and its test oracle that fuse differently then pass on one and
+# fail on the other: test_subpix did exactly that, green here and red on a runner
+# whose compiler had FMA. `fma` is `core` built -march=x86-64-v3 (AVX2 and FMA),
+# so contraction is gated on x86 as well. On aarch64 every configuration already
+# is that build, and `fma` is not defined there.
+#
+# ---------------------------------------------------------------------------
 # Why warnings are fatal here and not by default
 #
 # A "must build warning-free" requirement with no warning flags enabled passes
@@ -95,7 +107,7 @@ if [[ ! -f "${SRC_DIR}/CMakeLists.txt" ]]; then
 fi
 
 # Where the build trees go. The repo by default; BINCV_BUILD_DIR moves all of
-# them -- the four configurations and the two throwaway trees the gate
+# them -- the configurations and the two throwaway trees the gate
 # self-check builds -- for a machine that cannot hold six build trees on the
 # filesystem the repo happens to sit on. Same escape hatch and same spelling as
 # scripts/verify_cuda.sh's BINCV_CUDA_BUILD_DIR.
@@ -139,6 +151,7 @@ esac
 # Declared before argument parsing so --help can name them.
 # ---------------------------------------------------------------------------
 CONFIG_NAMES=(opencv core noexcept debug)
+if [[ "${HOST_ARCH}" == "x86_64" ]]; then CONFIG_NAMES+=(fma); fi
 
 need_value() {   # flag -- errors the way an unknown flag does, not silently
     if [[ $# -lt 2 || -z "${2:-}" ]]; then
@@ -175,6 +188,7 @@ config_dir() {
         core)     echo "${BUILD_ROOT}/build-core" ;;
         noexcept) echo "${BUILD_ROOT}/build-noexcept" ;;
         debug)    echo "${BUILD_ROOT}/build-debug" ;;
+        fma)      echo "${BUILD_ROOT}/build-fma" ;;
     esac
 }
 
@@ -188,6 +202,7 @@ config_args() {
         core)     echo "-DCMAKE_BUILD_TYPE=Release -DBINCV_BUILD_TESTS=ON -DBINCV_USE_OPENCV=OFF" ;;
         noexcept) echo "-DCMAKE_BUILD_TYPE=Release -DBINCV_BUILD_TESTS=ON -DBINCV_USE_OPENCV=OFF -DCMAKE_CXX_FLAGS=-fno-exceptions" ;;
         debug)    echo "-DCMAKE_BUILD_TYPE=Debug -DBINCV_BUILD_TESTS=ON -DBINCV_USE_OPENCV=OFF" ;;
+        fma)      echo "-DCMAKE_BUILD_TYPE=Release -DBINCV_BUILD_TESTS=ON -DBINCV_USE_OPENCV=OFF -DCMAKE_CXX_FLAGS=-march=x86-64-v3" ;;
     esac
 }
 
@@ -197,6 +212,7 @@ config_label() {
         core)     echo "Release core-only" ;;
         noexcept) echo "-fno-exceptions core" ;;
         debug)    echo "Debug core-only" ;;
+        fma)      echo "FMA core (x86-64-v3)" ;;
     esac
 }
 
@@ -206,7 +222,7 @@ config_label() {
 # and nothing noticed, which is the same vacuity this gate was written to remove.
 config_expect_macros() {
     case "$1" in
-        opencv|core) echo "BINCV_EXCEPTIONS_ENABLED=1 BINCV_DEBUG_CHECKS=0" ;;
+        opencv|core|fma) echo "BINCV_EXCEPTIONS_ENABLED=1 BINCV_DEBUG_CHECKS=0" ;;
         noexcept)    echo "BINCV_EXCEPTIONS_ENABLED=0 BINCV_DEBUG_CHECKS=0" ;;
         debug)       echo "BINCV_EXCEPTIONS_ENABLED=1 BINCV_DEBUG_CHECKS=1" ;;
     esac
@@ -302,6 +318,23 @@ print_first() {
     sed -n "1,${n}{s/^/    /;p}"
 }
 
+# The case count from a ctest log's summary line, as "passed/total"; nothing when
+# the log has no summary.
+#
+# ctest has two spellings of it. Before CMake 4.4 the failures are always named --
+# "100% tests passed, 0 tests failed out of 125" -- and from 4.4 the clause is
+# dropped when there are none: "100% tests passed out of 125". Matching only the
+# first read every all-pass run under a newer CMake as NO-TESTS, which is what the
+# CI runners' Debug configuration reported. The gate self-check feeds this both.
+ctest_tally() {
+    local line total failed=0
+    line="$( { grep -m1 -oE '[0-9]+% tests passed(, [0-9]+ tests? failed)? out of [0-9]+' "$1" || true; } )"
+    [[ -n "${line}" ]] || return 0
+    total="${line##* }"
+    if [[ "${line}" =~ ,\ ([0-9]+)\ tests?\ failed ]]; then failed="${BASH_REMATCH[1]}"; fi
+    echo "$((total - failed))/${total}"
+}
+
 # A content hash of everything that determines the check counts. Stamped into
 # build-logs/checks-<cfg>.txt so scripts/verify_cross.sh can tell a reference that
 # describes the tree it just built from one left over by an earlier, greener run.
@@ -389,6 +422,7 @@ else
 fi
 echo "  arch      : ${HOST_ARCH} (native -- this run covers no other architecture)"
 echo "  compiler  : $(${CXX:-c++} --version 2>/dev/null | head -1)"
+echo "  cmake     : $(cmake --version 2>/dev/null | sed -n 1p)  (ctest's summary line follows it)"
 echo "  jobs      : ${JOBS}"
 echo "  sources   : ${STAMP}  (include/ + tests/ content hash)"
 if [[ ${INCREMENTAL} -eq 1 ]]; then
@@ -457,6 +491,20 @@ run_gate_selfcheck() {
         return 1
     fi
 
+    # 4. Both spellings of ctest's summary must read as a case count.
+    local tally="${LOG_DIR}/selfcheck-ctest.txt" pair
+    for pair in "100% tests passed, 0 tests failed out of 7=7/7" \
+                "100% tests passed out of 7=7/7" \
+                "86% tests passed, 1 tests failed out of 7=6/7"; do
+        printf '%s\n' "${pair%=*}" > "${tally}"
+        if [[ "$(ctest_tally "${tally}")" != "${pair##*=}" ]]; then
+            SELFCHECK_STATUS="FAILED"
+            SELFCHECK_DETAIL="ctest_tally misread '${pair%=*}' -- a configuration would report a case count it did not run"
+            return 1
+        fi
+    done
+    rm -f "${tally}"
+
     rm -rf "${dir_w}" "${dir_u}"
     return 0
 }
@@ -469,6 +517,7 @@ if run_gate_selfcheck; then
     echo "  -Werror rejects a warning in a wired target        ok"
     echo "  configure rejects a target missing bincv_warnings  ok"
     echo "  this script survives a long diagnostic list        ok"
+    echo "  both ctest summary spellings read as a case count  ok"
 else
     echo "  GATE SELF-CHECK FAILED: ${SELFCHECK_DETAIL}"
     echo "  see ${LOG_DIR}/selfcheck.log"
@@ -555,7 +604,9 @@ for name in "${CONFIG_NAMES[@]}"; do
 
     # --- test --------------------------------------------------------------
     if [[ "${status}" == "PASS" || "${status}" == "NO-OPENCV" || "${status}" == "WARNINGS" ]]; then
-        if (cd "${build_dir}" && ctest --output-on-failure ${CTEST_NO_TESTS_FLAG}) > "${test_log}" 2>&1; then
+        # In parallel: the suites are independent processes. Release core-only's
+        # ctest took 100 s one at a time and 13 s at -j12 on a 12-thread desktop.
+        if (cd "${build_dir}" && ctest --output-on-failure -j"${JOBS}" ${CTEST_NO_TESTS_FLAG}) > "${test_log}" 2>&1; then
             :
         else
             echo "  TESTS FAILED -- see ${test_log}"
@@ -563,16 +614,8 @@ for name in "${CONFIG_NAMES[@]}"; do
                 | print_first 15
             status="TEST-FAIL"
         fi
-        # ctest prints "100% tests passed, 0 tests failed out of 43"; report the
-        # passing count over the total.
-        summary_line="$( { grep -oE '[0-9]+ tests? failed out of [0-9]+' "${test_log}" || true; } | head -1)"
-        if [[ -n "${summary_line}" ]]; then
-            failed_n="$(echo "${summary_line}" | awk '{print $1}')"
-            total_n="$(echo "${summary_line}" | awk '{print $NF}')"
-            tests="$((total_n - failed_n))/${total_n}"
-        else
-            tests="-"
-        fi
+        tests="$(ctest_tally "${test_log}")"
+        tests="${tests:--}"
     fi
 
     # --- check totals, per suite and summed --------------------------------
@@ -581,8 +624,10 @@ for name in "${CONFIG_NAMES[@]}"; do
     # across the T1.x tasks is how many CHECKS ran (845 / 544 / 443), and it is the
     # one that catches a suite quietly losing assertions. The suites print it on
     # their last line in both harness backends, so harvest it by running them once
-    # more -- under a second in total, and worth it to keep "the test count did not
-    # drop" a measured claim rather than a printed number nobody compares.
+    # more, one at a time -- measured at 16 s for Release core-only and 104 s for
+    # Debug on a 12-thread desktop, the largest single item in the run, and worth
+    # it to keep "the test count did not drop" a measured claim rather than a
+    # printed number nobody compares.
     observed_macros=""
     if [[ "${status}" == "PASS" || "${status}" == "NO-OPENCV" || "${status}" == "WARNINGS" ]]; then
         total=0
@@ -757,7 +802,7 @@ if [[ ${UPDATE_BASELINE} -eq 1 ]]; then
         FAILED=1
     else
         # Keep everything above the first data row -- that block is the file's
-        # explanation of why the four configurations legitimately differ, and it
+        # explanation of why the configurations legitimately differ, and it
         # is worth more than the numbers under it.
         { awk 'BEGIN{done=0} !done && (/^[[:space:]]*#/ || /^[[:space:]]*$/) {print; next} {done=1}' "${BASELINE_FILE}"
           for name in "${CONFIG_NAMES[@]}"; do
@@ -767,6 +812,12 @@ if [[ ${UPDATE_BASELINE} -eq 1 ]]; then
               done < "${LOG_DIR}/checks-${name}.txt"
               echo
           done
+          # A configuration this host does not build (fma, off x86-64) keeps
+          # the rows it has: an aarch64 run must not erase x86-64's floors.
+          { grep -v '^[[:space:]]*#' "${BASELINE_FILE}" || true; } \
+              | awk -F'\t' -v ran=" ${CONFIG_NAMES[*]} " \
+                    'NF>=4 && index(ran, " " $1 " ") == 0 {print; kept=1}
+                     END {if (kept) print ""}'
         } > "${BASELINE_FILE}.new"
         mv "${BASELINE_FILE}.new" "${BASELINE_FILE}"
         echo "  written. Review and commit the diff with the change that earned it."
@@ -782,7 +833,7 @@ printf "  %-20s  %-27s  %7s  %10s  %4s  %5s  %s\n" \
        CONFIGURATION "TEST BACKEND" "CTEST" "CHECKS" "WARN" "TIME" "RESULT"
 echo "--------------------------------------------------------------------------------"
 printf "  %-20s  %-27s  %7s  %10s  %4s  %4ss  %s\n" \
-    "Gate self-check" "warning policy" "3/3" "-" "-" "${SELFCHECK_SECONDS}" "${SELFCHECK_STATUS}"
+    "Gate self-check" "warning policy, ctest" "4/4" "-" "-" "${SELFCHECK_SECONDS}" "${SELFCHECK_STATUS}"
 for i in "${!RESULT_LABEL[@]}"; do
     printf "  %-20s  %-27s  %7s  %10s  %4s  %4ss  %s\n" \
         "${RESULT_LABEL[$i]}" "${RESULT_BACKEND[$i]}" "${RESULT_TESTS[$i]}" \

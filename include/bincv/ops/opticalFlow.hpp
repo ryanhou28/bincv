@@ -369,6 +369,7 @@
 #include "../impl/lkForms.hpp"
 
 #include "../core/error.hpp"
+#include "../core/fpContract.hpp"
 #include "../core/parallel.hpp"
 #include "../core/types.hpp"
 #include "../core/view.hpp"
@@ -2854,18 +2855,6 @@ inline GradientCovariance levelCovariance(const LKLevelN<N, WordType>& lv, Rect 
     return gradientCovariance<N, WordType>(lv.dxMag, lv.dyMag, lv.dxSign, lv.dySign, window);
 }
 
-// THE NARROW FORMS ARE COMPILED WITHOUT FUSED MULTIPLY-ADDS. GCC's default for GNU
-// dialects, `-ffp-contract=fast`, fuses `a * b + c` wherever the target has an FMA, and
-// the x86-64 baseline does not: a `float` form fused on a Cortex-M and unfused on the
-// host would give two sets of points, and the board could not be held to the host.
-// Per function, so nothing else in the library changes. (The Double form's results
-// have matched the host on the M7 bit for bit with contraction on.)
-#if defined(__GNUC__) && !defined(__clang__)
-#define BINCV_LK_NO_CONTRACT __attribute__((optimize("fp-contract=off")))
-#else
-#define BINCV_LK_NO_CONTRACT
-#endif
-
 /// @brief Whether every window a level type tracks is staged. **INTERNAL.**
 /// True for an on-demand level (ops/opticalFlowOnDemand.hpp), whose entry points admit
 /// only windows that stage, so the tracker compiles none of the paths an unstaged window
@@ -3045,6 +3034,13 @@ inline bool narrowGateAccepts(const GradientCovariance& a, long long det, float 
     return !(minEig < minEigLevel);
 }
 
+// THE NARROW FORMS ARE COMPILED WITHOUT FUSED MULTIPLY-ADDS (core/fpContract.hpp). The
+// x86-64 baseline has no FMA and a Cortex-M does: a `float` form fused on the board and
+// unfused on the host would give two sets of points, and the board could not be held to
+// the host. Only this function, so nothing else in the tracker changes. (The Double
+// form's results have matched the host on the M7 bit for bit with contraction on.)
+BINCV_FP_CONTRACT_OFF_BEGIN
+
 /// @brief `trackOnePoint`'s iterations in the `Float` or `Fixed` form, for a window
 /// that passed the eigenvalue gate. **INTERNAL.** The same loop as the `Double` form's
 /// -- loss rule 3, the two stopping tests and the oscillation back-off, in the same
@@ -3053,16 +3049,10 @@ inline bool narrowGateAccepts(const GradientCovariance& a, long long det, float 
 /// @param det The covariance's determinant, exact.
 /// `inRange` is cleared where loss rule 3 stopped the loop.
 template <LKArithmetic Arith, typename Sums>
-BINCV_LK_NO_CONTRACT inline void trackIterationsNarrow(const GradientCovariance& a,
-                                                       long long det, const LKContext& c,
-                                                       size_t li, size_t p, bool finest,
-                                                       float prevX, float prevY,
-                                                       long long levelWidth,
-                                                       long long levelHeight, Sums& sums,
-                                                       bool& inRange) {
-#if defined(__clang__)
-#pragma clang fp contract(off)
-#endif
+inline void trackIterationsNarrow(const GradientCovariance& a, long long det,
+                                  const LKContext& c, size_t li, size_t p, bool finest,
+                                  float prevX, float prevY, long long levelWidth,
+                                  long long levelHeight, Sums& sums, bool& inRange) {
     static_assert(Arith != LKArithmetic::Double, "the Double form is trackOnePoint's own");
 
     if constexpr (Arith == LKArithmetic::Float) {
@@ -3103,8 +3093,6 @@ BINCV_LK_NO_CONTRACT inline void trackIterationsNarrow(const GradientCovariance&
             sums.getShared(tapX, tapY, sumsX, sumsY);
             // A window's sums fit 32 bits (`narrowFormFits`, checked per level), and a
             // 32-bit conversion is one instruction where a 64-bit one is a call.
-            // Spelled out rather than through a lambda: a lambda is a function of its
-            // own and would not carry BINCV_LK_NO_CONTRACT.
 #define BINCV_LK_COMBINE_FLOAT(t)                                     \
     (w00 * static_cast<float>(static_cast<int32_t>((t).t00)) +        \
      w01 * static_cast<float>(static_cast<int32_t>((t).t01)) +        \
@@ -3214,6 +3202,8 @@ BINCV_LK_NO_CONTRACT inline void trackIterationsNarrow(const GradientCovariance&
         }
     }
 }
+
+BINCV_FP_CONTRACT_OFF_END
 
 /// @brief One point, one level — the whole tracking body for a single keypoint.
 /// **INTERNAL.**

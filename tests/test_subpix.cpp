@@ -81,6 +81,10 @@ Field toField(const bincv::SignedQuantMat<N, W>& dx, const bincv::SignedQuantMat
 
 enum class Outcome { Refined, Singular, Outside, Diverged };
 
+// Unfused, as the kernel is (ops/subpix.hpp): the two spell the same sums in different
+// shapes, so on a target with an FMA a compiler free to fuse would fuse them differently.
+BINCV_FP_CONTRACT_OFF_BEGIN
+
 /// cv::cornerSubPix's iteration, spelled densely and obviously on an integer field: every
 /// sample of every window, read through the replicated border, nothing skipped. It is
 /// written from cornersubpix.cpp, not from the kernel -- the float mask, the float
@@ -177,6 +181,8 @@ Point2f oracleRefine(const Field& F, Point2f seed, const bincv::SubPixParams& p,
     }
     return c;
 }
+
+BINCV_FP_CONTRACT_OFF_END
 
 /// A quadrant corner at (cornerX, cornerY): set where both coordinates are past it.
 void quadrant(bincv::BinMat<uint32_t>& m, int cornerX, int cornerY) {
