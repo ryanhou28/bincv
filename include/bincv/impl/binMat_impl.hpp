@@ -498,9 +498,11 @@ inline bool hasVectorPack() { return packVectorEnabled(); }
 #endif
 
 /// @brief Packs one row to 1 bit per pixel under `R`. **INTERNAL**.
-/// @param rowOut Only bits `[0, width)` are written and whole words are STORED, so a
-/// row's PADDING BITS ARE ZERO on return (padding bits must stay zero, or
-/// word-wise reductions over-count).
+/// @param rowOut **Must be zeroed on entry**: the bits are OR-ed in, not stored. Only
+/// bits `[0, width)` are set, so a row that came in zeroed leaves with its PADDING
+/// BITS ZERO (padding bits must stay zero, or word-wise reductions over-count). Both
+/// callers already hold zeroed rows, which is why zeroing here would be a second pass
+/// for nothing.
 ///
 /// **WHY THE BIT ORDERS LINE UP AND NO SHUFFLE IS NEEDED.** `bitMask(x)` is
 /// `1 << (x % WordBits)`, so pixel `x` lands in bit `x` of its word, LSB first.

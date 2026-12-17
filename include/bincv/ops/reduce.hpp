@@ -621,13 +621,12 @@ inline void visitRowWords(const RegionWords<WordType>& r, Visit visit) {
 // functions below. They return a row's count rather than adding into a
 // caller-held accumulator, and that is a MEASURED choice, not a stylistic one.
 //
-// The previous shape carried ONE size_t across every row and every word of a
-// region. On the reference device that makes a window traversal a single
-// serialized dependency chain through the popcount latency -- and the popcount is
-// the expensive operation on aarch64, so the chain, not the work, sets the
-// pace. Per-row partial sums give the core one independent chain per row and cost
-// nothing: addition of counts is associative and none of these sums can overflow,
-// since each is bounded by the region's pixel count.
+// One size_t carried across every row and every word of a region would make a
+// window traversal a single serialized dependency chain through the popcount
+// latency -- and the popcount is the expensive operation on aarch64, so the chain,
+// not the work, would set the pace. Per-row partial sums give the core one
+// independent chain per row and cost nothing: addition of counts is associative and
+// none of these sums can overflow, since each is bounded by the region's pixel count.
 //
 // HOW MUCH IT IS WORTH. Timed directly and interleaved -- identical popcounts over
 // identical words with only the accumulator changed -- the split measures

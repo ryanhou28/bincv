@@ -88,7 +88,7 @@ nothing looks wrong.
 ```cpp
 #include "bincv/core/simd.hpp"
 std::printf("%s\n", bincv::simdStatusString());
-// binCV SIMD: NEON=yes AVX2=n/a popcount=hardware  (fast paths active)
+// binCV SIMD: NEON=yes DSP=n/a AVX2=n/a popcount=hardware (fast paths active)
 ```
 
 ## First program

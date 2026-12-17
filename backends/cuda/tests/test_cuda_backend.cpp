@@ -10,6 +10,7 @@
 // already use -- when no CUDA device is present, so a GPU-less configure of
 // the backend still builds this suite and reports honestly.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -805,14 +806,20 @@ void breakExactShift(std::vector<uint8_t>& rw, size_t w, size_t h, uint32_t seed
     }
 }
 
+/// @param saturated Left all set, right all clear: every window costs its whole area
+/// at every disparity, so the running best must start above the largest cost.
 void testDenseBinary(size_t w, size_t h, const bincv::DenseDisparityParams& p, int shift,
-                     bool perturb = false) {
-    const auto lw = smoothFrame(w, h, 0xD15B + w);
+                     bool perturb = false, bool saturated = false) {
+    auto lw = smoothFrame(w, h, 0xD15B + w);
     std::vector<uint8_t> rw(w * h, 0);
     for (size_t y = 0; y < h; ++y)
         for (size_t x = 0; x + static_cast<size_t>(shift) < w; ++x)
             rw[y * w + x] = lw[y * w + x + static_cast<size_t>(shift)];
     if (perturb) breakExactShift(rw, w, h, 0x5EED0001u + static_cast<uint32_t>(w));
+    if (saturated) {
+        std::fill(lw.begin(), lw.end(), uint8_t{255});
+        std::fill(rw.begin(), rw.end(), uint8_t{0});
+    }
 
     bincv::BinMat<uint64_t> lb(static_cast<int>(w), static_cast<int>(h));
     bincv::BinMat<uint64_t> rb(static_cast<int>(w), static_cast<int>(h));
@@ -938,6 +945,23 @@ BINCV_TEST(CudaDense, Binary_ReferenceFrame) {
     bincv::DenseDisparityParams p;
     p.maxDisparity = 64;
     testDenseBinary(752, 480, p, 21);
+}
+
+// A pixel that mismatches everywhere costs winWidth * winHeight at every
+// disparity. At 15x17 that is 255, the most the bit-sliced arm's eight planes
+// hold, so a running best that starts at 255 never takes a candidate and the
+// pixel is left at whatever the first comparison did not write. 3x5 is the same
+// edge at four planes. Both must give the host's map: every interior pixel at the
+// smallest disparity.
+BINCV_TEST(CudaDense, Binary_FullMismatchAtThePlaneBound) {
+    const int sizes[][2] = {{15, 17}, {3, 5}, {9, 9}};
+    for (const auto& wh : sizes) {
+        bincv::DenseDisparityParams p;
+        p.maxDisparity = 16;
+        p.winWidth = wh[0];
+        p.winHeight = wh[1];
+        testDenseBinary(150, 40, p, 0, false, true);
+    }
 }
 
 BINCV_TEST(CudaDense, Binary_TailWordThreePixels) {

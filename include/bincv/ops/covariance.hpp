@@ -435,6 +435,17 @@ inline GradientCovariance gradientCovariance(const TernaryMat<WordType>& dx,
 
 namespace impl {
 
+/// @brief Force the N-bit covariance's portable body on aarch64, for the tests.
+/// **INTERNAL, and not a tuning knob.** `bitSlicedPairRegionNeon` and the portable
+/// loop are two spellings of the same popcounts; this lets one binary run both on
+/// the same planes and compare, as `lkCovarianceNeonEnabled` does for the staged
+/// window. A plain `bool`, so not thread-safe to flip while another thread is
+/// computing -- tests flip it between calls. Off-aarch64 it changes nothing.
+inline bool& covarianceNeonEnabled() {
+    static bool on = true;
+    return on;
+}
+
 /// @brief Per-plane-pair popcounts for one window (or for one row of it).
 /// **INTERNAL.**
 /// @tparam N Magnitude planes per derivative.
@@ -772,12 +783,14 @@ inline GradientCovariance gradientCovariance(const BinMatConstView<WordType> (&m
 
     impl::BitSlicedPairCounts<N> total;
 #if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-    // The shipped pyramid's depths (N = 1 and 2 at uint32_t) take the NEON arm;
-    // anything else takes the portable body below, which is also the exactness
-    // oracle.
+    // The shipped pyramid's depths (N = 1 and 2 at uint32_t) take the NEON arm
+    // unless `impl::covarianceNeonEnabled()` is off; anything else takes the
+    // portable body below, which is also the exactness oracle.
     if constexpr ((N == 1 || N == 2) && sizeof(WordType) == 4) {
-        impl::bitSlicedPairRegionNeon<N, WordType>(magX, magY, signX, signY, r, total);
-        return impl::combineBitSlicedPairs<N>(total);
+        if (impl::covarianceNeonEnabled()) {
+            impl::bitSlicedPairRegionNeon<N, WordType>(magX, magY, signX, signY, r, total);
+            return impl::combineBitSlicedPairs<N>(total);
+        }
     }
 #endif
     for (size_t y = r.y0; y < r.y1; ++y) {

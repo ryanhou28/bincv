@@ -32,8 +32,8 @@
 /// `BINCV_HAVE_NEON` never needed to come from CMake on that target, and making it do so
 /// is what tied the fast path to a link line. This header defines it from the
 /// compiler's own macros, so **an include-only integration on aarch64 gets the NEON
-/// kernels**. The CMake definition stays for armv7, where `__ARM_NEON` appears only with
-/// `-mfpu=neon` and the flag genuinely is a build-system choice.
+/// kernels**. Every NEON kernel is aarch64-only, so 32-bit ARM has none to gate, and
+/// neither the define nor `simdStatus` claims NEON there.
 ///
 /// **`-mpopcnt` cannot be fixed this way and is not pretended away.** It changes code
 /// generation rather than gating a `#if`: without it `__builtin_popcount` becomes a
@@ -46,8 +46,8 @@
 ///
 /// ```cpp
 /// std::printf("%s\n", bincv::simdStatusString());
-/// // binCV SIMD: NEON=NO AVX2=yes popcount=hardware (fast paths active)
-/// // binCV SIMD: NEON=NO AVX2=yes popcount=SOFTWARE (SLOW -- link the bincv_core target, do not just add its include path)
+/// // binCV SIMD: NEON=NO DSP=n/a AVX2=yes popcount=hardware (fast paths active)
+/// // binCV SIMD: NEON=NO DSP=n/a AVX2=yes popcount=SOFTWARE (SLOW -- link the bincv_core target, do not just add its include path)
 /// ```
 
 // -------------------------------------------------------------------------------
@@ -90,6 +90,21 @@
 #error "BINCV_HAVE_NEON is defined for an M-profile target, which has no NEON. A -mfpu=neon compile check is not a NEON test on Cortex-M: it succeeds there. Drop the define; the scalar path is the only path on this part."
 #endif
 
+// -------------------------------------------------------------------------------
+// THE ARMv7E-M DSP EXTENSION IS AN M-PROFILE FAST PATH, AND `__ARM_FEATURE_SIMD32`
+// ALONE DOES NOT SAY M-PROFILE.
+//
+// The byte-lane instructions (`usub8`, `sel`, `usad8`, ...) behind the DSP arms in
+// impl/dsp.hpp are defined on 32-bit A-profile too, where the macro is also set. The
+// arms were written and measured for a Cortex-M's single-issue pipeline and checked
+// only there and in the host model; on an A-profile part they would be an unmeasured
+// path, so they are gated on the profile as well, from the compiler's own macro.
+// -------------------------------------------------------------------------------
+#if defined(__ARM_FEATURE_SIMD32) && defined(__ARM_ARCH_PROFILE) && \
+    (__ARM_ARCH_PROFILE == 'M') && !defined(__CUDACC__)
+#define BINCV_HAVE_DSP 1
+#endif
+
 #include "error.hpp"
 
 namespace bincv {
@@ -99,7 +114,8 @@ inline namespace BINCV_ABI_NAMESPACE {
 /// **API TIER 3.**
 /// @note Every field is about the BUILD except `avx2Runtime`, which is about the CPU.
 struct SimdStatus {
-    bool neon = false;             ///< NEON kernels compiled in (aarch64, or armv7 + flag)
+    bool neon = false;             ///< NEON kernels compiled in (aarch64; there are no others)
+    bool dsp = false;              ///< ARMv7E-M DSP arms compiled in (M-profile, impl/dsp.hpp)
     bool avx2Compiled = false;     ///< AVX2 kernels compiled in (x86 with a GNU-ish compiler)
     bool avx2Runtime = false;      ///<...and this CPU supports AVX2
     bool hardwarePopcount = false; ///< `-mpopcnt` on x86; always true on aarch64 (`cnt`)
@@ -113,8 +129,9 @@ inline SimdStatus simdStatus() {
     SimdStatus s;
 #if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
     s.neon = true;
-#elif defined(BINCV_HAVE_NEON)
-    s.neon = true;
+#endif
+#if defined(BINCV_HAVE_DSP)
+    s.dsp = true;
 #endif
 #if defined(__aarch64__)
     s.isAarch64 = true;
@@ -127,7 +144,8 @@ inline SimdStatus simdStatus() {
 #if defined(__POPCNT__)
     s.hardwarePopcount = true;
 #endif
-#if defined(__GNUC__) || defined(__clang__)
+// !__CUDACC__: a CUDA translation unit takes the portable arms (fast.hpp, pack.hpp).
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
     s.avx2Compiled = true;
     static const bool kAvx2 = __builtin_cpu_supports("avx2");
     s.avx2Runtime = kAvx2;
@@ -144,7 +162,7 @@ inline SimdStatus simdStatus() {
 /// for the program's lifetime, not to be freed, and not thread-safe -- call it
 /// once at start-up.
 inline const char* simdStatusString() {
-    static char buf[160];
+    static char buf[192];
     const SimdStatus s = simdStatus();
     const char* avx2 = !s.isX86          ? "n/a"
                        : !s.avx2Compiled ? "NOT COMPILED"
@@ -159,17 +177,19 @@ inline const char* simdStatusString() {
     // target, and with only the two flags below this line read
     // "popcount=SOFTWARE (fast paths active)" on a Cortex-M7: self-contradictory in
     // its own sentence, on the one line GETTING_STARTED tells a reader to trust.
-    // `neon` keeps armv7-A out of this branch, where NEON is a real fast path that
-    // the aarch64 flag does not cover.
-    const bool noFastPath = !s.isX86 && !s.isAarch64 && !s.neon;
+    // A Cortex-M with the DSP extension has a fast path of its own -- the byte-lane
+    // arms -- and still no popcount instruction, so it gets a fourth reading.
+    const bool noFastPath = !s.isX86 && !s.isAarch64 && !s.dsp;
     const bool slow = (s.isAarch64 && !s.neon) || (s.isX86 && !s.hardwarePopcount);
     const char* verdict =
         noFastPath ? "scalar only -- this target has no vector or popcount instruction"
         : slow     ? "SLOW -- link the bincv_core target, do not just add its include path"
+        : s.dsp    ? "DSP arms active; this target has no popcount instruction"
                    : "fast paths active";
-    std::snprintf(buf, sizeof(buf),
-                  "binCV SIMD: NEON=%s AVX2=%s popcount=%s (%s)", s.neon ? "yes" : "NO",
-                  avx2, s.hardwarePopcount ? "hardware" : "SOFTWARE", verdict);
+    const char* dsp = s.dsp ? "yes" : (s.isX86 || s.isAarch64) ? "n/a" : "NO";
+    std::snprintf(buf, sizeof(buf), "binCV SIMD: NEON=%s DSP=%s AVX2=%s popcount=%s (%s)",
+                  s.neon ? "yes" : "NO", dsp, avx2,
+                  s.hardwarePopcount ? "hardware" : "SOFTWARE", verdict);
     return buf;
 }
 
