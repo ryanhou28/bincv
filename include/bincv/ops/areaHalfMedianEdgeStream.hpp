@@ -91,8 +91,7 @@ struct HalfBinLimit<HalfBin::AREA> {
 /// @brief Each pair of full-size rows halved by `B`, then `medianWide`, then
 /// `edgeThreshold`, two input rows at a time. **API TIER 3.** Callers name it by its
 /// aliases below, `AreaHalfMedianEdgeStream` and `SensorBinMedianEdgeStream`, which fix
-/// the halving; one class rather than two keeps the box's stream the code it was before
-/// the sensor rule joined it.
+/// the halving; one class rather than two, so the two halvings share one schedule.
 /// @tparam K, WordType, C, R, S As `MedianEdgeStream`.
 /// @tparam SrcT An unsigned 8- or 16-bit pixel, as `resizeAreaHalf` takes; 8-bit for
 /// `HalfBin::SENSOR`.

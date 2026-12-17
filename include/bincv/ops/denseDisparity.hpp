@@ -1140,9 +1140,11 @@ inline size_t denseDisparityBinaryScratchWords(size_t width,
                              : static_cast<size_t>(p.maxDisparity - p.minDisparity) + 1;
     // The winner-take-all's plane arrays: window sums (hPlanes), a doubling
     // block of the same width, best cost (hPlanes), best disparity (8), and a
-    // compare-mask row.
+    // compare-mask row. hPlanes holds one more than the largest cost: see the
+    // kernel's winner-take-all.
     const size_t hPlanes = bitSlicedSumPlanes(static_cast<size_t>(p.winWidth) *
-                                              static_cast<size_t>(p.winHeight));
+                                                  static_cast<size_t>(p.winHeight) +
+                                              1);
     return (range * accPlanes + 2 * hPlanes + hPlanes + 8) * rowWords + rowWords;
 }
 
@@ -1216,8 +1218,14 @@ inline void denseDisparityBinary(BinMatConstView<WordType> left,
                              : static_cast<size_t>(params.maxDisparity -
                                                    params.minDisparity) + 1;
 
-    const size_t hPlanes = bitSlicedSumPlanes(static_cast<size_t>(params.winWidth) *
-                                              winH);
+    // ONE MORE THAN THE LARGEST COST. The running best starts at all-ones as "no
+    // candidate yet", and a candidate claims a lane only when STRICTLY less. Planes
+    // sized for the largest cost alone would make all-ones equal to it when
+    // winWidth * winHeight is 2^k - 1 (3x5, 5x3, 15x17), and a fully mismatched lane
+    // would be claimed by no disparity and come out invalid at those sizes only.
+    // Sized for one more, all-ones is above every cost. It adds a plane only at
+    // those sizes.
+    const size_t hPlanes = bitSlicedSumPlanes(static_cast<size_t>(params.winWidth) * winH + 1);
     WordType* accBase = scratchWords;
     WordType* wtaH = accBase + range * accPlanes * rowWords;
     WordType* wtaBlock = wtaH + hPlanes * rowWords;

@@ -41,6 +41,16 @@ BINCV_TEST(Simd, StatusAgreesWithTheBuildItDescribes) {
     BINCV_CHECK(s.isX86);
     BINCV_CHECK(!s.isAarch64);
     BINCV_CHECK(!s.neon);
+    BINCV_CHECK(!s.dsp);
+#elif defined(__arm__)
+    // 32-bit ARM: every NEON kernel is aarch64-only, so NEON is never reported here,
+    // whatever the build defined; the DSP arms are reported exactly on M-profile.
+    BINCV_CHECK(!s.neon);
+#if defined(__ARM_FEATURE_SIMD32) && defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+    BINCV_CHECK(s.dsp);
+#else
+    BINCV_CHECK(!s.dsp);
+#endif
 #endif
 
     // The struct and the string cannot disagree: the string is what a consumer reads.
@@ -48,6 +58,9 @@ BINCV_TEST(Simd, StatusAgreesWithTheBuildItDescribes) {
     BINCV_CHECK(line != nullptr && std::strlen(line) > 0);
     BINCV_CHECK(std::strstr(line, "binCV SIMD:") != nullptr);
     BINCV_CHECK(std::strstr(line, s.neon ? "NEON=yes" : "NEON=NO") != nullptr);
+    BINCV_CHECK(std::strstr(line, s.dsp                     ? "DSP=yes"
+                                  : (s.isX86 || s.isAarch64) ? "DSP=n/a"
+                                                             : "DSP=NO") != nullptr);
     BINCV_CHECK(std::strstr(line, s.hardwarePopcount ? "popcount=hardware"
                                                      : "popcount=SOFTWARE") != nullptr);
 
@@ -59,20 +72,29 @@ BINCV_TEST(Simd, StatusAgreesWithTheBuildItDescribes) {
     // path, and "link bincv_core" would change nothing there -- so it gets its own
     // wording. Measured on a Cortex-M7 before that branch existed, this line read
     // "popcount=SOFTWARE (fast paths active)", which contradicts itself.
-    const bool noFastPath = !s.isX86 && !s.isAarch64 && !s.neon;
+    // A Cortex-M with the DSP extension is the fourth: its byte-lane arms are a fast
+    // path, and it still has no popcount instruction.
+    const bool noFastPath = !s.isX86 && !s.isAarch64 && !s.dsp;
     const bool slow = (s.isAarch64 && !s.neon) || (s.isX86 && !s.hardwarePopcount);
     BINCV_CHECK((std::strstr(line, "SLOW") != nullptr) == slow);
     if (noFastPath) {
         BINCV_CHECK(std::strstr(line, "scalar only") != nullptr);
+    } else if (!slow && s.dsp) {
+        BINCV_CHECK(std::strstr(line, "DSP arms active") != nullptr);
     } else if (!slow) {
         BINCV_CHECK(std::strstr(line, "fast paths active") != nullptr);
     }
 
-    // The define and the report are the same fact, so they cannot drift apart.
-#if defined(BINCV_HAVE_NEON)
+    // The defines and the report are the same facts, so they cannot drift apart.
+#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
     BINCV_CHECK(s.neon);
 #else
     BINCV_CHECK(!s.neon);
+#endif
+#if defined(BINCV_HAVE_DSP)
+    BINCV_CHECK(s.dsp);
+#else
+    BINCV_CHECK(!s.dsp);
 #endif
 }
 

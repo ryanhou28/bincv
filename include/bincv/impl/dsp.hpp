@@ -8,9 +8,10 @@
 /// WHY A MODEL OF THE INSTRUCTIONS EXISTS
 ///
 /// The DSP arms (the median, the edge test, the 2x2 area downsample) compile only
-/// where `__ARM_FEATURE_SIMD32` is defined, which is an M-profile part and nothing a
-/// test host is. Without a model they are checked only by board images, by hand, so
-/// an edit to one could be structurally wrong and pass every host configuration.
+/// where core/simd.hpp defines `BINCV_HAVE_DSP` -- `__ARM_FEATURE_SIMD32` on an
+/// M-profile part -- which is nothing a test host is. Without a model they are checked
+/// only by board images, by hand, so an edit to one could be structurally wrong and
+/// pass every host configuration.
 ///
 /// `BINCV_EMULATE_DSP` is a TEST-ONLY define: it selects the DSP arms on any host and
 /// runs them on the model below, so `verify.sh` holds them to the scalar rule on every
@@ -30,10 +31,11 @@
 #include <cstring>
 
 #include "../core/error.hpp"  // the ABI namespace
+#include "../core/simd.hpp"   // BINCV_HAVE_DSP
 
 #if defined(BINCV_EMULATE_DSP)
 #define BINCV_DSP_EMULATED 1
-#elif defined(__ARM_FEATURE_SIMD32) && !defined(__CUDACC__)
+#elif defined(BINCV_HAVE_DSP)
 #define BINCV_DSP_NATIVE 1
 #include <arm_acle.h>
 #endif

@@ -81,8 +81,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm|aarch64|ARM|AARCH64")
     #
     # `arm-none-eabi-g++ -mcpu=cortex-m7 -mfpu=neon` compiles cleanly and defines
     # `__ARM_NEON`. Measured on Arm GNU Toolchain 14.2: exit 0, no diagnostic. So
-    # the flag check below returns Success on a Cortex-M7, and without the profile
-    # check this branch would report "SIMD: NEON" for a part with no vector unit --
+    # a `-mfpu=neon` flag check returns Success on a Cortex-M7, and one used here
+    # without the profile check would report "SIMD: NEON" for a part with no vector unit --
     # every kernel gate also requires `__aarch64__` so no wrong code is generated,
     # but `simdStatus()` would report NEON=yes, which is the one line
     # GETTING_STARTED tells a reader to trust about which paths are live.
@@ -99,14 +99,18 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm|aarch64|ARM|AARCH64")
 int main() { return 0; }
 " BINCV_ARM_NOT_M_PROFILE)
 
+    #
+    # NEON IS DEFINED FOR aarch64 ONLY, because every NEON kernel is gated
+    # `__aarch64__`. A 32-bit A-profile build with `-mfpu=neon` has no kernel the
+    # define would turn on, and defining it there only made `simdStatus()` report
+    # NEON=yes for paths that were never compiled.
     if(NOT BINCV_ARM_NOT_M_PROFILE)
         set(BINCV_SIMD "scalar (M-profile: no NEON, no hardware popcount)")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|AARCH64")
+        target_compile_definitions(bincv_core INTERFACE BINCV_HAVE_NEON)
+        set(BINCV_SIMD "NEON")
     else()
-        check_cxx_compiler_flag("-mfpu=neon" HAVE_NEON_FLAG)
-        if(HAVE_NEON_FLAG OR CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|AARCH64")
-            target_compile_definitions(bincv_core INTERFACE BINCV_HAVE_NEON)
-            set(BINCV_SIMD "NEON")
-        endif()
+        set(BINCV_SIMD "scalar (32-bit ARM: the NEON kernels are aarch64-only)")
     endif()
 else()
     # -------------------------------------------------------------------------
@@ -151,17 +155,10 @@ else()
         set(BINCV_POPCNT_STATUS "OFF by request -- software fallback, ~3.75x slower")
     endif()
 
-    check_cxx_compiler_flag("-mavx512f" HAVE_AVX512)
-    check_cxx_compiler_flag("-mavx2" HAVE_AVX2)
-    # Detection only: the flags are applied per-kernel once runtime dispatch lands,
-    # so the default build stays portable across machines.
-    if(HAVE_AVX512)
-        target_compile_definitions(bincv_core INTERFACE BINCV_HAVE_AVX512)
-        set(BINCV_SIMD "AVX-512 (compiler-capable)")
-    elseif(HAVE_AVX2)
-        target_compile_definitions(bincv_core INTERFACE BINCV_HAVE_AVX2)
-        set(BINCV_SIMD "AVX2 (compiler-capable)")
-    endif()
+    # The x86 vector arms are AVX2, compiled per function with a target attribute
+    # and chosen at run time by `__builtin_cpu_supports`, so nothing here decides
+    # them and the build needs no -mavx2. simdStatus() reports what the CPU took.
+    set(BINCV_SIMD "AVX2 arms, chosen at run time (GCC and Clang)")
 endif()
 
 # ---------------------------------------------------------------------------

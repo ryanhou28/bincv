@@ -477,10 +477,14 @@ __global__ void denseKernelBitSliced(DeviceBinMatConstView left,
                              ? static_cast<int>(outRows - sFirst)
                              : kBsStrip;
 
-    // The running best per output row of the strip, bit-sliced. All-ones is the
-    // host's initial cost (nothing can be strictly less than a saturated
-    // accumulator) and all-ones in the disparity planes is 255, the invalid
-    // marker, so a lane no candidate claims reads out correct with no branch.
+    // The running best per output row of the strip, bit-sliced. All-ones in the
+    // disparity planes is 255, the invalid marker, so a lane no candidate claims
+    // reads out correct with no branch. All-ones in the cost planes is 255, which
+    // is ALSO a real cost when winWidth * winHeight is 255 (15x17), so it cannot
+    // mean "no candidate yet": a fully mismatched lane would then be claimed by
+    // nothing and read out invalid. The chunk's first disparity claims every lane
+    // it may instead, below, and the fold's lexicographic compare puts any claim
+    // ahead of an unclaimed (255, 255).
     uint32_t bestC[kBsStrip][kBsAccPlanes];
     uint32_t bestD[kBsStrip][kBsDispPlanes];
 #pragma unroll
@@ -524,7 +528,7 @@ __global__ void denseKernelBitSliced(DeviceBinMatConstView left,
 #pragma unroll
         for (int s = 0; s < kBsStrip; ++s) {
             if (s >= rowsHere) break;
-            const uint32_t m = bsLess(acc, bestC[s]) & rng;
+            const uint32_t m = (d == dLo ? 0xFFFFFFFFu : bsLess(acc, bestC[s])) & rng;
             bsSelect<kBsAccPlanes>(bestC[s], acc, m);
             bsSelectDisp(bestD[s], d, m);
             if (s + 1 < rowsHere) {

@@ -24,7 +24,8 @@
 /// `center - t`. Same ring, same order, same contiguity-wraps-around rule.
 ///
 /// The SCORE is not. OpenCV scores a corner by binary-searching the largest threshold
-/// at which it survives; this sums how far the qualifying arc exceeds the threshold.
+/// at which it survives; this sums how far every ring pixel on the qualifying arc's
+/// side -- brighter, if both sides qualify -- is past the threshold.
 /// **Both order corners sensibly and they do not agree**, so non-maximum suppression
 /// over them can keep different points. Tier 2 says exactly that: same role, same call
 /// shape, different numerics.
@@ -76,8 +77,21 @@ inline constexpr int kFastRingY[16] = {-3, -3, -2, -1, 0, 1, 2, 3, 3, 3, 2, 1, 0
 
 namespace impl {
 
+/// @brief Force the portable arm, for the benchmark and the tests: the rule is
+/// that a vector arm is switchable off and the benchmark shows it is on. Gates
+/// BOTH FAST paths (byte and bitplane), and on aarch64, where NEON is baseline, it
+/// is the only thing to dispatch on. Defined on every target, so a test that flips
+/// it compiles everywhere; where there is no vector arm it changes nothing.
+/// **INTERNAL.**
+inline bool& fastSimdEnabled() {
+    static bool on = true;
+    return on;
+}
+
 #if defined(BINCV_FAST_RUNTIME_AVX2)
 /// @brief Which of 32 consecutive pixels are FAST corners, as 32 bits. **INTERNAL.**
+/// `brighter` gets the corners whose qualifying run is the brighter one, which is the
+/// side the score is summed on.
 ///
 /// **THE RING LOADS ARE CONTIGUOUS AND THAT IS THE WHOLE TRICK.** For a horizontal run
 /// of 32 pixels, ring position `k` is 32 consecutive bytes at a fixed offset -- so the
@@ -97,7 +111,8 @@ namespace impl {
 __attribute__((target("avx2"))) inline uint32_t fastMask32(const uint8_t* p, long long stride,
                                                            const long long* ringOff,
                                                            int threshold, int arcLength,
-                                                           int minCompass) {
+                                                           int minCompass, uint32_t& brighter) {
+    brighter = 0;
     const __m256i c = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
     const __m256i t = _mm256_set1_epi8(static_cast<char>(threshold));
     const __m256i hi = _mm256_adds_epu8(c, t);
@@ -164,34 +179,30 @@ __attribute__((target("avx2"))) inline uint32_t fastMask32(const uint8_t* p, lon
         mLo[k] = _mm256_xor_si256(_mm256_cmpeq_epi8(_mm256_subs_epu8(lo, v), zero), allOnes);
     }
 
-    __m256i runH = zero, runL = zero, found = zero;
+    __m256i runH = zero, runL = zero, foundH = zero, foundL = zero;
     const int steps = 16 + arcLength - 1;
     for (int k = 0; k < steps; ++k) {
         const int idx = k & 15;
         runH = _mm256_and_si256(_mm256_add_epi8(runH, ones), mHi[idx]);
         runL = _mm256_and_si256(_mm256_add_epi8(runL, ones), mLo[idx]);
-        found = _mm256_or_si256(found, _mm256_cmpgt_epi8(runH, limit));
-        found = _mm256_or_si256(found, _mm256_cmpgt_epi8(runL, limit));
+        foundH = _mm256_or_si256(foundH, _mm256_cmpgt_epi8(runH, limit));
+        foundL = _mm256_or_si256(foundL, _mm256_cmpgt_epi8(runL, limit));
     }
-    return static_cast<uint32_t>(_mm256_movemask_epi8(found));
+    brighter = static_cast<uint32_t>(_mm256_movemask_epi8(foundH));
+    return static_cast<uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(foundH, foundL)));
 }
 
-/// @brief Force the portable arm, for the benchmark and the tests: the rule is
-/// that a vector arm is switchable off and the benchmark shows it is on. Gates
-/// BOTH FAST paths (byte and bitplane). **INTERNAL.**
-inline bool& fastSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasFastAvx2() {
+/// @brief Does the byte overload take its vector arm? AVX2 present (asked once) and
+/// the switch on. **INTERNAL.**
+inline bool fastByteVectorReady() {
     static const bool kYes = __builtin_cpu_supports("avx2");
     return kYes && fastSimdEnabled();
 }
 /// @brief Pixels per vector iteration. AVX2 is 32 bytes wide.
 constexpr size_t kFastLanes = 32;
 #elif defined(BINCV_FAST_NEON)
-/// @brief Which of 16 consecutive pixels are FAST corners, as 16 bits. **INTERNAL.**
+/// @brief Which of 16 consecutive pixels are FAST corners, as 16 bits, and in
+/// `brighter` which of them qualify on the brighter side. **INTERNAL.**
 ///
 /// **THE SAME STRUCTURE AS THE AVX2 PATH, AND NEON MAKES TWO PARTS OF IT CHEAPER.**
 /// The ring loads are contiguous the same way -- ring position `k` is 16 consecutive
@@ -208,8 +219,9 @@ constexpr size_t kFastLanes = 32;
 /// answer: AND per-lane bit weights, then three pairwise adds fold sixteen bytes into
 /// a sixteen-bit mask.
 inline uint32_t fastMask32(const uint8_t* p, long long stride, const long long* ringOff,
-                           int threshold, int arcLength, int minCompass) {
+                           int threshold, int arcLength, int minCompass, uint32_t& brighter) {
     (void)stride;
+    brighter = 0;
     const uint8x16_t c = vld1q_u8(p);
     const uint8x16_t t = vdupq_n_u8(static_cast<uint8_t>(threshold));
     const uint8x16_t hi = vqaddq_u8(c, t);
@@ -258,33 +270,33 @@ inline uint32_t fastMask32(const uint8_t* p, long long stride, const long long* 
         mLo[k] = vcltq_u8(v, lo);
     }
 
-    uint8x16_t runH = vdupq_n_u8(0), runL = vdupq_n_u8(0), found = vdupq_n_u8(0);
+    uint8x16_t runH = vdupq_n_u8(0), runL = vdupq_n_u8(0);
+    uint8x16_t foundH = vdupq_n_u8(0), foundL = vdupq_n_u8(0);
     const int steps = 16 + arcLength - 1;
     for (int k = 0; k < steps; ++k) {
         const int idx = k & 15;
         runH = vandq_u8(vaddq_u8(runH, one), mHi[idx]);
         runL = vandq_u8(vaddq_u8(runL, one), mLo[idx]);
-        found = vorrq_u8(found, vcgtq_u8(runH, limit));
-        found = vorrq_u8(found, vcgtq_u8(runL, limit));
+        foundH = vorrq_u8(foundH, vcgtq_u8(runH, limit));
+        foundL = vorrq_u8(foundL, vcgtq_u8(runL, limit));
     }
 
-    // No move-mask on aarch64: AND bit weights, then fold sixteen bytes to sixteen bits.
+    // No move-mask on aarch64: AND bit weights, then fold sixteen bytes to sixteen bits
+    // -- both masks in one fold, the corners in lane 0 and the brighter ones in lane 1.
     const uint8x16_t weights = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
-    const uint8x16_t w = vandq_u8(found, weights);
-    uint8x8_t f = vpadd_u8(vget_low_u8(w), vget_high_u8(w));
+    const uint8x16_t w = vandq_u8(vorrq_u8(foundH, foundL), weights);
+    const uint8x16_t wH = vandq_u8(foundH, weights);
+    uint8x8_t f = vpadd_u8(vpadd_u8(vget_low_u8(w), vget_high_u8(w)),
+                           vpadd_u8(vget_low_u8(wH), vget_high_u8(wH)));
     f = vpadd_u8(f, f);
-    f = vpadd_u8(f, f);
-    return static_cast<uint32_t>(vget_lane_u16(vreinterpret_u16_u8(f), 0));
+    const uint16x4_t lanes = vreinterpret_u16_u8(f);
+    brighter = static_cast<uint32_t>(vget_lane_u16(lanes, 1));
+    return static_cast<uint32_t>(vget_lane_u16(lanes, 0));
 }
 
-/// @brief Force the portable arm, for the benchmark and the tests. NEON is baseline
-/// on aarch64, so this switch is the only thing to dispatch on. **INTERNAL.**
-inline bool& fastSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasFastAvx2() { return fastSimdEnabled(); }
+/// @brief Does the byte overload take its vector arm? NEON is baseline, so only the
+/// switch decides. **INTERNAL.**
+inline bool fastByteVectorReady() { return fastSimdEnabled(); }
 /// @brief Pixels per vector iteration. NEON is 16 bytes wide.
 constexpr size_t kFastLanes = 16;
 #endif
@@ -346,11 +358,12 @@ inline size_t detectFast(const SrcT* img, size_t width, size_t height, size_t st
         // SCORE is still scalar, and that is the right split -- about 1% of pixels are
         // corners on a real frame, so scoring is rare and rejection is everything.
         if constexpr (sizeof(SrcT) == 1) {
-            if (impl::hasFastAvx2() && threshold > 0 && threshold < 256) {
+            if (impl::fastByteVectorReady() && threshold > 0 && threshold < 256) {
                 for (; x + impl::kFastLanes + 3 <= width; x += impl::kFastLanes) {
+                    uint32_t brighter = 0;
                     uint32_t m = impl::fastMask32(
                         reinterpret_cast<const uint8_t*>(row + x), static_cast<long long>(stride),
-                        ringOff, static_cast<int>(threshold), arcLength, minCompass);
+                        ringOff, static_cast<int>(threshold), arcLength, minCompass, brighter);
                     while (m != 0) {
                         const unsigned b = static_cast<unsigned>(__builtin_ctz(m));
                         m &= m - 1;
@@ -364,7 +377,10 @@ inline size_t detectFast(const SrcT* img, size_t width, size_t height, size_t st
                             if (v - hi > 0) sc += v - hi;
                             if (lo - v > 0) scLo += lo - v;
                         }
-                        const long long best = sc > scLo ? sc : scLo;
+                        // The side the run qualifies on, the brighter first, as the
+                        // scalar loop below decides it -- not the larger sum, which
+                        // differs when a bright run has a heavier, broken dark side.
+                        const long long best = ((brighter >> b) & 1u) != 0u ? sc : scLo;
                         if (n >= capacity) {
                             if (truncated != nullptr) *truncated = true;
                             return n;
@@ -741,7 +757,7 @@ __attribute__((target("avx2"))) inline bool fastBitChunk256(const uint8_t* const
     return true;
 }
 
-/// @brief Is AVX2 present? Asked once. (`hasFastAvx2` above serves the byte path.)
+/// @brief Is AVX2 present? Asked once. (`fastByteVectorReady` above serves the byte path.)
 inline bool hasFastBitAvx2() {
     static const bool kYes = __builtin_cpu_supports("avx2");
     return kYes && fastSimdEnabled();
@@ -993,6 +1009,8 @@ inline size_t detectFast(const BinMatConstView<WordType>& img, FastCorner* out,
 #else
     const bool vectorReady = impl::fastSimdEnabled();
 #endif
+#else
+    (void)emitScored;   // only the vector arms read the nested masks
 #endif
 
     for (size_t y = 3; y + 3 < height && !overflow; ++y) {

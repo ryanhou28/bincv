@@ -99,6 +99,205 @@ BINCV_TEST(Fast, ArcLengthChangesWhatQualifies) {
     BINCV_CHECK(n12 <= n9);
 }
 
+// ---------------------------------------------------------------------------
+// THE NAIVE ORACLE: the rule as the tier note states it, one pixel at a time.
+//
+// Sixteen ring reads, a scan for a cyclic run of `arcLength`, and the score summed
+// over the ring on the side the run qualifies on -- the brighter side first, as the
+// kernel decides it. No compass pre-test, no bit tricks, no vector lanes: none of
+// the things that make the kernel fast are allowed to be what makes it right.
+//
+// Each case runs twice, with `impl::fastSimdEnabled()` on and off, so on x86-64 and
+// aarch64 both the vector arm and the portable loop are held to the oracle in the
+// same binary. The widths leave a partial vector group at the end of every row, and
+// the stride is wider than the row.
+// ---------------------------------------------------------------------------
+namespace {
+
+/// The longest cyclic run of set bits in a 16-bit ring, 0 to 16, by scanning.
+int naiveLongestRun(const bool (&bits)[16]) {
+    int best = 0;
+    for (int start = 0; start < 16; ++start) {
+        int len = 0;
+        while (len < 16 && bits[(start + len) & 15]) ++len;
+        best = std::max(best, len);
+    }
+    return best;
+}
+
+template <typename SrcT>
+std::vector<FastCorner> naiveFast(const std::vector<SrcT>& img, size_t width, size_t height,
+                                  size_t stride, long long threshold, int arcLength) {
+    std::vector<FastCorner> out;
+    for (size_t y = 3; y + 3 < height; ++y) {
+        for (size_t x = 3; x + 3 < width; ++x) {
+            const long long c = static_cast<long long>(img[y * stride + x]);
+            long long ring[16];
+            bool brighter[16], darker[16];
+            for (int k = 0; k < 16; ++k) {
+                const size_t ry = static_cast<size_t>(static_cast<long long>(y) +
+                                                      impl::kFastRingY[k]);
+                const size_t rx = static_cast<size_t>(static_cast<long long>(x) +
+                                                      impl::kFastRingX[k]);
+                ring[k] = static_cast<long long>(img[ry * stride + rx]);
+                brighter[k] = ring[k] > c + threshold;
+                darker[k] = ring[k] < c - threshold;
+            }
+            const bool runHi = naiveLongestRun(brighter) >= arcLength;
+            const bool runLo = !runHi && naiveLongestRun(darker) >= arcLength;
+            if (!runHi && !runLo) continue;
+            long long score = 0;
+            for (int k = 0; k < 16; ++k) {
+                const long long d = runHi ? ring[k] - (c + threshold) : (c - threshold) - ring[k];
+                if (d > 0) score += d;
+            }
+            out.push_back(FastCorner{static_cast<int>(x), static_cast<int>(y), score});
+        }
+    }
+    return out;
+}
+
+/// How many corners of `got` differ from `want` in position or score, plus the
+/// difference in count.
+size_t cornerMismatches(const std::vector<FastCorner>& want, const FastCorner* got, size_t n) {
+    size_t bad = want.size() > n ? want.size() - n : n - want.size();
+    for (size_t i = 0; i < std::min(n, want.size()); ++i) {
+        if (got[i].x != want[i].x || got[i].y != want[i].y || got[i].score != want[i].score) {
+            ++bad;
+        }
+    }
+    return bad;
+}
+
+/// Random texture with a few flat blocks pasted on it, so long arcs (12+) occur too.
+template <typename SrcT>
+std::vector<SrcT> oracleFrame(size_t width, size_t height, size_t stride, uint64_t seed,
+                              unsigned range) {
+    std::vector<SrcT> img(stride * height, 0);
+    uint64_t st = seed;
+    for (size_t y = 0; y < height; ++y)
+        for (size_t x = 0; x < width; ++x) {
+            st = st * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+            img[y * stride + x] = static_cast<SrcT>((st >> 33) % range);
+        }
+    for (size_t by = 4; by + 10 < height; by += 13)
+        for (size_t bx = 5; bx + 10 < width; bx += 17) {
+            st = st * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+            const SrcT v = static_cast<SrcT>((st >> 33) % range);
+            for (size_t y = by; y < by + 8; ++y)
+                for (size_t x = bx; x < bx + 8; ++x) img[y * stride + x] = v;
+        }
+    return img;
+}
+
+} // namespace
+
+BINCV_TEST(Fast, ByteDetectionMatchesTheNaiveOracleWithEachArm) {
+    // 150 = four AVX2 groups of 32 (nine NEON groups of 16) and a remainder.
+    constexpr size_t kW = 150, kH = 41, kStride = 157;
+    const std::vector<uint8_t> img = oracleFrame<uint8_t>(kW, kH, kStride, 77, 256);
+    std::vector<FastCorner> got(kW * kH);
+    size_t corners = 0, badVector = 0, badPortable = 0;
+    for (const long long t : {1LL, 20LL, 50LL, 300LL}) {
+        for (const int arc : {9, 12, 5}) {
+            const std::vector<FastCorner> want = naiveFast(img, kW, kH, kStride, t, arc);
+            for (const bool simd : {true, false}) {
+                impl::fastSimdEnabled() = simd;
+                const size_t n = detectFast<uint8_t>(img.data(), kW, kH, kStride, t,
+                                                     got.data(), got.size(), nullptr, arc);
+                (simd ? badVector : badPortable) += cornerMismatches(want, got.data(), n);
+            }
+            corners += want.size();
+        }
+    }
+    impl::fastSimdEnabled() = true;
+    std::printf(" byte frame: %zu oracle corners over 12 (threshold, arc) cases; "
+                "mismatches %zu with the switch on, %zu with it off\n", corners, badVector,
+                badPortable);
+    BINCV_CHECK(corners > 1000);
+    BINCV_CHECK_EQ(badVector, size_t{0});
+    BINCV_CHECK_EQ(badPortable, size_t{0});
+}
+
+BINCV_TEST(Fast, WideDetectionMatchesTheNaiveOracle) {
+    // A 16-bit source never takes a vector arm; it is held to the same rule.
+    constexpr size_t kW = 90, kH = 30, kStride = 96;
+    const std::vector<uint16_t> img = oracleFrame<uint16_t>(kW, kH, kStride, 78, 4096);
+    std::vector<FastCorner> got(kW * kH);
+    size_t corners = 0, bad = 0;
+    for (const long long t : {100LL, 700LL}) {
+        const std::vector<FastCorner> want = naiveFast(img, kW, kH, kStride, t, 9);
+        const size_t n = detectFast<uint16_t>(img.data(), kW, kH, kStride, t, got.data(),
+                                              got.size());
+        bad += cornerMismatches(want, got.data(), n);
+        corners += want.size();
+    }
+    std::printf(" 16-bit frame: %zu oracle corners, %zu mismatches\n", corners, bad);
+    BINCV_CHECK(corners > 100);
+    BINCV_CHECK_EQ(bad, size_t{0});
+}
+
+template <typename WordType>
+void bitPlaneAgainstOracle(const char* label) {
+    // 300 = one AVX2 chunk of 256 and a remainder; 41 rows so the sweep's first
+    // and last rows, which the vector arm declines, are a small share.
+    constexpr size_t kW = 300, kH = 41;
+    BinMat<WordType> plane(static_cast<int>(kW), static_cast<int>(kH));
+    std::vector<uint8_t> px(kW * kH);
+    uint64_t st = 79;
+    for (size_t i = 0; i < px.size(); ++i) {
+        st = st * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+        px[i] = ((st >> 41) % 100u) < 60u ? 1 : 0;
+    }
+    for (size_t by = 4; by + 10 < kH; by += 11)
+        for (size_t bx = 5; bx + 10 < kW; bx += 13)
+            for (size_t y = by; y < by + 6; ++y)
+                for (size_t x = bx; x < bx + 6; ++x) px[y * kW + x] = (bx / 13) & 1u;
+    for (size_t y = 0; y < kH; ++y)
+        for (size_t x = 0; x < kW; ++x)
+            plane.set(static_cast<int>(y), static_cast<int>(x), px[y * kW + x] != 0);
+
+    std::vector<FastCorner> got(kW * kH);
+    size_t corners = 0, bad = 0;
+    for (const int arc : {9, 12, 7}) {
+        std::vector<FastCorner> want;
+        for (size_t y = 3; y + 3 < kH; ++y) {
+            for (size_t x = 3; x + 3 < kW; ++x) {
+                bool differs[16];
+                for (int k = 0; k < 16; ++k) {
+                    const size_t ry = static_cast<size_t>(static_cast<long long>(y) +
+                                                          impl::kFastRingY[k]);
+                    const size_t rx = static_cast<size_t>(static_cast<long long>(x) +
+                                                          impl::kFastRingX[k]);
+                    differs[k] = px[ry * kW + rx] != px[y * kW + x];
+                }
+                const int run = naiveLongestRun(differs);
+                if (run >= arc) {
+                    want.push_back(FastCorner{static_cast<int>(x), static_cast<int>(y), run});
+                }
+            }
+        }
+        for (const bool simd : {true, false}) {
+            impl::fastSimdEnabled() = simd;
+            const size_t n = detectFast(plane.constView(), got.data(), got.size(), nullptr, arc);
+            bad += cornerMismatches(want, got.data(), n);
+        }
+        corners += want.size();
+    }
+    impl::fastSimdEnabled() = true;
+    std::printf(" bit plane %s: %zu oracle corners over arcs 9/12/7, %zu mismatches "
+                "across both arms\n", label, corners, bad);
+    BINCV_CHECK(corners > 1000);
+    BINCV_CHECK_EQ(bad, size_t{0});
+}
+
+BINCV_TEST(Fast, BitPlaneDetectionMatchesTheNaiveOracle_uint32_t) {
+    bitPlaneAgainstOracle<uint32_t>("uint32_t");
+}
+BINCV_TEST(Fast, BitPlaneDetectionMatchesTheNaiveOracle_uint64_t) {
+    bitPlaneAgainstOracle<uint64_t>("uint64_t");
+}
+
 #ifdef BINCV_WITH_OPENCV
 BINCV_TEST(Fast, DetectionsMatchCvFast) {
     // The claim: the DETECTION rule is cv::FAST's, exactly. Same ring, same order,

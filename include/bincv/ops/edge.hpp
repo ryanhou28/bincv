@@ -529,6 +529,7 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, cons
         wd = on ? static_cast<WordType>(wd | bit) : static_cast<WordType>(wd & ~bit);
     }
 }
+#undef BINCV_EDGE_ALIGNED_ROW
 #endif
 
 #if defined(BINCV_EDGE_AVX2) || defined(BINCV_EDGE_NEON) || defined(BINCV_EDGE_DSP)

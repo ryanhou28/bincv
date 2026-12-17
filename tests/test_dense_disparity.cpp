@@ -288,6 +288,69 @@ BINCV_TEST(DenseDisparity, TheBinaryNativePathIsExactOnItsOwnRepresentation) {
     runOne(uint64_t{});
 }
 
+// A pixel no disparity matches at all -- left all ones, right all zeros -- costs
+// winWidth * winHeight at every disparity, and the tie rule gives it the smallest.
+// At 3x5, 5x3 and 15x17 that cost is 2^k - 1, the all-ones value the running best
+// starts at, and a kernel whose planes hold only the largest cost reads it as "no
+// candidate" and writes the invalid marker. 9x9 is the control: the same pixel at a
+// size whose cost is not all-ones.
+template <typename W>
+void runSaturatedMismatch(int winW, int winH, bool recompute, const char* arm = "") {
+    constexpr size_t kW = 150, kH = 40;
+    BinMat<W> lb(kW, kH), rb(kW, kH);
+    for (size_t y = 0; y < kH; ++y)
+        for (size_t x = 0; x < kW; ++x) lb.set(static_cast<int>(y), static_cast<int>(x), 1u);
+
+    DenseDisparityParams p;
+    p.minDisparity = 0;
+    p.maxDisparity = 16;
+    p.winWidth = winW;
+    p.winHeight = winH;
+    p.recomputeVertical = recompute;
+    std::vector<W> sw(denseDisparityBinaryScratchWords<W>(kW, p));
+    std::vector<uint16_t> sr(denseDisparityScratchRows(kW));
+    std::vector<uint8_t> disp(kW * kH, 7);
+    denseDisparityBinary<W>(lb.constView(), rb.constView(), p, sw.data(), sw.size(),
+                            sr.data(), sr.size(), disp.data(), kW);
+
+    const size_t hw = static_cast<size_t>(winW / 2), hh = static_cast<size_t>(winH / 2);
+    size_t inner = 0, innerOk = 0, rimBad = 0;
+    for (size_t y = 0; y < kH; ++y)
+        for (size_t x = 0; x < kW; ++x) {
+            const uint8_t v = disp[y * kW + x];
+            if (y < hh || y + hh >= kH || x < hw || x + hw >= kW) {
+                if (v != kDenseDisparityInvalid) ++rimBad;
+                continue;
+            }
+            ++inner;
+            if (v == p.minDisparity) ++innerOk;
+        }
+    std::printf(" mismatch %dx%d W=%zu-bit %s%s: %zu of %zu at the smallest disparity\n",
+                winW, winH, sizeof(W) * 8, recompute ? "recompute" : "slide", arm, innerOk,
+                inner);
+    BINCV_CHECK(inner > 0);
+    BINCV_CHECK_EQ(innerOk, inner);
+    BINCV_CHECK_EQ(rimBad, size_t{0});
+}
+
+BINCV_TEST(DenseDisparity, AFullyMismatchedPixelTakesTheSmallestDisparityAtEverySize) {
+    const int sizes[][2] = {{3, 5}, {5, 3}, {15, 17}, {9, 9}};
+    for (const auto& wh : sizes) {
+        for (const bool recompute : {false, true}) {
+            runSaturatedMismatch<uint32_t>(wh[0], wh[1], recompute);
+            runSaturatedMismatch<uint64_t>(wh[0], wh[1], recompute);
+#if defined(BINCV_DENSE_SIMD)
+            // The vector arm keeps the same running best; hold the portable arm too.
+            if (impl::hasDenseSimd()) {
+                impl::denseSimdEnabled() = false;
+                runSaturatedMismatch<uint64_t>(wh[0], wh[1], recompute, ", portable arm");
+                impl::denseSimdEnabled() = true;
+            }
+#endif
+        }
+    }
+}
+
 BINCV_TEST(DenseDisparity, TheBinaryPathRespectsADepthEdge) {
     constexpr size_t kW = 260, kH = 80;
     constexpr int kDFar = 10, kDNear = 24, kSplit = 130;

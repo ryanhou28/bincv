@@ -1946,7 +1946,52 @@ void testBitSlicedWordType(const char* wordTypeName) {
               << g_bitSlicedPositions << " / " << g_identityPositions << ")\n";
 }
 
+/// @brief The NEON arm against the portable body at the depths it serves.
+/// `impl::covarianceNeonEnabled()` is the only difference between the two calls,
+/// so on aarch64 this compares the two spellings of the same popcounts at every
+/// window position of three sizes. On every other target the switch changes
+/// nothing and the comparison is of a call against itself -- the case where the
+/// fast path's own gate excludes it -- and it still has to agree, with the same
+/// check count on both architectures.
+template <size_t N>
+void neonArmMatchesPortableBody(const char* label) {
+    bincv::SignedQuantMat<N, uint32_t> dx(70, 37);
+    bincv::SignedQuantMat<N, uint32_t> dy(70, 37);
+    fillRandomSigned(dx, UINT64_C(0x5EED0C0FFEE00201) + N, 1);
+    fillRandomSigned(dy, UINT64_C(0x5EED0C0FFEE00202) + N, 1);
+    BinMatConstView<uint32_t> magX[N];
+    BinMatConstView<uint32_t> magY[N];
+    magnitudePlanesOf(dx, magX);
+    magnitudePlanesOf(dy, magY);
+
+    size_t bad = 0, positions = 0;
+    for (int windowSize : {7, 15, 33}) {
+        for (int y = -windowSize; y <= 37; ++y) {
+            for (int x = -windowSize; x <= 70; ++x) {
+                const Rect w(x, y, windowSize, windowSize);
+                bincv::impl::covarianceNeonEnabled() = true;
+                const GradientCovariance fast = gradientCovariance<N, uint32_t>(
+                    magX, magY, dx.constSign(), dy.constSign(), w);
+                bincv::impl::covarianceNeonEnabled() = false;
+                const GradientCovariance portable = gradientCovariance<N, uint32_t>(
+                    magX, magY, dx.constSign(), dy.constSign(), w);
+                bincv::impl::covarianceNeonEnabled() = true;
+                ++positions;
+                if (!same(fast, portable)) ++bad;
+            }
+        }
+    }
+    COV_EXPECT(bad == 0, "the NEON arm and the portable body agree at every position",
+               std::string(label) + " mismatches=" + std::to_string(bad) + " of " +
+                   std::to_string(positions));
+}
+
 } // namespace
+
+BINCV_TEST(Covariance, NeonArmMatchesPortableBody) {
+    neonArmMatchesPortableBody<1>("N=1 uint32_t");
+    neonArmMatchesPortableBody<2>("N=2 uint32_t");
+}
 
 BINCV_TEST(Covariance, Identity_uint8_t)  { testWordType<uint8_t>("uint8_t"); }
 BINCV_TEST(Covariance, Identity_uint16_t) { testWordType<uint16_t>("uint16_t"); }

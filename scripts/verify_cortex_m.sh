@@ -229,7 +229,9 @@ if cmake -S "${SRC_DIR}" -B "${FW_DIR}" \
             > "${TMP_DIR}/fw-build.log" 2>&1; then
         fw_ok=1
         # The SIMD line the firmware would print is the one GETTING_STARTED tells a
-        # reader to trust, and on this target it must not claim a fast path.
+        # reader to trust. A Cortex-M7 has the DSP extension and no popcount
+        # instruction, so the line must say exactly that -- not "fast paths active",
+        # and not "scalar only", which would mean the DSP arms are compiled out.
         #
         # `strings | grep -q` is spelled as a capture for the reason the profile
         # check above is: grep -q closes the pipe on its first match, strings takes
@@ -238,17 +240,17 @@ if cmake -S "${SRC_DIR}" -B "${FW_DIR}" \
         # Every image, since each is what a figure on the board is taken from.
         for ELF in "${FW_DIR}"/targets/stm32h753/bincv_m7_*.elf; do
             simd_ok=0
-            if grep -q 'scalar only' "${ELF}" 2>/dev/null; then
+            if grep -q 'DSP arms active' "${ELF}" 2>/dev/null; then
                 simd_ok=1
             else
                 elf_strings="$(strings "${ELF}" 2>/dev/null || true)"
-                case "${elf_strings}" in *'scalar only'*) simd_ok=1 ;; esac
+                case "${elf_strings}" in *'DSP arms active'*) simd_ok=1 ;; esac
             fi
             if [[ ${simd_ok} -eq 1 ]]; then
-                echo "    ok -- $(basename "${ELF}") links, and its SIMD status reports 'scalar only'"
+                echo "    ok -- $(basename "${ELF}") links, and its SIMD status reports 'DSP arms active'"
             else
-                echo "    FAILED: $(basename "${ELF}") links but does not carry the 'scalar only'"
-                echo "            status string, so simdStatusString may be claiming a fast path."
+                echo "    FAILED: $(basename "${ELF}") links but does not carry the 'DSP arms active'"
+                echo "            status string, so simdStatusString is misreading this target."
                 failed=$((failed + 1))
             fi
             size_line="$("${CXX%g++}size" "${ELF}" 2>/dev/null | tail -1)"
