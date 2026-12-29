@@ -100,7 +100,8 @@ python3 scripts/gen_api_index.py     # writes docs/API.md
 
 It is committed so a reader in a browser has one without running anything. Every line is the
 `@brief` from the declaration itself, so it cannot drift from the code without the code
-changing — regenerate it in the same commit as any signature change.
+changing — regenerate it in the same commit as any signature change; CI fails when it is
+behind (`--check`).
 
 For full signatures, parameters and the rationale paragraphs — often the useful part — read
 the header, or generate the HTML:

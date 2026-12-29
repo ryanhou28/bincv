@@ -123,10 +123,11 @@ python3 scripts/check_links.py
 python3 scripts/check_report_figures.py      # a summary table's figure, against the report it cites
 python3 scripts/check_figure_staleness.py   # a kernel change under a published figure
 python3 scripts/gen_writeup_figures.py --check   # a writeup figure behind its script or its report
+python3 scripts/gen_api_index.py --check         # docs/API.md behind the headers
 ```
 
 **CI runs on every push** (`.github/workflows/verify.yml`): x86-64 correctness, x86-64 with
-FMA, **aarch64 correctness on a native arm64 runner**, the Cortex-M7 compile gate, the four
+FMA, **aarch64 correctness on a native arm64 runner**, the Cortex-M7 compile gate, the five
 documentation checks, and a job comparing the two architectures' check counts suite by
 suite. aarch64 is native rather than emulated because GitHub's arm64 runners are free for
 public repositories and QEMU took 40 minutes to do it worse.
