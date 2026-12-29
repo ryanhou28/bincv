@@ -134,7 +134,7 @@ inline constexpr bool kLkWordMissesVectorPath =
 /// @brief Track every point through ONE pyramid level. **INTERNAL, and the whole
 /// of the tracker's per-level logic.**
 /// @tparam LevelT `LKLevel<W>` or `LKLevelN<N, W>` -- the body is written against
-/// `width`, `height`, `Bits` and the two dispatched helpers above, so
+/// `width`, `height`, `Bits` and impl/lkWindowSums.hpp's dispatched helpers, so
 /// it is identical for both and cannot drift between them.
 /// @note `Bits` enters in exactly one place: the `minEigThreshold` conversion.
 /// Everything else about the level's depth is inside `levelCovariance` and
