@@ -1,0 +1,177 @@
+# Logs whose source files changed but whose benchmark still compiles to the code they
+# measured. Written by scripts/same_code.py; do not edit. An entry holds only while every
+# file it lists has the hash it lists ("gone" for a file that no longer exists) and every
+# other file has the log's own. Link layout was not compared, nor the text of messages.
+
+log:      bitwidth_crossover-aarch64-launches.log
+measured: 211acaaac76c, sources b7ed7a4e2526
+compared: 2026-12-29, 80 functions, 23773 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17 --param=large-unit-insns=200000 --param=inline-unit-growth=2000; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      denoise-aarch64-launches.log
+measured: 80ff0a895f82, sources a2e637bf11ab
+compared: 2026-12-29, 19 functions, 7123 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      denoise-x86_64-launches.log
+measured: aa8d4bbaa244, sources fd1f477255e3
+compared: 2026-12-29, 25 functions, 7309 instructions; link layout not checked
+compiler: g++-11 (Ubuntu 11.5.0-1ubuntu1~24.04.3) 11.5.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17 -mpopcnt; only then: -DBINCV_HAVE_AVX512
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      derivative-aarch64-launches.log
+measured: 80ff0a895f82, sources b8fdb51df576
+compared: 2026-12-29, 56 functions, 22077 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      derivative-x86_64-launches.log
+measured: ac33cf1e9921, sources b8fdb51df576
+compared: 2026-12-29, 70 functions, 20115 instructions; link layout not checked
+compiler: g++-11 (Ubuntu 11.5.0-1ubuntu1~24.04.3) 11.5.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17 -mpopcnt; only then: -DBINCV_HAVE_AVX512
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      goodfeatures-aarch64-launches.log
+measured: a47856947b9c, sources b0a50c1b934a
+compared: 2026-12-29, 42 functions, 16575 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/impl/cornerConfig.hpp=2c8e10691596 include/bincv/impl/cornerEigen.hpp=57481c71a5d8 include/bincv/impl/cornerGroups.hpp=31c3d03e840b include/bincv/impl/cornerRank.hpp=61042445c2c6 include/bincv/impl/cornerSelect.hpp=1157be063cf7 include/bincv/impl/cornerSliced.hpp=0ebafadd1743 include/bincv/impl/cornerSweep.hpp=50101c6845a2 include/bincv/ops/corner.hpp=11717ae04cb6 include/bincv/ops/cornerResponse.hpp=32ac81cb6f52 include/bincv/ops/cornerTypes.hpp=4a770953809b
+
+log:      grid_corners-aarch64-launches.log
+measured: a47856947b9c, sources 945dcbe6c7c7
+compared: 2026-12-29, 45 functions, 17841 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/impl/cornerConfig.hpp=2c8e10691596 include/bincv/impl/cornerEigen.hpp=57481c71a5d8 include/bincv/impl/cornerGroups.hpp=31c3d03e840b include/bincv/impl/cornerRank.hpp=61042445c2c6 include/bincv/impl/cornerSelect.hpp=1157be063cf7 include/bincv/impl/cornerSliced.hpp=0ebafadd1743 include/bincv/impl/cornerSweep.hpp=50101c6845a2 include/bincv/impl/dsp.hpp=661304746ca3 include/bincv/io/pnm.hpp=703a01bc3a71 include/bincv/ops/corner.hpp=11717ae04cb6 include/bincv/ops/cornerResponse.hpp=32ac81cb6f52 include/bincv/ops/cornerTypes.hpp=4a770953809b include/bincv/ops/edge.hpp=3000f665b2d3 include/bincv/ops/gridCorners.hpp=9a056c0c60ac include/bincv/ops/medianWide.hpp=1b3cba3dc396 include/bincv/ops/pack.hpp=73303df684f8
+
+log:      logic-aarch64-launches.log
+measured: 80ff0a895f82, sources d373891a1150
+compared: 2026-12-29, 15 functions, 6984 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      logic-x86_64-launches-repeat.log
+measured: 0b9b73c96444, sources d373891a1150
+compared: 2026-12-29, 23 functions, 7236 instructions; link layout not checked
+compiler: g++-11 (Ubuntu 11.5.0-1ubuntu1~24.04.3) 11.5.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17 -mpopcnt; only then: -DBINCV_HAVE_AVX512
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      logic-x86_64-launches.log
+measured: ac33cf1e9921, sources d373891a1150
+compared: 2026-12-29, 23 functions, 7236 instructions; link layout not checked
+compiler: g++-11 (Ubuntu 11.5.0-1ubuntu1~24.04.3) 11.5.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17 -mpopcnt; only then: -DBINCV_HAVE_AVX512
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      m7-cycles-cortex-m7-launches.log
+measured: 19c48033cdb8, sources 03e3d188d624
+compared: 2026-12-29, 66 functions, 2540 instructions; link layout not checked
+compiler: arm-none-eabi-gcc (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
+flags:    -DBINCV_M7_BAUD=4000000u -DBINCV_STAGING_BUDGET_BYTES=16384 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -O3 -DNDEBUG
+except:   m7::serve: the command loop, which waits for a command and prints the status line; no figure times it
+files:    include/bincv/core/simd.hpp=f9210630d7fa
+
+log:      m7-reduce-cortex-m7-launches.log
+measured: 0a28578a04f7, sources 35da2e2d1f3e
+compared: 2026-12-29, 53 functions, 2862 instructions; link layout not checked
+compiler: arm-none-eabi-gcc (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
+flags:    -DBINCV_M7_BAUD=4000000u -DBINCV_STAGING_BUDGET_BYTES=16384 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -O3 -DNDEBUG
+except:   m7::serve: the command loop, which waits for a command and prints the status line; no figure times it
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      m7-reduce-cortex-m7-resetclock-launches.log
+measured: 0a28578a04f7, sources 35da2e2d1f3e
+compared: 2026-12-29, 53 functions, 2721 instructions; link layout not checked
+compiler: arm-none-eabi-gcc (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
+flags:    -DBINCV_M7_BAUD=4000000u -DBINCV_M7_RESET_CLOCK -DBINCV_STAGING_BUDGET_BYTES=16384 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -O3 -DNDEBUG
+except:   m7::serve: the command loop, which waits for a command and prints the status line; no figure times it
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      m7-sensor-merged-cortex-m7-launches.log
+measured: 91bb32747383, sources fc742ef0a17d
+compared: 2026-12-29, 55 functions, 19190 instructions; link layout not checked
+compiler: arm-none-eabi-gcc (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
+flags:    -DBINCV_M7_BAUD=4000000u -DBINCV_STAGING_BUDGET_BYTES=16384 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -O3 -DNDEBUG
+except:   m7::serve: the command loop, which waits for a command and prints the status line; no figure times it
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/impl/dsp.hpp=661304746ca3 include/bincv/ops/edge.hpp=3000f665b2d3 include/bincv/ops/medianWide.hpp=1b3cba3dc396 targets/stm32h753/bincv_m7_sensor.cpp=d8c45a7d66b1
+
+log:      m7-sensorband-merged-cortex-m7-launches.log
+measured: 91bb32747383, sources 90b350ce5614
+compared: 2026-12-29, 89 functions, 10206 instructions; link layout not checked
+compiler: arm-none-eabi-gcc (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
+flags:    -DBINCV_M7_BAUD=4000000u -DBINCV_SENSOR_ASM=1 -DBINCV_STAGING_BUDGET_BYTES=16384 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -O3 -DNDEBUG
+except:   m7::serve: the command loop, which waits for a command and prints the status line; no figure times it
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/impl/dsp.hpp=661304746ca3 include/bincv/ops/edge.hpp=3000f665b2d3 include/bincv/ops/medianWide.hpp=1b3cba3dc396 include/bincv/ops/resizeAreaHalf.hpp=14ffa404ee89 include/bincv/ops/sensorBinHalf.hpp=dd79a4c119e3 targets/stm32h753/bincv_m7_sensorband.cpp=e94c5d4af133
+
+log:      morphology-aarch64-launches.log
+measured: 80ff0a895f82, sources 1da07200956a
+compared: 2026-12-29, 15 functions, 18251 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      morphology-x86_64-launches-repeat.log
+measured: a1525363707d, sources 1da07200956a
+compared: 2026-12-29, 21 functions, 16815 instructions; link layout not checked
+compiler: g++-11 (Ubuntu 11.5.0-1ubuntu1~24.04.3) 11.5.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17 -mpopcnt; only then: -DBINCV_HAVE_AVX512
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      morphology-x86_64-launches.log
+measured: ac33cf1e9921, sources 1da07200956a
+compared: 2026-12-29, 21 functions, 16815 instructions; link layout not checked
+compiler: g++-11 (Ubuntu 11.5.0-1ubuntu1~24.04.3) 11.5.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17 -mpopcnt; only then: -DBINCV_HAVE_AVX512
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      pyramid-aarch64-launches.log
+measured: 80ff0a895f82, sources da62329bbee3
+compared: 2026-12-29, 102 functions, 30030 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/ops/pyramid.hpp=59388d95dccc
+
+log:      pyrfilter-aarch64-launches.log
+measured: 80ff0a895f82, sources c82a029cf590
+compared: 2026-12-29, 45 functions, 11476 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/ops/pyramid.hpp=59388d95dccc
+
+log:      pyrfilter-spotcheck-aarch64-launches.log
+measured: 80ff0a895f82, sources c82a029cf590
+compared: 2026-12-29, 45 functions, 11476 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/ops/pyramid.hpp=59388d95dccc
+
+log:      pyrfilter-x86_64-launches.log
+measured: ac33cf1e9921, sources c82a029cf590
+compared: 2026-12-29, 52 functions, 11973 instructions; link layout not checked
+compiler: g++-11 (Ubuntu 11.5.0-1ubuntu1~24.04.3) 11.5.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17 -mpopcnt; only then: -DBINCV_HAVE_AVX512
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/ops/pyramid.hpp=59388d95dccc
+
+log:      reduce-aarch64-launches.log
+measured: 80ff0a895f82, sources b29e76d3366b
+compared: 2026-12-29, 7 functions, 4004 instructions; link layout not checked
+compiler: aarch64-linux-gnu-g++-14 (Ubuntu 14.2.0-4ubuntu2~24.04.2) 14.2.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17; only then: -DBINCV_HAVE_NEON
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
+
+log:      reduce-x86_64-launches.log
+measured: ac33cf1e9921, sources b29e76d3366b
+compared: 2026-12-29, 9 functions, 3105 instructions; link layout not checked
+compiler: g++-11 (Ubuntu 11.5.0-1ubuntu1~24.04.3) 11.5.0
+flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17 -mpopcnt; only then: -DBINCV_HAVE_AVX512
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39

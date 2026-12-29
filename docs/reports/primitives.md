@@ -288,7 +288,7 @@ The sweep behind each column, and the single launch each replaced:
 
 Every sweep here was taken before a bit-identical change to the code beneath it: its benchmark
 compiles to the same instructions today, so the figures stand.
-[expected-stale.txt](logs/expected-stale.txt) records which files moved.
+[same-code.txt](logs/same-code.txt) records each comparison.
 
 ## Changes to published figures
 

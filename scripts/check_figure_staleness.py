@@ -100,8 +100,22 @@ thing it was built to replace.  So each entry records the SET OF FILES known to
 have moved under that log, and a log fails when that set GROWS.  An already-stale
 figure does not excuse the next change to the code beneath it.
 
-A log leaves the file by being RE-TAKEN; `--update-baseline` rewrites it, and that
-edit is meant to be read in review rather than waved through.
+A log leaves the file by being re-taken, by `scripts/same_code.py` finding that its
+benchmark still compiles to the same code (below), or by a records.txt line.
+`--update-baseline` rewrites the file, and that edit is meant to be read in review
+rather than waved through.
+
+THE SAME COMPILED CODE.  A source hash cannot tell a moved function from a changed
+one, so the hashes only raise the question.  `scripts/same_code.py` answers it for a
+stale log by building its benchmark at the source it measured and at the working tree
+and comparing every instruction, and records the tree's hashes in `same-code.txt`.
+This gate then accepts either set, whole: the log's own hashes, or the recorded ones
+for every file that moved and the log's own for the rest.  A mixture was never built,
+so it is stale.  Nothing is compiled here.
+
+RECORDS.  `records.txt` names the logs kept as the record of an earlier reading or
+of a decision, with the reason for each.  They are not claims about the current code,
+so they are counted apart and never stale.
 
 Exits non-zero when a log has gone stale that the baseline does not already name.
 
@@ -126,6 +140,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOGS = os.path.join(ROOT, 'docs', 'reports', 'logs')
 REPORTS = os.path.join(ROOT, 'docs', 'reports')
 BASELINE = os.path.join(LOGS, 'expected-stale.txt')
+SAME_CODE = os.path.join(LOGS, 'same-code.txt')   # written by scripts/same_code.py
+RECORDS = os.path.join(LOGS, 'records.txt')       # log<TAB>why it needs no re-take
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
 
@@ -512,6 +528,50 @@ def judge_sources(recorded, current_deps, hash_of):
     return sorted(set(moved))
 
 
+def sources_id(sources):
+    """One hash for a whole `# sources:` record, so a re-taken log sheds its old entry."""
+    return code_hash(' '.join('%s=%s' % kv for kv in sorted(sources.items())))
+
+
+def moved_files(recorded, binary):
+    """{file: its hash now, or 'gone'} for every file that moved under a log."""
+    def now(rel):
+        text = _text(rel)
+        return None if text is None else code_hash(text)
+    current = deps_for(binary) if binary else None
+    return {p: now(p) or 'gone' for p in judge_sources(recorded, current, now)}
+
+
+def load_same_code():
+    """{log: [(field, value), ...]} from same-code.txt, one blank-line-separated entry each."""
+    out = {}
+    if os.path.isfile(SAME_CODE):
+        for block in open(SAME_CODE, encoding='utf-8').read().split('\n\n'):
+            fields = [tuple(x.strip() for x in line.split(':', 1))
+                      for line in block.splitlines() if line.strip() and not line.startswith('#')]
+            if fields:
+                out[dict(fields)['log']] = fields
+    return out
+
+
+def same_code_covers(entry, recorded, moved):
+    """Whether an entry vouches for exactly these moved files under exactly this log."""
+    fields = dict(entry or [])
+    return (fields.get('measured', '').endswith('sources ' + sources_id(recorded))
+            and parse_sources(fields.get('files', '')) == moved)
+
+
+def load_records():
+    """{log: reason} from records.txt; a line with no reason keeps an empty one."""
+    out = {}
+    if os.path.isfile(RECORDS):
+        for line in open(RECORDS, encoding='utf-8'):
+            if line.strip() and not line.startswith('#'):
+                name, _, why = line.rstrip('\n').partition('\t')
+                out[name] = why.strip()
+    return out
+
+
 def read_header(path):
     """The `# key: value` preamble a launch runner writes, as a dict.
 
@@ -598,6 +658,23 @@ def self_check():
             print('SELF-CHECK FAILED: %s -- expected %s, got %s' % (label, want, got),
                   file=sys.stderr)
             return False
+    # A same-code entry vouches for the whole set of files it was built from: not for a
+    # further change, not for part of the set, not for a log taken again since.
+    moved = {'a.hpp': 'h9', 'c.hpp': 'h3'}
+    entry = [('measured', 'abc, sources ' + sources_id(rec)), ('files', 'a.hpp=h9 c.hpp=h3')]
+    cases = [
+        ('the files it was built from', entry, rec, moved, True),
+        ('a further change', entry, rec, dict(moved, **{'a.hpp': 'h8'}), False),
+        ('one more file', entry, rec, dict(moved, **{'b.hpp': 'h7'}), False),
+        ('part of the set', entry, rec, {'a.hpp': 'h9'}, False),
+        ('a re-taken log', entry, dict(rec, **{'b.hpp': 'h5'}), moved, False),
+        ('no entry', None, rec, moved, False),
+    ]
+    for label, e, r, m, want in cases:
+        if same_code_covers(e, r, m) != want:
+            print('SELF-CHECK FAILED: same-code entry, %s -- expected %s' % (label, want),
+                  file=sys.stderr)
+            return False
     if code_hash('int f();\n// note\n') != code_hash('int f();\n'):
         print('SELF-CHECK FAILED: a comment changed a source hash', file=sys.stderr)
         return False
@@ -666,14 +743,12 @@ def classify(path):
     recorded = parse_sources(head.get('sources', ''))
     if recorded:
         binary = head.get('benchmark', '').split()[0] if head.get('benchmark') else ''
-        current = deps_for(binary) if binary else None
         stamp = commit.split()[0] if commit else '(no commit)'
-
-        def hash_of(rel):
-            text = _text(rel)
-            return None if text is None else code_hash(text)
-        moved = judge_sources(recorded, current, hash_of)
-        deps = sorted(set(recorded) | set(current or []))
+        now = moved_files(recorded, binary)
+        deps = sorted(set(recorded) | set(now))
+        if same_code_covers(load_same_code().get(os.path.basename(path)), recorded, now):
+            now = {}
+        moved = sorted(now)
         return (('stale' if moved else 'fresh'), stamp, deps, moved)
 
     if not commit:
@@ -709,6 +784,9 @@ def explain(path):
     if not os.path.isfile(path):
         print('no such log: %s' % path, file=sys.stderr)
         return 2
+    if name in load_records():
+        print('  RECORD %s\n    %s' % (name, load_records()[name]))
+        return 0
     verdict = classify(path)
     if verdict[0] == 'unmappable':
         print('  UNMAPPABLE  %s\n    %s' % (name, verdict[1]))
@@ -718,6 +796,11 @@ def explain(path):
     _, commit, deps, moved = verdict
     print('  %-6s %s\n    taken at %s, over %d first-party files'
           % (verdict[0].upper(), name, commit, len(deps)))
+    head = read_header(path)
+    changed = moved_files(parse_sources(head.get('sources', '')), head['benchmark'].split()[0]) \
+        if verdict[0] == 'fresh' and head.get('sources') and head.get('benchmark') else {}
+    if changed:
+        print('    %d of them changed since, and same-code.txt covers those' % len(changed))
     for d in moved[:12]:
         print('      moved: %s' % d)
     if len(moved) > 12:
@@ -820,9 +903,19 @@ def main():
         return explain(args.explain)
 
     fresh, stale, unmappable = [], {}, {}
+    records, same_code = load_records(), load_same_code()
+    names = [n for n in sorted(os.listdir(LOGS)) if n.endswith('.log')]
+    broken = ['records.txt gives no reason for %s' % n for n in sorted(records) if not records[n]]
+    broken += ['%s names %s, which is not here' % (f, n)
+               for f, listed in (('records.txt', records), ('same-code.txt', same_code))
+               for n in sorted(set(listed) - set(names))]
+    for problem in broken:
+        print('  %s' % problem)
+    if broken:
+        return 1
 
-    for name in sorted(os.listdir(LOGS)):
-        if not name.endswith('.log'):
+    for name in names:
+        if name in records:
             continue
         verdict = classify(os.path.join(LOGS, name))
         if verdict[0] == 'unmappable':
@@ -852,7 +945,7 @@ def main():
             else:
                 fh.write('# Logs whose measured code has moved since they were taken.\n'
                          '# Written by scripts/check_figure_staleness.py --update-baseline.\n'
-                         '# A log leaves this list by being RE-TAKEN, not by being edited.\n'
+                         '# A log leaves this list by being re-taken, or by scripts/same_code.py.\n'
                          '# Adding a line here is a decision to publish a figure that is known\n'
                          '# not to describe the current code, and belongs in review.\n')
             if args.note:
@@ -882,8 +975,8 @@ def main():
                 newly.append((name, commit, grew, 'newly changed since the baseline'))
     recovered = sorted(set(baseline) - set(stale) - set(unmappable))
 
-    print('figure staleness: %d fresh, %d stale, %d unmappable, of %d logs'
-          % (len(fresh), len(stale), len(unmappable), len(fresh) + len(stale) + len(unmappable)))
+    print('figure staleness: %d fresh, %d stale, %d unmappable, %d records, of %d logs'
+          % (len(fresh), len(stale), len(unmappable), len(records), len(names)))
 
     # A log taken from a MODIFIED tree is a different thing from one that predates
     # the runner, and lumping the two together hides it. The runner stamped this
@@ -904,6 +997,8 @@ def main():
             print('  FRESH      %-52s %s, %d files' % (name, commit, n))
         for name in sorted(unmappable):
             print('  UNMAPPABLE %-52s %s' % (name, unmappable[name]))
+        for name in sorted(records):
+            print('  RECORD     %-52s %s' % (name, records[name]))
 
     for name, commit, moved, why in newly:
         print('\n  STALE (new)  %s' % name)
@@ -917,13 +1012,14 @@ def main():
             print('    quoted by: %s' % ', '.join(cited))
 
     if recovered:
-        print('\n  no longer stale (re-taken) -- drop from the baseline:')
+        print('\n  no longer stale -- drop from the baseline:')
         for name in recovered:
             print('      %s' % name)
 
     if newly:
-        print('\n  %d log(s) went stale. Re-take them, or record the decision to publish a\n'
-              "  figure that does not describe current code:\n"
+        print('\n  %d log(s) went stale. If the change only moved code, scripts/same_code.py can\n'
+              '  show it. Otherwise re-take them, or record the decision to publish a figure\n'
+              '  that does not describe current code:\n'
               '      python3 scripts/check_figure_staleness.py --update-baseline'
               % len(newly))
         return 1
