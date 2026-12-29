@@ -168,7 +168,7 @@ the build flags back out of a built binary and fails on a mismatch.
 
 **`verify.sh` covers the architecture it runs on, and nothing else.** A third of
 `ops/opticalFlow.hpp` is invisible to every x86 build — the NEON region is behind
-`#if BINCV_HAVE_NEON && __aarch64__` — and the AVX2 paths in `ops/pack.hpp` are invisible
+`#if defined(BINCV_HAVE_NEON)` — and the AVX2 paths in `ops/pack.hpp` are invisible
 to every aarch64 build, so an edit in either region can be structurally broken and still
 pass every native configuration on the other side. `verify_cross.sh` detects the host
 with `uname -m` and emulates the architecture the native run cannot see: aarch64 from an
