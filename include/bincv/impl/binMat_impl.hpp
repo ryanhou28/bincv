@@ -6,33 +6,13 @@
 #include <ostream>
 #include <utility>
 
-// core/simd.hpp comes BEFORE THE GATE, NOT AFTER: it defines BINCV_HAVE_NEON from
-// the compiler's own macros on aarch64, so an include-only integration still gets
-// the NEON kernels. This file evaluates its gate before its first core include,
-// so relying on transitive inclusion would not do.
-#include "../core/simd.hpp"
-
-// The AVX2 row packer is selected at RUN TIME, so the library's baseline ISA is
-// unchanged and no -mavx2 build is required. Guarded on the compiler supporting
-// both the target attribute and the cpu probe.
-// !__CUDACC__: a CUDA translation unit including this header takes the portable
-// arm. No vector arm is reachable from device code, and nvcc's frontend cannot
-// digest gcc's AVX-512 headers under -O3 (__OPTIMIZE__ exposes builtins the
-// CUDA 11 frontend does not define), so the gate asks the compiler, as always.
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-#define BINCV_X86_RUNTIME_AVX2 1
-#include <immintrin.h>
-#endif
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#include <arm_neon.h>
-#endif
-
 // BINCV_THROW / BINCV_ASSERT. Named here rather than left to binMat.hpp, which
 // is the only file that includes this one: every validation check below is
 // written in terms of these two macros, so the dependency is real. It also
 // carries <stdexcept> in exactly the configuration whose expansion needs it, and
 // BINCV_ABI_NAMESPACE.
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 
 // <ostream> is here for operator<< alone, which cannot be expressed without a
 // stream type. It declares no global objects, so it costs no static initializer
@@ -355,7 +335,10 @@ inline bool packCmp(SrcT v, SrcT t) {
                                    : (R == PackCmp::GreaterThan) ? (v > t) : (v >= t);
 }
 
-#if defined(BINCV_X86_RUNTIME_AVX2)
+/// @brief The vector row packer and unpacker on or off. **INTERNAL.**
+BINCV_ARM_SWITCH(packVectorEnabled, true)
+
+#if defined(BINCV_HAVE_AVX2)
 /// @brief 32 source pixels' rule result, as 32 bits. **INTERNAL**.
 ///
 /// **ONE COARSE ENTRY POINT, NEVER LEAF HELPERS -- and this is the coarse one.**
@@ -426,21 +409,7 @@ __attribute__((target("avx2"))) inline uint32_t movemask32(const SrcT* p, SrcT t
     }
 }
 
-/// @brief Force the portable packer, for the benchmark and the tests: the rule
-/// is that a vector arm is switchable off and the benchmark shows it is on.
-/// **INTERNAL.**
-inline bool& packVectorEnabled() {
-    static bool on = true;
-    return on;
-}
-
-/// @brief Is AVX2 present on this machine? Asked once, not once per row.
-inline bool hasVectorPack() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes && packVectorEnabled();
-}
-#define BINCV_HAVE_VECTOR_PACK 1
-#elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#elif defined(BINCV_HAVE_NEON)
 /// @brief The same 32-bit mask, without a move-mask instruction. **INTERNAL**.
 /// @note aarch64 has none, so AND per-lane bit weights and let three pairwise adds
 /// fold sixteen bytes into a sixteen-bit mask. NEON is baseline on aarch64, so
@@ -487,14 +456,6 @@ inline uint32_t movemask32(const SrcT* p, SrcT t) {
     }
     return m;
 }
-/// @brief Force the portable packer, for the benchmark and the tests. **INTERNAL.**
-inline bool& packVectorEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasVectorPack() { return packVectorEnabled(); }
-#define BINCV_HAVE_VECTOR_PACK 1
 #endif
 
 /// @brief Packs one row to 1 bit per pixel under `R`. **INTERNAL**.
@@ -511,14 +472,14 @@ inline bool hasVectorPack() { return packVectorEnabled(); }
 template <PackCmp R, typename SrcT, typename WordType>
 inline void packRowCmp(const SrcT* rowIn, size_t width, SrcT t, WordType* rowOut) {
     size_t x = 0;
-#if defined(BINCV_HAVE_VECTOR_PACK)
+#if defined(BINCV_HAVE_AVX2) || defined(BINCV_HAVE_NEON)
     // WHOLE WORDS, NOT WHOLE 32-PIXEL GROUPS. At 64-bit words a 32-pixel group is
     // half a word, and a scalar tail that started mid-word would put its bits at
     // the wrong offsets; the `uint64_t` arm of tests/test_opencv_interop.cpp is
     // the case that shows it, and nothing narrower can.
     constexpr size_t kGroup =
         bitsPerWord<WordType>() > 32 ? bitsPerWord<WordType>() : size_t{32};
-    if (hasVectorPack()) {
+    if (simdReady(packVectorEnabled())) {
         for (; x + kGroup <= width; x += kGroup) {
             for (size_t g = 0; g < kGroup / 32; ++g)
                 scatter32<WordType>(movemask32<R, SrcT>(rowIn + x + g * 32, t),
@@ -543,13 +504,8 @@ inline void packRowCmp(const SrcT* rowIn, size_t width, SrcT t, WordType* rowOut
     }
 }
 
-// The unpack's vector arm. GUARDED ON THE ISA, NOT ON `BINCV_HAVE_VECTOR_PACK`: that
-// macro means "a vector row packer exists" and BOTH backends define it, so gating on
-// it would compile the AVX2 branch on aarch64.
-#if defined(BINCV_X86_RUNTIME_AVX2)
-/// @brief True when the AVX2 unpack may run. **INTERNAL.**
-inline bool unpackVectorReady() { return hasVectorPack(); }
-
+// The unpack's vector arm, behind the packer's switch.
+#if defined(BINCV_HAVE_AVX2)
 /// @brief Thirty-two bits into thirty-two bytes. **INTERNAL.**
 /// @note The shuffle mask replicates byte `k` of the word eight times, and
 /// `vpshufb` indexes WITHIN each 128-bit lane -- so lane 0 asks for the word's
@@ -570,10 +526,7 @@ __attribute__((target("avx2"))) inline void unpackWord32(uint32_t w, uint8_t* ou
                         _mm256_blendv_epi8(_mm256_set1_epi8(static_cast<char>(zeroValue)),
                                            _mm256_set1_epi8(static_cast<char>(onValue)), m));
 }
-#elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-/// @brief True when the NEON unpack may run. **INTERNAL.**
-inline bool unpackVectorReady() { return packVectorEnabled(); }
-
+#elif defined(BINCV_HAVE_NEON)
 /// @brief Thirty-two bits into thirty-two bytes, NEON. **INTERNAL.**
 inline void unpackWord32(uint32_t w, uint8_t* out, uint8_t onValue, uint8_t zeroValue) {
     static const uint8_t kSel[16] = {1, 2, 4, 8, 16, 32, 64, 128,
@@ -609,14 +562,14 @@ inline void unpackTo8BitRaw(const WordType* src, size_t srcStride, size_t width,
             // ONE word load per 32 pixels instead of one per pixel: the shift and
             // mask stay in a register rather than being recomputed from `x`.
             WordType w = rowIn[x / kBits];
-#if defined(BINCV_X86_RUNTIME_AVX2) || (defined(BINCV_HAVE_NEON) && defined(__aarch64__))
+#if defined(BINCV_HAVE_AVX2) || defined(BINCV_HAVE_NEON)
             // THE INVERSE OF A MOVE-MASK, AND IT VECTORIZES THE SAME WAY. Broadcast the
             // word so byte i holds the byte containing bit i, AND with the per-lane bit
             // weights, compare, and select. Six operations for what is otherwise
             // thirty-two BRANCHES -- and the branch is the cost, not the shift: without
             // this arm the byte loop below is 4× slower than `packBits` doing the same
             // job in the other direction.
-            if (n == 32 && sizeof(WordType) == 4 && unpackVectorReady()) {
+            if (n == 32 && sizeof(WordType) == 4 && simdReady(packVectorEnabled())) {
                 unpackWord32(static_cast<uint32_t>(w), rowOut + x, onValue, zeroValue);
                 continue;
             }

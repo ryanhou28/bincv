@@ -42,10 +42,10 @@
 ///
 /// Everything but the minimal solve and the refit is `EssentialModel`'s, inherited: the
 /// Sampson residual, the threshold's units (normalised camera coordinates), the strict
-/// `<` consensus rule, the deterministic sampler, and on M-profile the squared test and
-/// the single-precision scorer. The model returned is an `EssentialMatrix` of unit
-/// Frobenius norm, `[t]x R / sqrt(2)` for a unit `t`, as `findEssentialMat` returns
-/// one, so a caller can put this where that was.
+/// `<` consensus rule, the deterministic sampler, and on M- and R-profile Arm
+/// the squared test and the single-precision scorer. The model returned is an
+/// `EssentialMatrix` of unit Frobenius norm, `[t]x R / sqrt(2)` for a unit `t`, as
+/// `findEssentialMat` returns one, so a caller can put this where that was.
 ///
 /// OpenCV has no known-rotation estimator, so there is nothing to agree with: API tier
 /// 3, and a name of its own.

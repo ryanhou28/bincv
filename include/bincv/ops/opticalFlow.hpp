@@ -258,11 +258,6 @@
 /// * `nextPts` is written for every point at every level and holds LEVEL
 /// coordinates while the level loop runs; on return it holds level-0
 /// coordinates. This is the reference's own use of the same array.
-// BEFORE THE GATE, NOT AFTER. This header defines BINCV_HAVE_NEON from the
-// compiler's own macros on aarch64, so an include-only integration still gets the
-// NEON kernels. Relying on transitive inclusion would not do -- this file evaluates
-// its gate before its first core include.
-#include "../core/simd.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -273,12 +268,10 @@
 #include <chrono>
 #endif
 
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#include <arm_neon.h>
-#endif
+#include "../core/simd.hpp"
 
-// WHERE A POPULATION COUNT IS SOFTWARE. M-profile has no count instruction (`CNT` is
-// NEON's), and on RISC-V `cpop` is the optional Zbb extension; on both,
+// WHERE A POPULATION COUNT IS SOFTWARE. M- and R-profile Arm have no count instruction
+// (`CNT` is NEON's), and on RISC-V `cpop` is the optional Zbb extension; on both,
 // `__builtin_popcount` is a call into libgcc's SWAR sequence. The residual's
 // window-count arm (`alignedResidualSumsWindowCount`) is the shape for that, and
 // this selects it by default there -- from the compiler's own macros. It compiles on
@@ -319,8 +312,8 @@
 #endif
 
 // The window-count arms: selected by default where a population count is software,
-// which the compiler knows -- M-profile Arm, and RISC-V without Zbb.
-#if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+// which the compiler knows -- M- and R-profile Arm, and RISC-V without Zbb.
+#if defined(BINCV_ARM_M_OR_R_PROFILE)
 #define BINCV_LK_WINDOW_COUNT_DEFAULT 1
 #elif defined(__riscv) && !defined(__riscv_zbb)
 #define BINCV_LK_WINDOW_COUNT_DEFAULT 1
@@ -342,17 +335,17 @@
 #endif
 
 // The conversions between 64-bit integers and floating point, taken through 32 bits
-// where the value fits. An M-profile floating-point unit converts 32-bit integers in
+// where the value fits. A 32-bit Arm floating-point unit converts 32-bit integers in
 // one instruction and 64-bit ones not at all, so `double(long long)` and
 // `long long(floor(x))` are calls into the C runtime's software routines -- the first
 // finishes in the soft-float adder -- and the tracker makes sixteen of them an
 // iteration, converting window sums and pixel offsets that never come near 2^31.
-// Selected and compiled only on M-profile, where it measured 1.05x on the whole of
-// `track` at the reference 31x31 window, more at a shorter one; every other target
-// converts as it always has. `floorToLL` is the same conversion, so sparse stereo and
-// block matching take it too. Like BINCV_LK_WINDOW_COUNT it changes inline bodies, so it
-// must be the same in every translation unit.
-#if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+// Selected and compiled only on M- and R-profile Arm. On the Cortex-M7 it measured 1.05x
+// on the whole of `track` at the reference 31x31 window, more at a shorter one; every
+// other target converts as it always has. `floorToLL` is the same conversion, so sparse
+// stereo and block matching take it too. Like BINCV_LK_WINDOW_COUNT it changes inline
+// bodies, so it must be the same in every translation unit.
+#if defined(BINCV_ARM_M_OR_R_PROFILE)
 #define BINCV_LK_NARROW_CONVERT_DEFAULT 1
 #else
 #define BINCV_LK_NARROW_CONVERT_DEFAULT 0
@@ -952,7 +945,7 @@ inline long long signedMaskedSum(WordType mag, WordType sign, WordType m) {
 template <size_t N, typename WordType, bool UseNeon = true>
 inline long long slicedSignedSum(const WordType* maskedMag, WordType sign,
                                  const WordType* val) {
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     if constexpr (UseNeon) {
     // ===================================================================
     // NEON: THE PLANE-PAIR POPCOUNTS BATCHED INTO LANES.
@@ -1024,10 +1017,7 @@ struct TapCache;
 /// a tuning knob.** On by default where they are compiled; the tests and the board flip
 /// it to hold the two to identical output and to time both. A plain `bool`, so not
 /// thread-safe to flip while tracking.
-inline bool& lkNarrowConvertEnabled() {
-    static bool on = BINCV_LK_NARROW_CONVERT_DEFAULT != 0;
-    return on;
-}
+BINCV_ARM_SWITCH(lkNarrowConvertEnabled, BINCV_LK_NARROW_CONVERT_DEFAULT != 0)
 #endif
 
 /// @brief `double(v)`, through a 32-bit conversion where `v` fits one and the narrowed
@@ -1294,10 +1284,7 @@ inline bool stageWindow(const LKLevel<WordType>&, const RegionWords<WordType>&,
 /// popcounts; this is what lets a test run both on the same window and compare, as
 /// `lkBatchEnabled` does for the AVX2 batch. A plain `bool`, so not thread-safe to
 /// flip while tracking -- tests flip it between calls.
-inline bool& lkCovarianceNeonEnabled() {
-    static bool on = true;
-    return on;
-}
+BINCV_ARM_SWITCH(lkCovarianceNeonEnabled, true)
 
 #if BINCV_LK_WINDOW_COUNT
 /// @brief Select the window-count arms -- the residual's and the staged covariance's.
@@ -1306,10 +1293,7 @@ inline bool& lkCovarianceNeonEnabled() {
 /// population count is software (BINCV_LK_WINDOW_COUNT_DEFAULT). The tests flip it to
 /// hold the two arms to identical output on any machine. A plain `bool`, so not
 /// thread-safe to flip while tracking -- tests flip it between calls.
-inline bool& lkWindowCountEnabled() {
-    static bool on = BINCV_LK_WINDOW_COUNT_DEFAULT != 0;
-    return on;
-}
+BINCV_ARM_SWITCH(lkWindowCountEnabled, BINCV_LK_WINDOW_COUNT_DEFAULT != 0)
 #endif
 
 /// @brief Whether the window-count arms run: a constant `false` where they are not
@@ -1511,7 +1495,7 @@ BINCV_LK_OUT_OF_LINE inline GradientCovariance stagedCovarianceWindowCount(
 template <size_t N, typename WordType>
 inline GradientCovariance stagedCovariance(const StagedWindow<N, WordType>& s, size_t rows) {
     BitSlicedPairCounts<N> total;
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     if constexpr ((N == 1 || N == 2) && sizeof(WordType) == 4) {
         if (lkCovarianceNeonEnabled()) {
             // The lane kernel, on the staged buffer: the counts stay in lanes to the end
@@ -1746,7 +1730,7 @@ private:
     long long srcX_, tapY_;
 };
 
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
 /// @brief `tv[I] - 2*ov[I]`, widened, with the lane index a TEMPLATE parameter.
 /// **INTERNAL.**
 /// @note **The index cannot be a function argument.** `vgetq_lane_u32` takes an
@@ -2495,7 +2479,7 @@ BINCV_LK_ALWAYS_INLINE void residualSums(const LKLevelN<N, WordType>& lv,
             }
         }
 #endif
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
         // N == 1 is level 0 of every ladder and got NOTHING from the plane-pair
         // batching, because at N == 1 there is one pair. Batching across the four
         // TAPS is what applies here.
@@ -3462,10 +3446,7 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
 ///
 /// A shipped build never touches it. It is a plain `bool` and therefore **not
 /// thread-safe to flip while tracking** — tests flip it between calls.
-inline bool& lkBatchEnabled() {
-    static bool on = true;
-    return on;
-}
+BINCV_ARM_SWITCH(lkBatchEnabled, true)
 
 /// @brief Is this level type the N-bit one, with plane ARRAYS? **INTERNAL.**
 /// @note `LKLevel<W>` and `LKLevelN<1, W>` both report `Bits == 1` and are not
@@ -3505,7 +3486,7 @@ template <typename T>
 inline constexpr bool kBatchableLevel = IsLevelN<T>::value && (T::Bits == 1 || T::Bits == 2) &&
                                         sizeof(typename T::Word) == 4;
 
-#if defined(BINCV_X86_LK_BATCH)
+#if defined(BINCV_HAVE_AVX2)
 
 /// @brief One lane's tracking state. **INTERNAL**.
 /// @note Everything here is per-KEYPOINT and scalar, and it stays scalar on purpose.
@@ -3944,7 +3925,7 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
     }
 }
 
-#endif  // BINCV_X86_LK_BATCH
+#endif  // BINCV_HAVE_AVX2
 
 /// @brief Track every point through ONE pyramid level. **INTERNAL, and the whole
 /// of the tracker's per-level logic.**
@@ -4008,7 +3989,7 @@ inline void trackOneLevel(const LevelT& lv, size_t li, const LKContext& c) {
     //
     // Serial unless a caller installs a backend (core/parallel.hpp). On a core-only
     // build this is exactly the loop it replaces.
-#if defined(BINCV_X86_LK_BATCH)
+#if defined(BINCV_HAVE_AVX2)
     // EIGHT KEYPOINTS PER AVX2 REGISTER, WITH LANE REFILL.
     // Selected at run time, so nothing about the library's baseline ISA changes and a
     // machine without AVX2 takes the loop below. The split is by RANGE rather than by
@@ -4294,10 +4275,10 @@ inline const char* lkPathName() {
         return "scalar (this level type has no vector kernel -- N > 2, LKLevel, or a "
                "word that is not uint32_t)";
     } else {
-#if defined(BINCV_X86_LK_BATCH)
+#if defined(BINCV_HAVE_AVX2)
         return impl::hasLkBatch() ? "AVX2, eight keypoints per batch"
                                   : "scalar (this CPU reports no AVX2)";
-#elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#elif defined(BINCV_HAVE_NEON)
         return "NEON";
 #else
         return "scalar (no SIMD backend for this target)";

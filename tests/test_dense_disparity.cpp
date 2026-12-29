@@ -264,7 +264,6 @@ BINCV_TEST(DenseDisparity, TheBinaryNativePathIsExactOnItsOwnRepresentation) {
             if (slide[i] != recomp[i]) ++differ;
         BINCV_CHECK_EQ(differ, size_t{0});
 
-#if defined(BINCV_DENSE_SIMD)
         // The vector arm against the portable arm in ONE binary, via the
         // runtime switch -- the same contract the packer's arm carries.
         if (sizeof(W) == 8 && impl::hasDenseSimd()) {
@@ -280,7 +279,6 @@ BINCV_TEST(DenseDisparity, TheBinaryNativePathIsExactOnItsOwnRepresentation) {
                 if (slide[i] != scalarMap[i]) ++armDiffer;
             BINCV_CHECK_EQ(armDiffer, size_t{0});
         }
-#endif
     };
     runOne(uint8_t{});
     runOne(uint16_t{});
@@ -339,14 +337,12 @@ BINCV_TEST(DenseDisparity, AFullyMismatchedPixelTakesTheSmallestDisparityAtEvery
         for (const bool recompute : {false, true}) {
             runSaturatedMismatch<uint32_t>(wh[0], wh[1], recompute);
             runSaturatedMismatch<uint64_t>(wh[0], wh[1], recompute);
-#if defined(BINCV_DENSE_SIMD)
             // The vector arm keeps the same running best; hold the portable arm too.
             if (impl::hasDenseSimd()) {
                 impl::denseSimdEnabled() = false;
                 runSaturatedMismatch<uint64_t>(wh[0], wh[1], recompute, ", portable arm");
                 impl::denseSimdEnabled() = true;
             }
-#endif
         }
     }
 }

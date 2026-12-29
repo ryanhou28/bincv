@@ -418,7 +418,7 @@ BINCV_TEST(Essential, SquaredTestDecidesAsTheResidual) {
     // threshold placed ON each residual and one float either side -- every one of those
     // inside the band where the squares must not decide -- and at fixed thresholds,
     // including ones whose square is not a normal double. The squared test compiles
-    // only on M-profile; this suite compiles it everywhere.
+    // only on the M and R profiles; this suite compiles it everywhere.
     // The single-precision Scorer is held to the same answers alongside, at the same
     // thresholds and also on coordinates three hundred times larger, where its error
     // bound is three hundred times wider -- and at thresholds either side of the range

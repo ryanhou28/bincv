@@ -105,16 +105,17 @@
 #include <new>  // std::nothrow -- the owning overloads at the bottom, and nothing else
 
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 #include "../core/types.hpp"
 
 // Scoring decided on squares: a model that can say "inlier or not" without its
 // residual's square root and divide supplies `isInlier`, and the driver asks it instead
-// of comparing `residual`. Selected, and COMPILED, only on M-profile, where a double
-// square root and divide are two of the slowest instructions the core has -- or
+// of comparing `residual`. Selected, and COMPILED, only on M- and R-profile Arm, where a
+// double square root and divide are two of the slowest instructions the core has -- or
 // software, on one without a double-precision unit -- so every other target compiles
-// the scoring loop it always has. It changes inline bodies, so like BINCV_LK_WINDOW_COUNT it must
-// be the same in every translation unit of a program.
-#if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+// the scoring loop it always has. It changes inline bodies, so like
+// BINCV_LK_WINDOW_COUNT it must be the same in every translation unit of a program.
+#if defined(BINCV_ARM_M_OR_R_PROFILE)
 #define BINCV_RANSAC_SQUARED_TEST_DEFAULT 1
 #else
 #define BINCV_RANSAC_SQUARED_TEST_DEFAULT 0
@@ -137,20 +138,15 @@ inline namespace BINCV_ABI_NAMESPACE {
 namespace impl {
 
 /// @brief Whether the driver asks a model's `isInlier`. **INTERNAL.** Exists where the
-/// test is compiled (BINCV_RANSAC_SQUARED_TEST); on by default on M-profile. The tests
-/// and the board flip it to hold the two scorings to each other and to time them.
-inline bool& ransacSquaredTestEnabled() {
-    static bool on = BINCV_RANSAC_SQUARED_TEST_DEFAULT != 0;
-    return on;
-}
+/// test is compiled (BINCV_RANSAC_SQUARED_TEST); on by default on M- and R-profile Arm.
+/// The tests and the board flip it to hold the two scorings to each other and to time
+/// them.
+BINCV_ARM_SWITCH(ransacSquaredTestEnabled, BINCV_RANSAC_SQUARED_TEST_DEFAULT != 0)
 
 /// @brief Whether the driver scores a hypothesis through the model's single-precision
 /// `Scorer`, where it has one. **INTERNAL.** On wherever the squared test is; the tests
 /// and the board flip it, as they flip that one.
-inline bool& ransacFloatScorerEnabled() {
-    static bool on = BINCV_RANSAC_SQUARED_TEST_DEFAULT != 0;
-    return on;
-}
+BINCV_ARM_SWITCH(ransacFloatScorerEnabled, BINCV_RANSAC_SQUARED_TEST_DEFAULT != 0)
 
 /// @brief Whether `Model` supplies `isInlier(model, from, to, threshold)`. **INTERNAL.**
 template <typename Model, typename = void>

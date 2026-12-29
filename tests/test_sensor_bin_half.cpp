@@ -56,29 +56,10 @@ std::vector<uint8_t> naive(const std::vector<uint8_t>& in, size_t w, size_t h, s
     return out;
 }
 
-/// 0 scalar, 1 the host's vector arm, 2 the DSP arm; false when the build has none.
-bool setArm(int arm) {
-#if defined(BINCV_SENSORBIN_AVX2) || defined(BINCV_SENSORBIN_NEON)
-    impl::sensorBinSimdEnabled() = arm == 1;
-#else
-    if (arm == 1) return false;
-#endif
-#if defined(BINCV_SENSORBIN_DSP)
-    impl::sensorBinDspEnabled() = arm == 2;
-#else
-    if (arm == 2) return false;
-#endif
-    return true;
-}
-
-void restoreArms() {
-#if defined(BINCV_SENSORBIN_AVX2) || defined(BINCV_SENSORBIN_NEON)
-    impl::sensorBinSimdEnabled() = true;
-#endif
-#if defined(BINCV_SENSORBIN_DSP)
-    impl::sensorBinDspEnabled() = true;
-#endif
-}
+/// 0 scalar, 1 the build's vector arm (AVX2, NEON or DSP).
+constexpr int kArms = 2;
+void setArm(int arm) { impl::sensorBinSimdEnabled() = arm == 1; }
+void restoreArms() { impl::sensorBinSimdEnabled() = true; }
 
 const uint8_t kLimits[] = {0, 1, kMt9v034BinLimit, 128, 255};
 
@@ -86,8 +67,8 @@ const uint8_t kLimits[] = {0, 1, kMt9v034BinLimit, 128, 255};
 
 BINCV_TEST(SensorBinHalf, EveryWidthEveryArm) {
     size_t cases = 0, arms = 0;
-    for (int arm = 0; arm < 3; ++arm) {
-        if (!setArm(arm)) continue;
+    for (int arm = 0; arm < kArms; ++arm) {
+        setArm(arm);
         ++arms;
         std::vector<size_t> widths;
         for (size_t ow = 1; ow <= 41; ++ow) widths.push_back(ow);
@@ -124,8 +105,8 @@ BINCV_TEST(SensorBinHalf, EveryPairOfValues) {
     // Block i's first column holds the pair (p, q) = (i >> 8, i & 255), its second
     // column another pair, scattered, so every (p, q) is met in each column. 256 x 256
     // pairs, 64 blocks to a row.
-    for (int arm = 0; arm < 3; ++arm) {
-        if (!setArm(arm)) continue;
+    for (int arm = 0; arm < kArms; ++arm) {
+        setArm(arm);
         for (uint8_t limit : kLimits) {
             size_t bad = 0;
             const size_t w = 128, h = 2048;  // 64 x 1024 blocks, one (p, q) each

@@ -2648,7 +2648,7 @@ BINCV_TEST(Corner, SuppressionArmsAgree) {
     BINCV_CHECK_EQ(differ, size_t{0});
     std::printf(" suppression arms: %zu corners, %zu ranked, %zu differ (vector arm %s)\n",
                 rv.count, rv.candidatesRanked, differ,
-                bincv::impl::hasCornerSimd() ? "present" : "absent on this build");
+                bincv::impl::simdReady(true) ? "present" : "absent on this build");
 }
 
 // The rank's two arms, in ONE binary, on the same pool. The counting arm is not

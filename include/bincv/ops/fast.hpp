@@ -29,29 +29,14 @@
 /// **Both order corners sensibly and they do not agree**, so non-maximum suppression
 /// over them can keep different points. Tier 2 says exactly that: same role, same call
 /// shape, different numerics.
-// BEFORE THE GATE, NOT AFTER. This header defines BINCV_HAVE_NEON from the
-// compiler's own macros on aarch64, so an include-only integration still gets the
-// NEON kernels. Relying on transitive inclusion would not do -- this file evaluates
-// its gate before its first core include.
-#include "../core/simd.hpp"
-
 
 #include <cstddef>
 #include <cstdint>
 
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 #include "../core/view.hpp"
 #include "../impl/kernel_util.hpp"
-
-// !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
-// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-#define BINCV_FAST_RUNTIME_AVX2 1
-#include <immintrin.h>
-#elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#define BINCV_FAST_NEON 1
-#include <arm_neon.h>
-#endif
 
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
@@ -77,18 +62,11 @@ inline constexpr int kFastRingY[16] = {-3, -3, -2, -1, 0, 1, 2, 3, 3, 3, 2, 1, 0
 
 namespace impl {
 
-/// @brief Force the portable arm, for the benchmark and the tests: the rule is
-/// that a vector arm is switchable off and the benchmark shows it is on. Gates
-/// BOTH FAST paths (byte and bitplane), and on aarch64, where NEON is baseline, it
-/// is the only thing to dispatch on. Defined on every target, so a test that flips
-/// it compiles everywhere; where there is no vector arm it changes nothing.
+/// @brief The vector arms of both FAST paths, byte and bit-plane, on or off.
 /// **INTERNAL.**
-inline bool& fastSimdEnabled() {
-    static bool on = true;
-    return on;
-}
+BINCV_ARM_SWITCH(fastSimdEnabled, true)
 
-#if defined(BINCV_FAST_RUNTIME_AVX2)
+#if defined(BINCV_HAVE_AVX2)
 /// @brief Which of 32 consecutive pixels are FAST corners, as 32 bits. **INTERNAL.**
 /// `brighter` gets the corners whose qualifying run is the brighter one, which is the
 /// side the score is summed on.
@@ -192,15 +170,9 @@ __attribute__((target("avx2"))) inline uint32_t fastMask32(const uint8_t* p, lon
     return static_cast<uint32_t>(_mm256_movemask_epi8(_mm256_or_si256(foundH, foundL)));
 }
 
-/// @brief Does the byte overload take its vector arm? AVX2 present (asked once) and
-/// the switch on. **INTERNAL.**
-inline bool fastByteVectorReady() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes && fastSimdEnabled();
-}
 /// @brief Pixels per vector iteration. AVX2 is 32 bytes wide.
 constexpr size_t kFastLanes = 32;
-#elif defined(BINCV_FAST_NEON)
+#elif defined(BINCV_HAVE_NEON)
 /// @brief Which of 16 consecutive pixels are FAST corners, as 16 bits, and in
 /// `brighter` which of them qualify on the brighter side. **INTERNAL.**
 ///
@@ -294,9 +266,6 @@ inline uint32_t fastMask32(const uint8_t* p, long long stride, const long long* 
     return static_cast<uint32_t>(vget_lane_u16(lanes, 0));
 }
 
-/// @brief Does the byte overload take its vector arm? NEON is baseline, so only the
-/// switch decides. **INTERNAL.**
-inline bool fastByteVectorReady() { return fastSimdEnabled(); }
 /// @brief Pixels per vector iteration. NEON is 16 bytes wide.
 constexpr size_t kFastLanes = 16;
 #endif
@@ -353,12 +322,12 @@ inline size_t detectFast(const SrcT* img, size_t width, size_t height, size_t st
     for (size_t y = 3; y + 3 < height; ++y) {
         const SrcT* row = img + y * stride;
         size_t x = 3;
-#if defined(BINCV_FAST_RUNTIME_AVX2) || defined(BINCV_FAST_NEON)
+#if defined(BINCV_HAVE_AVX2) || defined(BINCV_HAVE_NEON)
         // The vector path answers "is this a corner" for 32 pixels at a time; the
         // SCORE is still scalar, and that is the right split -- about 1% of pixels are
         // corners on a real frame, so scoring is rare and rejection is everything.
         if constexpr (sizeof(SrcT) == 1) {
-            if (impl::fastByteVectorReady() && threshold > 0 && threshold < 256) {
+            if (impl::simdReady(impl::fastSimdEnabled()) && threshold > 0 && threshold < 256) {
                 for (; x + impl::kFastLanes + 3 <= width; x += impl::kFastLanes) {
                     uint32_t brighter = 0;
                     uint32_t m = impl::fastMask32(
@@ -576,7 +545,7 @@ BINCV_HOST_DEVICE inline int fastLongestRun(unsigned ring, int arcLength) {
     return len;
 }
 
-#if defined(BINCV_FAST_RUNTIME_AVX2)
+#if defined(BINCV_HAVE_AVX2)
 
 #define BINCV_FASTBIT_FN __attribute__((target("avx2"), always_inline)) inline
 
@@ -757,15 +726,9 @@ __attribute__((target("avx2"))) inline bool fastBitChunk256(const uint8_t* const
     return true;
 }
 
-/// @brief Is AVX2 present? Asked once. (`fastByteVectorReady` above serves the byte path.)
-inline bool hasFastBitAvx2() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes && fastSimdEnabled();
-}
+#endif  // BINCV_HAVE_AVX2
 
-#endif  // BINCV_FAST_RUNTIME_AVX2
-
-#if defined(BINCV_FAST_NEON)
+#if defined(BINCV_HAVE_NEON)
 
 #define BINCV_FASTBIT_NEON __attribute__((always_inline)) inline
 
@@ -870,7 +833,7 @@ inline void fastBitMask128(const uint8_t* const* ringRow, const uint8_t* centerR
     vst1q_u8(out, fastArcAnyNeon(v, arcLength));
 }
 
-#endif  // BINCV_FAST_NEON
+#endif  // BINCV_HAVE_NEON
 
 /// @brief Corners in a chunk above which scoring switches to the ARC-LENGTH MASKS.
 /// **INTERNAL**.
@@ -998,16 +961,14 @@ inline size_t detectFast(const BinMatConstView<WordType>& img, FastCorner* out,
         }
     };
 
-#if defined(BINCV_FAST_RUNTIME_AVX2) || defined(BINCV_FAST_NEON)
+#if defined(BINCV_HAVE_AVX2) || defined(BINCV_HAVE_NEON)
     // THE GATE IS READ ONCE PER CALL, NOT PER ROW. It is a runtime switch (so the
     // benchmark can time both arms), and a runtime read inside the row loop keeps the
     // scalar body live in every row: read per row it cost 12.8% of the whole call on
     // x86-64. Neither the switch nor the threshold can change during a call.
-#if defined(BINCV_FAST_RUNTIME_AVX2)
-    const bool vectorReady = impl::hasFastBitAvx2();
+    const bool vectorReady = impl::simdReady(impl::fastSimdEnabled());
+#if defined(BINCV_HAVE_AVX2)
     const int scoreMaskThreshold = impl::fastScoreMaskThreshold();
-#else
-    const bool vectorReady = impl::fastSimdEnabled();
 #endif
 #else
     (void)emitScored;   // only the vector arms read the nested masks
@@ -1020,7 +981,7 @@ inline size_t detectFast(const BinMatConstView<WordType>& img, FastCorner* out,
             ringRow[d + 3] = img.row(static_cast<size_t>(static_cast<long long>(y) + d));
         }
         size_t w = 0;
-#if defined(BINCV_FAST_RUNTIME_AVX2) || defined(BINCV_FAST_NEON)
+#if defined(BINCV_HAVE_AVX2) || defined(BINCV_HAVE_NEON)
         // WHY THE FIRST AND LAST ROWS OF THE SWEEP DECLINE THE VECTOR PATH: a bit-plane
         // row's stride carries NO padding (752 px is exactly 96 bytes), and the ring
         // read touches one byte either side of its window. On `y == 3` the top ring row
@@ -1032,7 +993,7 @@ inline size_t detectFast(const BinMatConstView<WordType>& img, FastCorner* out,
         // number IS the result -- a `uint32_t` holds 32 pixels, which is exactly what a
         // vector register of BYTES holds, so the bit packing buys nothing until the
         // boolean algebra moves into a vector register.
-#if defined(BINCV_FAST_RUNTIME_AVX2)
+#if defined(BINCV_HAVE_AVX2)
         constexpr size_t kChunkBytes = 32;
 #else
         constexpr size_t kChunkBytes = 16;
@@ -1050,7 +1011,7 @@ inline size_t detectFast(const BinMatConstView<WordType>& img, FastCorner* out,
             alignas(32) uint8_t maskBuf[8 * kChunkBytes];
             alignas(32) uint8_t diffBuf[16 * kChunkBytes];
             for (; w + kChunkWords <= words; w += kChunkWords) {
-#if defined(BINCV_FAST_RUNTIME_AVX2)
+#if defined(BINCV_HAVE_AVX2)
                 const bool scored = impl::fastBitChunk256(
                     ringBytes, centerBytes, w * sizeof(WordType), arcLength,
                     scoreMaskThreshold,

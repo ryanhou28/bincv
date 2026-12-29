@@ -81,52 +81,19 @@
 // binMat.hpp carries core/view.hpp and core/error.hpp and pulls in the word helpers
 // (impl::wordIndex, impl::bitMask) at its end; impl/binMat_impl.hpp is not a header a
 // consumer includes on its own.
-// BEFORE THE GATE, NOT AFTER. This header defines BINCV_HAVE_NEON from the
-// compiler's own macros on aarch64, so an include-only integration still gets the
-// NEON kernels. Relying on transitive inclusion would not do -- this file evaluates
-// its gate before its first core include.
-#include "../core/simd.hpp"
-
 #include "../binMat.hpp"
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 #include "../core/types.hpp"
 #include "../core/view.hpp"
-
-// !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
-// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-#define BINCV_OCCUPANCY_AVX2 1
-#include <immintrin.h>
-#elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#define BINCV_OCCUPANCY_NEON 1
-#include <arm_neon.h>
-#endif
 
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
 
 namespace impl {
 
-/// @brief Force the portable distance loop, for the benchmark and the tests. **INTERNAL.**
-/// @note Not a tuning knob. It is how the vector arm is held to giving the SAME answer
-/// as the scalar one, and how a benchmark can show the vector arm is actually
-/// running: a vector block that a mis-attached `#define` compiles out still
-/// measures, as if it were there.
-inline bool& spacingSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-#if defined(BINCV_OCCUPANCY_AVX2)
-inline bool hasSpacingSimd() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes && spacingSimdEnabled();
-}
-#elif defined(BINCV_OCCUPANCY_NEON)
-inline bool hasSpacingSimd() { return spacingSimdEnabled(); }
-#else
-inline bool hasSpacingSimd() { return false; }
-#endif
+/// @brief The distance loop's vector arm on or off. **INTERNAL.**
+BINCV_ARM_SWITCH(spacingSimdEnabled, true)
 
 /// @brief Is any of `pts[0, count)` strictly within `sqrt(r2)` of `(cx, cy)`?
 /// **INTERNAL** -- the scalar reference arm.
@@ -142,7 +109,7 @@ inline bool anyWithinScalar(const Point2f* pts, size_t count, float cx, float cy
     return false;
 }
 
-#if defined(BINCV_OCCUPANCY_AVX2)
+#if defined(BINCV_HAVE_AVX2)
 // GCC 15 (-O2 and up) reports the second load below as "partly outside array bounds"
 // when it inlines this into a caller whose `pts` it can see is shorter than eight
 // points -- tests/test_occupancy.cpp hands spaceCandidates five. The load runs only
@@ -186,7 +153,7 @@ inline bool anyWithinAvx2(const Point2f* pts, size_t count, float cx, float cy, 
 #endif
 #endif
 
-#if defined(BINCV_OCCUPANCY_NEON)
+#if defined(BINCV_HAVE_NEON)
 /// @brief Four live points per register. **INTERNAL.**
 /// @note `vld2q_f32` deinterleaves in the load, so NEON needs no shuffle at all --
 /// the one place in this library where the aarch64 spelling is the shorter one.
@@ -209,10 +176,10 @@ inline bool anyWithinNeon(const Point2f* pts, size_t count, float cx, float cy, 
 
 /// @brief Dispatch. **INTERNAL.**
 inline bool anyWithin(const Point2f* pts, size_t count, float cx, float cy, float r2) {
-#if defined(BINCV_OCCUPANCY_AVX2)
-    if (hasSpacingSimd()) return anyWithinAvx2(pts, count, cx, cy, r2);
-#elif defined(BINCV_OCCUPANCY_NEON)
-    if (hasSpacingSimd()) return anyWithinNeon(pts, count, cx, cy, r2);
+#if defined(BINCV_HAVE_AVX2)
+    if (simdReady(spacingSimdEnabled())) return anyWithinAvx2(pts, count, cx, cy, r2);
+#elif defined(BINCV_HAVE_NEON)
+    if (simdReady(spacingSimdEnabled())) return anyWithinNeon(pts, count, cx, cy, r2);
 #endif
     return anyWithinScalar(pts, count, cx, cy, r2);
 }

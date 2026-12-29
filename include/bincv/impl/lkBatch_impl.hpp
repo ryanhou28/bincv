@@ -3,18 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
-// The keypoint batch is selected at RUN TIME, so the library's baseline
-// ISA is unchanged and no `-mavx2` build is required of a consumer. Guarded on the
-// compiler supporting both the target attribute and the cpu probe, exactly as
-// impl/binMat_impl.hpp's row packer is.
-// !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
-// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-#define BINCV_X86_LK_BATCH 1
-#include <immintrin.h>
-#endif
-
 #include "../core/error.hpp"   // BINCV_ABI_NAMESPACE
+#include "../core/simd.hpp"
 #include "../ops/reduce.hpp"       // popcountWord, for the scalar oracle only
 
 /// @file
@@ -59,7 +49,7 @@ constexpr size_t kLkBatchLanes = 8;
 /// chosen for the common case rather than the widest one.
 constexpr size_t kLkBatchMaxRows = 32;
 
-#if defined(BINCV_X86_LK_BATCH)
+#if defined(BINCV_HAVE_AVX2)
 
 #define BINCV_LKB_FN __attribute__((target("avx2"), always_inline)) inline
 
@@ -221,17 +211,14 @@ __attribute__((target("avx2"))) inline void lkBatchResidual(
 }
 
 /// @brief Is the batch usable on this machine? Asked once, not once per batch.
-inline bool hasLkBatch() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes;
-}
+inline bool hasLkBatch() { return cpuHasAvx2(); }
 
 #else
 
 /// No AVX2 target: the batch does not exist and the tracker stays on its own path.
 inline bool hasLkBatch() { return false; }
 
-#endif  // BINCV_X86_LK_BATCH
+#endif  // BINCV_HAVE_AVX2
 
 /// @brief The scalar oracle the AVX2 kernel is held to. **INTERNAL, TEST-FACING.**
 ///

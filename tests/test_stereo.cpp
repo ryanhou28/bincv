@@ -443,7 +443,7 @@ BINCV_TEST(Stereo, IntegerRowGateIsBitExact) {
     // either side of them, and values across the whole range -- is inside the keys
     // exactly when the published comparison passes it. Then whole calls, every field of
     // every match, gate off against gate on, with NaN, infinite, signed-zero and huge
-    // coordinates in the mix. Compiled only on M-profile; this suite compiles it
+    // coordinates in the mix. Compiled only on the M and R profiles; this suite compiles it
     // everywhere.
     BINCV_CHECK(impl::stereoIntegerRowGateEnabled() ==
                 (BINCV_STEREO_INTEGER_ROW_GATE_DEFAULT != 0));

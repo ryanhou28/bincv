@@ -32,13 +32,7 @@ constexpr size_t kW = 752, kH = 480, kW2 = kW / 2, kH2 = kH / 2;
 constexpr int kRepeats = 9;
 constexpr double kMinMs = 30.0;
 
-#if defined(BINCV_SENSORBIN_AVX2) || defined(BINCV_SENSORBIN_NEON)
-constexpr bool kVector = true;
 void setVector(bool on) { bincv::impl::sensorBinSimdEnabled() = on; }
-#else
-constexpr bool kVector = false;
-void setVector(bool) {}
-#endif
 
 void print(const std::vector<measure::Bench>& bs, const std::vector<measure::Timing>& t) {
     for (size_t i = 0; i < bs.size(); ++i)
@@ -75,8 +69,8 @@ int main() {
              }}};
         const auto t = measure::measureInterleaved(bs, kRepeats, kMinMs);
         print(bs, t);
-        std::printf("   vector arm compiled: %s\n", kVector ? "yes" : "NO (its row times the "
-                                                                       "scalar body)");
+        std::printf("   vector arm runs here: %s\n",
+                    bincv::impl::simdReady(true) ? "yes" : "NO (its row times the scalar body)");
         std::printf("   vector / scalar          %.2fx (below 1 by more than the spread: vector "
                     "faster)\n",
                     t[1].medianNs / t[0].medianNs);

@@ -610,7 +610,7 @@ int main(int argc, char** argv) {
                     " *** so this ratio mixes a parallelism difference into what reads as\n"
                     " *** an implementation difference.\n");
     }
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     std::printf(" binCV has its NEON path here, so this is SIMD against\n"
                 " SIMD on the deployment target -- the comparison criterion 4 is about.\n");
 #else

@@ -53,6 +53,7 @@
 #include <cstdint>
 
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 #include "../core/types.hpp"
 #include "../core/view.hpp"
 #include "../impl/kernel_util.hpp"
@@ -76,9 +77,10 @@
 #include <type_traits>
 #endif
 // The descriptor stage's row test on the coordinates' bit patterns: selected, and
-// COMPILED, only on M-profile, where a float comparison reaches a branch only through
-// the FPU's flags (`vmrs`), and the two-sided test's branch goes either way at random.
-#if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+// COMPILED, only on M- and R-profile Arm, where a float comparison reaches a branch only
+// through the FPU's flags (`vmrs`), and the two-sided test's branch goes either way at
+// random.
+#if defined(BINCV_ARM_M_OR_R_PROFILE)
 #define BINCV_STEREO_INTEGER_ROW_GATE_DEFAULT 1
 #else
 #define BINCV_STEREO_INTEGER_ROW_GATE_DEFAULT 0
@@ -148,12 +150,9 @@ namespace impl {
 
 /// @brief Whether `stereoDescriptorMatch` tests rows on bit patterns. **INTERNAL.**
 /// Exists where it is compiled (BINCV_STEREO_INTEGER_ROW_GATE); on by default on
-/// M-profile. The tests and the board flip it to hold the two to each other and to
-/// time them.
-inline bool& stereoIntegerRowGateEnabled() {
-    static bool on = BINCV_STEREO_INTEGER_ROW_GATE_DEFAULT != 0;
-    return on;
-}
+/// M- and R-profile Arm. The tests and the board flip it to hold the two to each other
+/// and to time them.
+BINCV_ARM_SWITCH(stereoIntegerRowGateEnabled, BINCV_STEREO_INTEGER_ROW_GATE_DEFAULT != 0)
 
 /// @brief A float's bits as an integer that orders as the float does. **INTERNAL.**
 /// A negative float's magnitude bits are flipped, so its key falls as it grows. `-0`
@@ -397,10 +396,7 @@ inline double stereoScanAndFit(long long lo, long long hi, long long minD, long 
 /// the arm is compiled (BINCV_STEREO_WINDOW_COUNT); on by default where a population
 /// count is software. The tests and the board flip it to hold the two arms to each
 /// other and to time them.
-inline bool& stereoWindowCountEnabled() {
-    static bool on = BINCV_STEREO_WINDOW_COUNT_DEFAULT != 0;
-    return on;
-}
+BINCV_ARM_SWITCH(stereoWindowCountEnabled, BINCV_STEREO_WINDOW_COUNT_DEFAULT != 0)
 
 /// Rows the staged arm holds; a taller window takes the per-row path. A byte lane
 /// counts 8 a row, so 31 rows are what it carries without a fold.

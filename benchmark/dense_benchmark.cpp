@@ -124,9 +124,8 @@ int main() {
                     sw.size() * sizeof(uint64_t) + sr.size() * sizeof(uint16_t),
                     tb[0].spreadPct());
         // Which arm that number timed -- the rule is that a vector arm must be
-        // switchable off (BINCV_NO_NEON) and the benchmark must show it is on.
+        // switchable off and the benchmark must show it is on.
         std::printf(" (%s)\n", bincv::simdStatusString());
-#if defined(BINCV_DENSE_SIMD)
         // The portable arm from the same binary, through the runtime switch.
         // If the ratio reads ~1.00x, the vector arm is not running where the
         // line above says it is.
@@ -146,7 +145,6 @@ int main() {
                         bs[0].name.c_str(), ts[0].medianNs / 1e6, ts[0].spreadPct(),
                         ts[0].medianNs / tb[0].medianNs);
         }
-#endif
         std::printf(" (the caller already holds the bits; the wide arms above pay census\n"
                     "  for the privilege of not having them)\n");
     }
