@@ -240,7 +240,8 @@ aarch64, were taken before a bit-identical change to the code beneath them: each
 compiles to the same instructions today, so those figures stand. The code under the others has
 changed since — feature tracking, `goodFeaturesToTrack` on x86-64, spacing, 64-bit narrowing,
 and word width on aarch64 — and their times have not been measured again.
-[expected-stale.txt](logs/expected-stale.txt) has the detail.
+[same-code.txt](logs/same-code.txt) records the comparisons, and
+[expected-stale.txt](logs/expected-stale.txt) the changes.
 
 ## Changes to published figures
 

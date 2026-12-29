@@ -261,7 +261,8 @@ changed since:
   the ones before them were not measured there.
 - The crossover and `goodFeaturesToTrack`, x86-64: not measured since.
 
-[expected-stale.txt](logs/expected-stale.txt) has the detail.
+[same-code.txt](logs/same-code.txt) records the comparisons, and
+[expected-stale.txt](logs/expected-stale.txt) the changes.
 
 ## Changes to published figures
 

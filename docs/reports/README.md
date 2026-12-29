@@ -26,7 +26,9 @@ header, a content hash of every first-party file it measured — so the stalenes
 check it on any clone without the commit it also names ([logs/README.md](logs/README.md)).
 Logs listed in [logs/expected-stale.txt](logs/expected-stale.txt) were taken before a
 change to the code beneath them; that file records which files moved and what is known of the
-effect, and each report says which of its figures still stand.
+effect, and each report says which of its figures still stand. Those in
+[logs/same-code.txt](logs/same-code.txt) have moved files too, but their benchmarks still
+compile to the code they measured.
 
 ## At a glance
 

@@ -1,0 +1,69 @@
+# Logs kept as a record: an earlier reading that a sweep replaced, or the evidence a
+# decision was made on. None is a claim about the current code, so none needs a re-take
+# and check_figure_staleness.py never calls one stale. Each line gives the reason, after a
+# tab. Sections are those of targets/stm32h753/README.md.
+#
+# A log that a report quotes as today's figure does not belong here.
+bitwidth_crossover-aarch64.log	the single launch that bitwidth_crossover-aarch64-launches.log replaced
+bitwidth_crossover-x86_64.log	the single launch that bitwidth_crossover-x86_64-launches.log replaced
+denoise-aarch64.log	the single launch that denoise-aarch64-launches.log replaced
+denoise-x86_64.log	the single launch that denoise-x86_64-launches.log replaced
+derivative-aarch64.log	the single launch that derivative-aarch64-launches.log replaced
+derivative-x86_64.log	the single launch that derivative-x86_64-launches.log replaced
+fast_bitplane-x86_64.log	the single launch that fast_bitplane-x86_64-launches.log replaced
+feature-tracking-aarch64.log	the single launch that feature-tracking-aarch64-launches.log replaced
+feature-tracking-repeats-aarch64.log	two more single launches beside feature-tracking-aarch64.log, taken to see how far one launch moves
+feature-tracking-repeats-x86_64.log	runs 2 to 4 beside feature-tracking-x86_64.log, taken to see how far one launch moves
+feature-tracking-x86_64.log	the single launch that feature-tracking-x86_64-launches.log replaced
+features-x86_64.log	the single launch that features-x86_64-launches.log replaced
+goodfeatures-aarch64.log	an earlier sweep that goodfeatures-aarch64-launches.log replaced
+goodfeatures-x86_64.log	the first thirty launches, which goodfeatures-x86_64-launches.log replaced
+lk_batch_arm-x86_64.log	the two-run reading that the lk_batch_off and lk_batch_on sweeps replaced
+lk_headtohead-aarch64.log	the single launch that lk_headtohead-aarch64-launches.log replaced
+lk_headtohead-x86_64.log	the single launch that lk_headtohead-x86_64-launches.log replaced
+lk_memorybound-aarch64.log	the single launch that lk_memorybound-aarch64-launches.log replaced
+lk_memorybound-x86_64.log	the single launch that lk_memorybound-x86_64-launches.log replaced
+logic-aarch64.log	the single launch that logic-aarch64-launches.log replaced
+logic-x86_64.log	the single launch that logic-x86_64-launches.log replaced
+m7-areahalf-cortex-m7-launches.log	the sitting section 8's tables quote; m7-areahalf-merged is its re-take
+m7-bin3-cortex-m7-launches.log	the sitting section 14's tables quote; m7-bin3-merged is its re-take
+m7-sensor-cortex-m7-launches.log	the sitting section 4's tables quote; m7-sensor-merged is its re-take
+m7-sensor-head-cortex-m7-launches.log	section 13's exactness run; m7-sensor-merged is its re-take
+m7-sensorband-cortex-m7-launches.log	the sitting section 13's tables quote; m7-sensorband-merged is its re-take
+m7-tailsweep-cortex-m7-launches.log	the sweep the edge cut-off was first decided on (section 9)
+m7-tailsweep-cutoff-cortex-m7-launches.log	the check of the first cut-off, 98 (section 9)
+m7-tailsweep-cutoff124-cortex-m7-launches.log	the check of the cut-off at 124 (section 10)
+m7-tailsweep-cutoff98-cortex-m7-launches.log	the check of the cut-off at 98, the one in use (section 11)
+m7-tailsweep-merged-cortex-m7-launches.log	the sweep the cut-off went back to 98 on (section 11)
+m7-tailsweep-recheck1-cortex-m7-launches.log	a repeat behind moving the cut-off to 124 (section 10)
+m7-tailsweep-recheck2-cortex-m7-launches.log	a repeat behind moving the cut-off to 124 (section 10)
+m7-track-grid-topup-gs0-cortex-m7.log	the off side of the group skip's comparison, behind its default (section 3)
+m7-track-lkwc0-cortex-m7.log	the off side of the window-count arm's comparison, behind its default (section 3)
+m7-track-lkwc1-cortex-m7.log	the on side of the window-count arm's comparison, behind its default (section 3)
+m7-track-nc0-cortex-m7.log	the off side of the 32-bit conversions' comparison, behind their default (section 3)
+m7-track-nc1-cortex-m7.log	the on side of the 32-bit conversions' comparison, behind their default (section 3)
+m7-track-ondemand-fpu-dp-lkar1-resp0-cortex-m7.log	the Float form in the dp image, behind which form each FPU gets (section 9)
+m7-track-ondemand-fpu-dp-lkar2-resp0-cortex-m7.log	the Fixed form in the dp image, behind which form each FPU gets (section 9)
+m7-track-ondemand-fpu-dp-resp0-cortex-m7.log	the off side of the response table's comparison in the dp image, behind its default (section 9)
+m7-track-ondemand-fpu-dp-resp1-cortex-m7.log	the on side of the response table's comparison in the dp image, behind its default (section 9)
+m7-track-ondemand-fpu-none-lkar1-resp0-cortex-m7.log	the Float form in the none image, behind which form each FPU gets (section 9)
+m7-track-ondemand-fpu-none-lkar2-resp0-cortex-m7.log	the Fixed form in the none image, behind which form each FPU gets (section 9)
+m7-track-ondemand-fpu-sp-lkar0-resp0-cortex-m7.log	the Double form in the sp image, behind which form each FPU gets (section 9)
+m7-track-ondemand-fpu-sp-lkar1-resp0-cortex-m7.log	the Float form in the sp image, behind which form each FPU gets (section 9)
+m7-track-ondemand-fpu-sp-lkar2-resp0-cortex-m7.log	the Fixed form in the sp image, behind which form each FPU gets (section 9)
+m7-track-ondemand-fpu-sp-resp0-cortex-m7.log	the off side of the response table's comparison in the sp image, behind its default (section 9)
+m7-track-ondemand-fpu-sp-resp1-cortex-m7.log	the on side of the response table's comparison in the sp image, behind its default (section 9)
+m7-track-ondemand-nc0-cortex-m7.log	the off side of the 32-bit conversions' comparison with derivatives on demand (section 3)
+m7-track-ondemand-nc1-cortex-m7.log	the on side of the 32-bit conversions' comparison with derivatives on demand (section 3)
+m7-track-rt0-cortex-m7.log	the off side of the corner root table's comparison, behind its default (section 3)
+m7-track-rt1-cortex-m7.log	the on side of the corner root table's comparison, behind its default (section 3)
+morphology-aarch64.log	the single launch that morphology-aarch64-launches.log replaced
+morphology-x86_64.log	the single launch that morphology-x86_64-launches.log replaced
+pyramid-aarch64.log	the single launch that pyramid-aarch64-launches.log replaced
+pyrfilter-aarch64.log	the single launch that pyrfilter-aarch64-launches.log replaced
+pyrfilter-x86_64.log	the single launch that pyrfilter-x86_64-launches.log replaced
+reduce-aarch64.log	the single launch that reduce-aarch64-launches.log replaced
+reduce-x86_64.log	the single launch that reduce-x86_64-launches.log replaced
+spacing-x86_64.log	the single launch that spacing-x86_64-launches.log replaced
+wordtype_narrow-x86_64.log	the launch that wordtype_narrow-x86_64-launches.log replaced; methodology-timing.md's example of a slow one
+wordwidth-aarch64.log	the single launch that wordwidth-aarch64-launches.log replaced

@@ -42,8 +42,35 @@ Logs taken on the repository-cleanup branch (`b36dc73`, `211acaa`, `4c4b3bf`) na
 that branch; their `# sources:` lines are what the gate reads, so nothing depends on where those
 commits end up.
 
-`expected-stale.txt` lists the logs whose measured code has moved, with what is known of the
-effect on each figure.
+When those hashes no longer match, a log is in one of three files:
+
+- `expected-stale.txt`: the measured code has moved, with what is known of the effect on each
+  figure. The log needs a re-take.
+- `same-code.txt`: files changed, but the benchmark still compiles to the code the log measured.
+  `scripts/same_code.py` writes it, and the gate accepts the hashes in it beside the log's own.
+- `records.txt`: the log is kept as the record of an earlier reading or of a decision, with the
+  reason. It says nothing about today's code and needs no re-take.
+
+`same_code.py` builds a stale log's benchmark at the source it measured and in the working tree,
+with one compiler and the same options, and compares every function's instructions and constant
+tables. A difference, a failed build or a source no commit holds leaves the log stale. It does
+not compare link layout or the text of messages, and it refuses CUDA logs. The entry names the
+compiler and flags. Arguments after `--` go to cmake:
+
+```bash
+python3 scripts/same_code.py reduce-x86_64-launches.log -- -DCMAKE_CXX_COMPILER=g++-11
+# aarch64, on an x86-64 host with the cross compiler and OpenCV's headers
+python3 scripts/same_code.py reduce-aarch64-launches.log -- -DCMAKE_SYSTEM_NAME=Linux \
+    -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++-14 \
+    -DOpenCV_DIR=/usr/lib/x86_64-linux-gnu/cmake/opencv4
+# the Cortex-M7 board
+python3 scripts/same_code.py m7-reduce-cortex-m7-launches.log -- -DBINCV_BUILD_EMBEDDED=ON \
+    -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-cortex-m7.cmake -DBINCV_ARM_TOOLCHAIN_DIR="$ARM_BIN" \
+    -DBINCV_USE_OPENCV=OFF -DBINCV_BUILD_BENCHMARKS=OFF
+```
+
+`--except FUNCTION=REASON` accepts a difference in one function that no figure times, and the
+entry says so; the five board logs in the file use it for the command loop.
 
 ## The CUDA sweeps
 
