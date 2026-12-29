@@ -40,7 +40,8 @@ measurements against different OpenCV builds on different machines, and are neve
 (on `main` as `8729e05`); aarch64 is ten launches with the governor locked, re-taken at
 `4c4b3bf` after the tracker's NEON covariance arm gained its runtime off-switch, and every
 cell landed inside the previous interval. Both include the
-one-pyramid-per-frame asymmetry described [below](#one-pyramid-build-per-frame).
+one-pyramid-per-frame asymmetry described [below](#one-pyramid-build-per-frame). The code has
+changed since, and the aarch64 column will not be re-taken.
 
 ## Speed
 
@@ -205,9 +206,10 @@ single launches at `25065d7` and `83087b0`: [x86-64](logs/feature-tracking-x86_6
 [x86-64 repeats](logs/feature-tracking-repeats-x86_64.log),
 [aarch64](logs/feature-tracking-aarch64.log),
 [aarch64 repeats](logs/feature-tracking-repeats-aarch64.log).
-Logs marked stale in [expected-stale.txt](logs/expected-stale.txt) were taken before a
-bit-identical change to the code beneath them; the file records which files moved and why
-the figure stands.
+The code under every sweep here has changed since it was taken: the tracker on both machines,
+and the sensor stage and the detector too on x86-64. The last two changes to the tracker each
+moved its instruction count on x86-64 by at most 0.5%; the whole pipeline has not been measured
+since. [expected-stale.txt](logs/expected-stale.txt) has the detail.
 
 ## Changes to published figures
 

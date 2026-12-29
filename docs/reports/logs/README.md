@@ -8,7 +8,7 @@ and they are not interchangeable.
 | `<bench>-x86_64-launches.log` | **thirty separate pinned process launches** of one benchmark, with the aggregate appended as a comment block. This is what an x86-64 figure in the reports is. |
 | `<bench>-x86_64.log` | the **single launch** that figure used to be. Kept, not deleted — a number that moved should be checkable against the reading it replaced. |
 | `<bench>-aarch64-launches.log` | **ten separate pinned process launches** on the reference device, governor locked to `performance` and restored after, with the aggregate appended. This is what an aarch64 figure in the reports is. The two stereo binaries have seven. `wordwidth-aarch64-launches.log` has no aggregate because it prints byte counts, not timings. |
-| `<bench>-aarch64.log` | the **single launch** that figure used to be. Kept for the same reason as the x86 singles. |
+| `<bench>-aarch64.log` | the **single launch** that figure used to be. Kept for the same reason as the x86 singles. Three that no report quotes were removed (`fast_bitplane`, `features`, `wordtype_narrow`); they are in the tree at `32e4b8d`. |
 | `<bench>-spotcheck-aarch64-launches.log` | an **independent** device sweep of a benchmark whose figure moved, taken separately to check it. Two exist, for `feature-tracking` and `pyrfilter`. |
 | `<bench>-x86_64-launches-repeat.log` | a **second, independent** thirty-launch sweep of the same benchmark, taken on a deliberately busier machine before the figures were published. Two exist, for `logic` and `morphology`. |
 | `<bench>-cuda-launches.log` | **separate processes of one CUDA benchmark on the reference GPU**, written by `scripts/run_cuda_launches.sh`. Three are committed — `cuda_role-`, `cuda_role_lk-` and `cuda_sparse-x86_64-cuda-launches.log` — and the fourteen marked rows of [cuda.md](../cuda.md)'s speed table come from them. There is more than one because a benchmark measures what it measures: the Lucas-Kanade rows need a real frame sequence and refuse to synthesize one, and block matching is timed in the sparse family's own binary. The header contract is described below. |
@@ -42,8 +42,8 @@ Logs taken on the repository-cleanup branch (`b36dc73`, `211acaa`, `4c4b3bf`) na
 that branch; their `# sources:` lines are what the gate reads, so nothing depends on where those
 commits end up.
 
-`expected-stale.txt` lists the logs whose measured code has moved, with the argument for why
-each figure still holds.
+`expected-stale.txt` lists the logs whose measured code has moved, with what is known of the
+effect on each figure.
 
 ## The CUDA sweeps
 
@@ -139,8 +139,9 @@ when the sweeps replaced the single launches, and why.
 
 Seven are here without a `-launches` twin, deliberately:
 
-- `essential-x86_64.log`, `ransac-x86_64.log` — no report links to them and none publishes a
-  timing from them.
+- `essential-x86_64.log` — [methodology-memory.md](../methodology-memory.md) quotes its heap
+  bytes; no report publishes a timing from it.
+- `ransac-x86_64.log` — no report links to it; `benchmark/ransac_benchmark.cpp` quotes it.
 - `pyramid-x86_64.log`, `wordwidth-x86_64.log` — their published figures are computed byte
   counts, exact and architecture-independent, plus one aarch64 ratio.
 - `essential_stack-x86_64.log`, `feature-tracking-rss-x86_64.log`,

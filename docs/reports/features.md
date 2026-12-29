@@ -6,7 +6,8 @@ equivalent. One thread on both sides. Setup and denominator rule: [README.md](RE
 The results here are the least uniform in these reports: optical flow is seven to eight times
 faster, FAST on 8-bit input is at parity, and corner detection wins by far more on the
 deployment target than on the desktop. **x86-64 and aarch64 are separate columns** — different
-OpenCV builds on different machines, never averaged.
+OpenCV builds on different machines, never averaged. Every aarch64 figure except
+`goodFeaturesToTrack` and `gridCorners` was measured on earlier code and will not be re-taken.
 
 **Every x86-64 figure on this page is the median of thirty pinned launches**, with the
 bootstrap 95% interval those thirty put around each ratio; **every aarch64 figure is the
@@ -332,14 +333,25 @@ The first five binaries are self-contained; the grid benchmark reads the referen
 `./scripts/aggregate_launches.py` — thirty launches on x86-64, ten on the device. Logs — the
 sweep behind each column, and the single launches also committed:
 [optical flow](logs/lk_headtohead-x86_64-launches.log), [single](logs/lk_headtohead-x86_64.log), [aarch64](logs/lk_headtohead-aarch64-launches.log), [single](logs/lk_headtohead-aarch64.log) ·
-[features](logs/features-x86_64-launches.log), [single](logs/features-x86_64.log), [aarch64](logs/feature-aarch64-launches.log), [single](logs/features-aarch64.log) ·
-[bit-plane FAST](logs/fast_bitplane-x86_64-launches.log), [single](logs/fast_bitplane-x86_64.log), [aarch64](logs/fast_bitplane-aarch64-launches.log), [single](logs/fast_bitplane-aarch64.log) ·
+[features](logs/features-x86_64-launches.log), [single](logs/features-x86_64.log), [aarch64](logs/feature-aarch64-launches.log) ·
+[bit-plane FAST](logs/fast_bitplane-x86_64-launches.log), [single](logs/fast_bitplane-x86_64.log), [aarch64](logs/fast_bitplane-aarch64-launches.log) ·
 [goodFeaturesToTrack](logs/goodfeatures-x86_64-launches.log), [earlier sweep](logs/goodfeatures-x86_64.log), [aarch64](logs/goodfeatures-aarch64-launches.log), [earlier sweep](logs/goodfeatures-aarch64.log) ·
 [cornerSubPix](logs/corner_subpix-aarch64-launches.log) — aarch64 only ·
 [gridCorners](logs/grid_corners-aarch64-launches.log) — aarch64 only.
-Logs marked stale in [expected-stale.txt](logs/expected-stale.txt) were taken before a
-bit-identical change to the code beneath them; the file records which files moved and why
-the figure stands.
+The aarch64 `goodFeaturesToTrack` and `gridCorners` sweeps were taken before a bit-identical
+change to the code beneath them: both benchmarks compile to the same instructions today, so
+those figures stand. The code under the other sweeps has changed since:
+
+- FAST on 8-bit input, x86-64: 2.1% slower in three launches after the last change to it.
+- FAST on a bit-plane: the kernel is the same code; the benchmark around it changed.
+- BRIEF: the kernel is the same code. Matching: not measured since.
+- Lucas–Kanade, x86-64: the last two changes each moved its instruction count by at most 0.5%;
+  the ones before them were not measured there.
+- `cornerSubPix`: it no longer fuses multiply-adds, which cost 6.7% on x86-64 with FMA and was
+  not measured on aarch64.
+- `goodFeaturesToTrack`, x86-64: not measured since.
+
+[expected-stale.txt](logs/expected-stale.txt) has the detail.
 
 ## Changes to published figures
 

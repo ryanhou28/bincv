@@ -287,6 +287,6 @@ Both refuse to print figures if their self-check fails. The committed runs are
 [essential-x86_64.log](logs/essential-x86_64.log),
 [essential-aarch64.log](logs/essential-aarch64.log),
 [essential_stack-x86_64.log](logs/essential_stack-x86_64.log) and
-[essential_stack-aarch64.log](logs/essential_stack-aarch64.log). Logs marked stale in
-[expected-stale.txt](logs/expected-stale.txt) were taken before a bit-identical change to the
-code beneath them; the file records which files moved and why the figure stands.
+[essential_stack-aarch64.log](logs/essential_stack-aarch64.log). None of the four records which
+source files it measured, so the staleness check cannot say whether the code under them has
+changed since.

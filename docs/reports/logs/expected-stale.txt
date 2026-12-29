@@ -389,6 +389,12 @@
 #   unchanged at 309-312 us. Owed at their next re-take; aarch64 not measured.
 # - fast_bitplane-*: the bit-plane kernel is the same code; only the binary's byte
 #   overload and the printed status line moved.
+# - cuda_role: the device kernel under the binary dense row changed as well.
+#   denseKernelBitSliced<2..5> (backends/cuda/src/denseDisparity.cu) lets the first
+#   disparity claim every lane, and its PTX differs. Not timed since, so the 11.2x in
+#   cuda.md and the README is a figure of the kernel before this change. Owed a re-take.
+#   cuda_sparse times the same kernel in the dense arm of its sparse-stereo comparison;
+#   its own kernels are unchanged.
 # - Every other log here gained only the status line, the covariance switch (one
 #   load and branch per N-bit window on aarch64, the arm the switch exists to time;
 #   not measured, no board), the DSP define (same M7 code) or the #undef.

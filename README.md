@@ -94,8 +94,9 @@ are one thread — compare at equal thread counts, or a ratio means nothing. **E
 OpenCV ÷ binCV**, so above 1× binCV is ahead, and every one is the median of a sweep of whole
 process launches with the bootstrap 95% interval those launches put around it: **thirty on
 x86-64, ten on the device** (seven for dense disparity), which needs fewer because its clock
-is pinned. The dense-disparity row is *unpaired* — its two arms are separate binaries, so its
-interval comes from resampling the two sweeps independently.
+is pinned. The Pi's optical flow, matching and dense-disparity times were measured on earlier
+code and will not be re-taken. The dense-disparity row is *unpaired* — its two arms are
+separate binaries, so its interval comes from resampling the two sweeps independently.
 [Where it does not pay](#where-it-does-not-pay), below, covers the rows where a packed
 representation costs more than it saves.
 

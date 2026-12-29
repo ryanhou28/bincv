@@ -20,7 +20,8 @@ geometry would be 23,101,440 B.
 aggregates over 9×9, so this is a comparison of role — a disparity map from a rectified
 pair — and not of window size. Time is milliseconds per frame and working set is bytes held
 live, so the smaller number is the better one. **x86-64 and aarch64 are separate columns** —
-different OpenCV builds on different machines, never averaged. Each time is the median of
+different OpenCV builds on different machines, never averaged. The aarch64 column was measured
+on earlier code and will not be re-taken. Each time is the median of
 thirty pinned launches of its binary on x86-64 and seven on aarch64, taken at `80ff0a8`
 (on `main` as `086428c`).
 
@@ -120,9 +121,10 @@ Logs: [binCV arms, x86-64](logs/dense-x86_64-launches.log) ·
 [`cv::StereoBM` and census, x86-64](logs/dense_opencv-x86_64-launches.log) ·
 [binCV arms, aarch64](logs/dense-aarch64-launches.log) ·
 [`cv::StereoBM` and census, aarch64](logs/dense_opencv-aarch64-launches.log).
-Logs marked stale in [expected-stale.txt](logs/expected-stale.txt) were taken before a
-bit-identical change to the code beneath them; the file records which files moved and why
-the figure stands.
+The code under all four sweeps has changed since they were taken. On x86-64 the binary rows
+stayed within the noise of three launches across one change, and every dense row's instruction
+count moved by −2.9% to +0.9% across the other; neither was measured on aarch64.
+[expected-stale.txt](logs/expected-stale.txt) has the detail.
 
 ## Changes to published figures
 
