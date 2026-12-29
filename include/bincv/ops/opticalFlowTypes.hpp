@@ -72,7 +72,7 @@ enum class LKEntryLevel {
 /// @note **Their integers have a bound.** A window's sums are at most
 /// `M = winWidth * winHeight * (2^N - 1)^2` in magnitude at an `N`-bit level. `Float`
 /// converts each through 32 bits and needs `M < 2^31`; `Fixed` forms its solve's
-/// numerator in 64 bits and needs `M < 2^22`. Every depth up to 6 meets both at the
+/// numerator in 64 bits and needs `M < 2^22 - 256`. Every depth up to 6 meets both at the
 /// default 31x31 window (`N = 6` up to 32x32 for `Fixed`); `N = 7` meets `Float`'s
 /// there and not `Fixed`'s. A level that does not meet its form's bound loses every point (and asserts
 /// in a debug build) rather than overflow.
@@ -91,7 +91,7 @@ enum class LKArithmetic {
     /// (`W_BITS`), an exact integer right-hand side, the displacement in 16-bit fixed
     /// point and one rounded integer division per component per iteration. The
     /// eigenvalue gate and the final write of each point are `float`, once per point
-    /// and level. Failed the accuracy rule `Float` passed (above). Needs `M < 2^22`.
+    /// and level. Failed the accuracy rule `Float` passed (above). Needs `M < 2^22 - 256`.
     Fixed,
 };
 

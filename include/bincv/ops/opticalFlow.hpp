@@ -303,6 +303,9 @@ struct IsLevelN<LKLevelN<N, WordType>> : std::true_type {};
 /// are the depths the AVX2 batch and the NEON kernels are written for. A deeper level
 /// is scalar by nature and that is a legitimate accuracy choice; a WIDER WORD at
 /// depth 1 or 2 is not — it is the same kernel, opted out of.
+/// @note Asked at compile time, because `lkBatchResidual` is instantiated for the
+/// level's depth and a level at `N = 4` would fail to compile a kernel it never calls.
+/// Whether the machine has AVX2 is the separate, runtime half.
 template <typename LevelT>
 inline constexpr bool kLkVectorPath =
     IsLevelN<LevelT>::value && (LevelT::Bits == 1 || LevelT::Bits == 2) &&
@@ -315,15 +318,6 @@ template <typename LevelT>
 inline constexpr bool kLkWordMissesVectorPath =
     IsLevelN<LevelT>::value && (LevelT::Bits == 1 || LevelT::Bits == 2) &&
     sizeof(typename LevelT::Word) != 4;
-
-/// @brief Can this level type be batched AT ALL — asked at COMPILE time. **INTERNAL.**
-/// @note The shipped 1/2/2/2 ladder at `uint32_t`. This has to be a compile-time
-/// question and not only a runtime one: `lkBatchResidual` is instantiated for the
-/// level's depth, and a level at `N = 4` would fail to COMPILE a kernel it would
-/// never have called. Whether the machine has AVX2 is the separate, runtime half.
-template <typename T>
-inline constexpr bool kBatchableLevel = IsLevelN<T>::value && (T::Bits == 1 || T::Bits == 2) &&
-                                        sizeof(typename T::Word) == 4;
 
 /// @brief Track every point through ONE pyramid level. **INTERNAL, and the whole
 /// of the tracker's per-level logic.**
@@ -394,7 +388,7 @@ inline void trackOneLevel(const LevelT& lv, size_t li, const LKContext& c) {
     // point, because each range carries its own refill cursor -- and by at most one
     // range per thread, since a short final batch is the one thing a range boundary
     // costs and idle lanes were measured to be expensive.
-    if constexpr (kBatchableLevel<LevelT>) {
+    if constexpr (kLkVectorPath<LevelT>) {
         if (hasLkBatch() && lkBatchEnabled() && c.arithmetic == LKArithmetic::Double) {
             size_t groups = c.pointCount / kLkBatchLanes;
             const size_t threads = static_cast<size_t>(getNumThreads());
@@ -716,15 +710,11 @@ inline const char* lkPathName() {
 /// A deeper level (N >= 3) is scalar by nature and compiles without complaint:
 /// that is an accuracy choice, not a mistake. **This fires only where the
 /// same kernel exists and the word opts out of it.**
-///
-/// Deliberately measuring the scalar path — as `wordwidth_benchmark` does — is
-/// what `BINCV_ALLOW_SCALAR_LK_WORD` is for.
 template <size_t N, typename WordType>
 inline void calcOpticalFlowPyrLK(const LKLevelN<N, WordType>* levels, size_t levelCount,
                                  const Point2f* prevPts, Point2f* nextPts, uint8_t* status,
                                  float* err, size_t pointCount,
                                  const LKParams& params = LKParams()) {
-#ifndef BINCV_ALLOW_SCALAR_LK_WORD
     static_assert(!impl::kLkWordMissesVectorPath<LKLevelN<N, WordType>>,
                   "binCV: this pyramid depth has vectorized tracking kernels, but they "
                   "are gated on 32-bit words. IF YOUR STORAGE IS 64-BIT, CALL "
@@ -732,9 +722,7 @@ inline void calcOpticalFlowPyrLK(const LKLevelN<N, WordType>* levels, size_t lev
                   "kernels then apply at full speed. Otherwise use uint32_t "
                   "(bincv::DefaultWord). A wider word is correct and lands in the "
                   "scalar fallback on BOTH x86 and aarch64; measured 8.6x slower "
-                  "keypoint tracking in a real pipeline. Define "
-                  "BINCV_ALLOW_SCALAR_LK_WORD to measure the scalar path on purpose.");
-#endif
+                  "keypoint tracking in a real pipeline.");
     impl::LKContext c;
     if (!impl::lkPrologue(levelCount, prevPts, nextPts, status, err, pointCount, params, c)) return;
     BINCV_ASSERT(levels != nullptr, "opticalFlow: levels must be non-null");
