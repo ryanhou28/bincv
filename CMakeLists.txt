@@ -76,41 +76,13 @@ include(CheckCXXCompilerFlag)
 set(BINCV_SIMD "scalar")
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm|aarch64|ARM|AARCH64")
-    # -------------------------------------------------------------------------
-    # M-PROFILE FIRST, BECAUSE -mfpu=neon IS NOT A NEON TEST THERE.
-    #
-    # `arm-none-eabi-g++ -mcpu=cortex-m7 -mfpu=neon` compiles cleanly and defines
-    # `__ARM_NEON`. Measured on Arm GNU Toolchain 14.2: exit 0, no diagnostic. So
-    # a `-mfpu=neon` flag check returns Success on a Cortex-M7, and one used here
-    # without the profile check would report "SIMD: NEON" for a part with no vector unit --
-    # every kernel gate also requires `__aarch64__` so no wrong code is generated,
-    # but `simdStatus()` would report NEON=yes, which is the one line
-    # GETTING_STARTED tells a reader to trust about which paths are live.
-    #
-    # `__ARM_ARCH_PROFILE` is the compiler's own answer ('M' vs 'A'), so ask it
-    # rather than inferring from a flag the compiler declines to reject.
-    # core/simd.hpp carries the matching #error, so the two cannot drift apart.
-    # -------------------------------------------------------------------------
-    include(CheckCXXSourceCompiles)
-    check_cxx_source_compiles("
-#if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
-#error M-profile
-#endif
-int main() { return 0; }
-" BINCV_ARM_NOT_M_PROFILE)
-
-    #
-    # NEON IS DEFINED FOR aarch64 ONLY, because every NEON kernel is gated
-    # `__aarch64__`. A 32-bit A-profile build with `-mfpu=neon` has no kernel the
-    # define would turn on, and defining it there only made `simdStatus()` report
-    # NEON=yes for paths that were never compiled.
-    if(NOT BINCV_ARM_NOT_M_PROFILE)
-        set(BINCV_SIMD "scalar (M-profile: no NEON, no hardware popcount)")
-    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|AARCH64")
-        target_compile_definitions(bincv_core INTERFACE BINCV_HAVE_NEON)
+    # Which arms a build compiles is core/simd.hpp's to decide, from the compiler's own
+    # macros: NEON on aarch64, the DSP extension's byte lanes on a Cortex-M or Cortex-R.
+    # This only names them for the summary below.
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|AARCH64")
         set(BINCV_SIMD "NEON")
     else()
-        set(BINCV_SIMD "scalar (32-bit ARM: the NEON kernels are aarch64-only)")
+        set(BINCV_SIMD "DSP arms where a Cortex-M or Cortex-R has the extension, else scalar")
     endif()
 else()
     # -------------------------------------------------------------------------
@@ -197,7 +169,14 @@ add_subdirectory(examples)
 # ---------------------------------------------------------------------------
 option(BINCV_BUILD_EMBEDDED "Build the bare-metal Cortex-M targets (needs an arm-none-eabi toolchain)" OFF)
 if(BINCV_BUILD_EMBEDDED)
-    if(BINCV_ARM_NOT_M_PROFILE OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "arm|ARM")
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles("
+#if !defined(__ARM_ARCH_PROFILE) || (__ARM_ARCH_PROFILE != 'M')
+#error not M-profile
+#endif
+int main() { return 0; }
+" BINCV_ARM_M_PROFILE)
+    if(NOT BINCV_ARM_M_PROFILE)
         message(FATAL_ERROR
             "BINCV_BUILD_EMBEDDED is ON but this is not an M-profile cross build. "
             "Configure with -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-cortex-m7.cmake.")

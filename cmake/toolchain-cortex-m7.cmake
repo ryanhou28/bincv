@@ -12,10 +12,8 @@
 set(CMAKE_SYSTEM_NAME Generic)
 
 # "arm", not "cortex-m7". The top-level CMakeLists branches on this string, and the
-# arm branch is the correct one to take: it probes `-mfpu=neon`, which a Cortex-M
-# compiler rejects, so BINCV_HAVE_NEON stays undefined and BINCV_SIMD reports
-# "scalar". Naming the part instead would fall through to the x86 branch, reach the
-# same answer by having every x86 probe fail, and be right by accident.
+# arm branch is the correct one to take. Naming the part instead would fall through to
+# the x86 branch and its probes.
 set(CMAKE_SYSTEM_PROCESSOR arm)
 
 set(BINCV_ARM_TOOLCHAIN_DIR "" CACHE PATH "Directory holding arm-none-eabi-* binaries")
