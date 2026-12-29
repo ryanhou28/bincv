@@ -135,29 +135,35 @@ void cmdEssential(const char*) {
     }
 
     // The minimal solve alone: the last scene's correspondences five at a time, outliers
-    // included, as RANSAC draws them.
+    // included, as RANSAC draws them. In software `double` 200 solves outlast the 32-bit
+    // counter, so the 64-bit one times them; it has to be read more often than that, and
+    // is, after every solve.
     constexpr size_t kSamples = 200;
     bincv::EssentialMatrix sols[10];
     uint32_t pubSolutions = 0, rrSolutions = 0;
-    uint32_t t0 = boardCycles();
-    for (size_t k = 0; k < kSamples; ++k)
+    uint64_t start = boardCycles64(), end = start;
+    for (size_t k = 0; k < kSamples; ++k) {
         pubSolutions += static_cast<uint32_t>(
             bincv::fivePointEssential(g_from + 5 * k, g_to + 5 * k, sols));
-    const uint32_t pubCycles = boardCycles() - t0;
-    t0 = boardCycles();
-    for (size_t k = 0; k < kSamples; ++k)
+        end = boardCycles64();
+    }
+    const uint64_t pubCycles = end - start;
+    start = boardCycles64();
+    for (size_t k = 0; k < kSamples; ++k) {
         rrSolutions += static_cast<uint32_t>(
             bincv::fivePointEssentialRealRoots(g_from + 5 * k, g_to + 5 * k, sols));
-    const uint32_t rrSolveCycles = boardCycles() - t0;
+        end = boardCycles64();
+    }
+    const uint64_t rrSolveCycles = end - start;
     boardPuts("-- the five-point solve alone, 200 samples of the last scene --\n");
     boardPuts("  published: ");
     boardPutU32(pubSolutions);
     boardPuts(" solutions, ");
-    boardPutU32(pubCycles / kSamples);
+    boardPutU64(pubCycles / kSamples);
     boardPuts(" cyc a solve\n  real-root solver: ");
     boardPutU32(rrSolutions);
     boardPuts(" solutions, ");
-    boardPutU32(rrSolveCycles / kSamples);
+    boardPutU64(rrSolveCycles / kSamples);
     boardPuts(" cyc a solve\n");
 
     // Scoring alone: every correspondence of the last scene against one model, the way
@@ -166,7 +172,7 @@ void cmdEssential(const char*) {
     bincv::findEssentialMat(g_from, g_to, kMaxCount, params(), {g_flags, kMaxCount}, &e);
     const float threshold = static_cast<float>(kThreshold);
     uint32_t inResidual = 0, inSquared = 0;
-    t0 = boardCycles();
+    uint32_t t0 = boardCycles();
     for (size_t i = 0; i < kMaxCount; ++i)
         inResidual += bincv::EssentialModel::residual(e, g_from[i], g_to[i]) < threshold ? 1u : 0u;
     const uint32_t residualScore = boardCycles() - t0;
