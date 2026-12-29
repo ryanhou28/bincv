@@ -57,7 +57,7 @@ opencv	test_pack	72	0
 opencv	test_sequence	73	0
 opencv	test_edge	31	0
 opencv	test_median_wide	6	0
-opencv	test_median_edge_stream	2369	0
+opencv	test_median_edge_stream	2449	0
 opencv	test_resize_area_half	846	0
 opencv	test_area_half_median_edge_stream	871	0
 opencv	test_sensor_bin_half	453	0
@@ -79,7 +79,7 @@ opencv	test_lk_forms_off	61	0
 opencv	test_blockmatch	161	0
 opencv	test_edge_dsp	31	0
 opencv	test_median_wide_dsp	6	0
-opencv	test_median_edge_stream_dsp	2373	0
+opencv	test_median_edge_stream_dsp	2453	0
 opencv	test_resize_area_half_dsp	846	0
 opencv	test_area_half_median_edge_stream_dsp	871	0
 opencv	test_sensor_bin_half_dsp	453	0
@@ -111,7 +111,7 @@ core	test_pack	72	0
 core	test_sequence	73	0
 core	test_edge	30	0
 core	test_median_wide	5	0
-core	test_median_edge_stream	2369	0
+core	test_median_edge_stream	2449	0
 core	test_resize_area_half	802	0
 core	test_area_half_median_edge_stream	871	0
 core	test_sensor_bin_half	453	0
@@ -133,7 +133,7 @@ core	test_lk_forms_off	61	0
 core	test_blockmatch	161	0
 core	test_edge_dsp	30	0
 core	test_median_wide_dsp	5	0
-core	test_median_edge_stream_dsp	2373	0
+core	test_median_edge_stream_dsp	2453	0
 core	test_resize_area_half_dsp	802	0
 core	test_area_half_median_edge_stream_dsp	871	0
 core	test_sensor_bin_half_dsp	453	0
@@ -163,7 +163,7 @@ noexcept	test_pack	72	0
 noexcept	test_sequence	73	0
 noexcept	test_edge	30	0
 noexcept	test_median_wide	5	0
-noexcept	test_median_edge_stream	2369	0
+noexcept	test_median_edge_stream	2449	0
 noexcept	test_resize_area_half	802	0
 noexcept	test_area_half_median_edge_stream	871	0
 noexcept	test_sensor_bin_half	453	0
@@ -185,7 +185,7 @@ noexcept	test_lk_forms_off	61	0
 noexcept	test_blockmatch	161	0
 noexcept	test_edge_dsp	30	0
 noexcept	test_median_wide_dsp	5	0
-noexcept	test_median_edge_stream_dsp	2373	0
+noexcept	test_median_edge_stream_dsp	2453	0
 noexcept	test_resize_area_half_dsp	802	0
 noexcept	test_area_half_median_edge_stream_dsp	871	0
 noexcept	test_sensor_bin_half_dsp	453	0
@@ -215,7 +215,7 @@ debug	test_pack	72	0
 debug	test_sequence	73	0
 debug	test_edge	30	0
 debug	test_median_wide	5	0
-debug	test_median_edge_stream	2369	0
+debug	test_median_edge_stream	2449	0
 debug	test_resize_area_half	802	0
 debug	test_area_half_median_edge_stream	871	0
 debug	test_sensor_bin_half	453	0
@@ -237,7 +237,7 @@ debug	test_lk_forms_off	13	0
 debug	test_blockmatch	161	0
 debug	test_edge_dsp	30	0
 debug	test_median_wide_dsp	5	0
-debug	test_median_edge_stream_dsp	2373	0
+debug	test_median_edge_stream_dsp	2453	0
 debug	test_resize_area_half_dsp	802	0
 debug	test_area_half_median_edge_stream_dsp	871	0
 debug	test_sensor_bin_half_dsp	453	0
@@ -267,7 +267,7 @@ fma	test_pack	72	0
 fma	test_sequence	73	0
 fma	test_edge	30	0
 fma	test_median_wide	5	0
-fma	test_median_edge_stream	2369	0
+fma	test_median_edge_stream	2449	0
 fma	test_resize_area_half	802	0
 fma	test_area_half_median_edge_stream	871	0
 fma	test_sensor_bin_half	453	0
@@ -289,7 +289,7 @@ fma	test_lk_forms_off	61	0
 fma	test_blockmatch	161	0
 fma	test_edge_dsp	30	0
 fma	test_median_wide_dsp	5	0
-fma	test_median_edge_stream_dsp	2373	0
+fma	test_median_edge_stream_dsp	2453	0
 fma	test_resize_area_half_dsp	802	0
 fma	test_area_half_median_edge_stream_dsp	871	0
 fma	test_sensor_bin_half_dsp	453	0
