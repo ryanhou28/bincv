@@ -33,8 +33,8 @@ namespace impl {
 /// @note **The replicate fill is why this is not simply a shift.** `leftFill` and
 /// `rightFill` are all-ones or all-zeros words holding the value of pixel 0
 /// and pixel `width - 1`; the two mask-selects at the end substitute them
-/// for the bits whose source column fell outside. Deviation (iii) at the top
-/// of the file is what that implements.
+/// for the bits whose source column fell outside. That is deviation (iii) in
+/// ops/opticalFlow.hpp.
 /// @note Bits past `width` in the last word are cleared by `tailMask` before any
 /// shift, so a source plane with dirty padding gives the clean plane's
 /// answer -- the padding invariant, applied one level down from the reductions

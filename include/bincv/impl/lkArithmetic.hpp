@@ -34,7 +34,7 @@ constexpr double kReferenceMinEigScale = (16.0 * 255.0) * (16.0 * 255.0) / 10485
 ///
 /// **THIS IS WHAT KEEPS `minEigThreshold` MEANING THE SAME THING AT EVERY N, AND
 /// WITHOUT IT AN ACCURACY CURVE ACROSS N WOULD COMPARE DIFFERENT POINT SETS.** The
-/// derivation above fixes binCV's full-scale intensity at 1 because a bit is the
+/// one-bit constant fixes binCV's full-scale intensity at 1 because a bit is the
 /// whole alphabet; at N bits the alphabet runs `[0, 2^N - 1]` and the SAME
 /// physical intensity is now `2^N - 1` LSBs rather than 1. The reference's
 /// `ixval = 16 * 255 * Ix` is quoted per unit of ITS full scale, so the conversion
