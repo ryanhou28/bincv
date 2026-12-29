@@ -228,7 +228,8 @@ inline GradientCovariance stagedCovarianceLane(const LkBatchArrays<N, WordType>&
 /// @note **Points the batch cannot hold are not skipped, they are tracked here**, by
 /// `trackOnePoint`, at the moment the refill reaches them. A window wider than a
 /// word or taller than `kLkBatchMaxRows` is rare (the shipped window is 31x31)
-/// and correct either way.
+/// and correct either way. So is every point of a call whose iteration limit is
+/// zero: a lane's count is tested after its iteration, and that call takes none.
 template <size_t N, typename WordType>
 inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const LKContext& c,
                               bool finest, float scale, long long levelWidth,
@@ -263,7 +264,8 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
             }
             const size_t width = region.x1 - region.x0;
             const size_t rows = region.y1 - region.y0;
-            if (width == 0 || width > bitsPerWord<WordType>() || rows > kLkBatchMaxRows) {
+            if (width == 0 || width > bitsPerWord<WordType>() || rows > kLkBatchMaxRows ||
+                c.maxIterations == 0) {
                 trackOnePoint<LKLevelN<N, WordType>, WordType>(
                     lv, li, c, p, finest, scale, levelWidth, levelHeight, levelMinEigScale);
                 continue;

@@ -107,7 +107,9 @@ enum class LKArithmetic {
 struct LKParams {
     int winWidth = 31;     ///< window width in pixels, > 2
     int winHeight = 31;    ///< window height in pixels, > 2
-    int maxIterations = 20;      ///< per level, clamped to [0, 100] as the reference clamps
+    /// Per level, clamped to [0, 100] as the reference clamps. At 0 no step is taken: a
+    /// point's position is its starting estimate.
+    int maxIterations = 20;
     float epsilon = 0.03f;       ///< converged when |delta| <= this, in pixels
     float minEigThreshold = 0.001f;  ///< IN THE REFERENCE'S UNITS; docs/ARCHITECTURE.md section 11
 

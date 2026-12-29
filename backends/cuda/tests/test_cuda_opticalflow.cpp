@@ -354,11 +354,9 @@ std::vector<Point2f> keypointSet(size_t w, size_t h) {
 /// BIT-EXACTNESS" -- the scalar `trackOnePoint` is the reference and the batch
 /// is what is on trial against it. So the device arm is held to the scalar one.
 ///
-/// It is held to the SHIPPED one as well, and separately, because that is the
-/// arm a caller on an AVX2 x86 host actually runs. Running this suite found the
-/// two host arms disagreeing at exactly one parameter value -- see
-/// `hostArmDivergentZeroIter` below -- so the two comparisons are counted apart
-/// rather than merged into one number that would hide which arm moved.
+/// The host's SHIPPED arm, the one a caller on an AVX2 x86 host actually runs, is
+/// held to the scalar one as well, and counted apart so that a failure says which
+/// arm moved.
 struct TrackTally {
     size_t configs = 0;
     size_t ptsMismatch = 0;
@@ -367,20 +365,8 @@ struct TrackTally {
     size_t launchErrors = 0;
     size_t trackedPoints = 0;
     size_t lostPoints = 0;
-    /// Points where the host's SHIPPED arm differs from its own reference arm at
-    /// `maxIterations >= 1`. Must be zero: the host's two arms are required to
-    /// agree, and a new disagreement anywhere in the useful range is a
-    /// regression this suite is entitled to fail on.
-    size_t hostArmDivergentRunning = 0;
-    /// The same, at `maxIterations == 0` only. NOT asserted, and printed loudly:
-    /// the host's batch arm performs ONE iteration where the caller asked for
-    /// none, because it tests its cap at the BOTTOM of a do-while-shaped loop
-    /// (`if (s.it >= c.maxIterations) finishLane(L)`) where `trackOnePoint`
-    /// tests it at the top of a `for`. Asserting this to zero would demand a fix
-    /// this landing does not make; asserting it to NON-zero would bake a defect
-    /// in as required behaviour. So it is reported, which is what a measurement
-    /// that contradicts a documented claim gets here.
-    size_t hostArmDivergentZeroIter = 0;
+    /// Points where the host's shipped arm differs from its own scalar arm.
+    size_t hostArmDivergent = 0;
 };
 
 void checkTrackTally(const char* what, const TrackTally& t) {
@@ -391,14 +377,7 @@ void checkTrackTally(const char* what, const TrackTally& t) {
     BINCV_CHECK_EQ(t.statusMismatch, size_t{0});
     BINCV_CHECK_EQ(t.errMismatch, size_t{0});
     BINCV_CHECK_EQ(t.launchErrors, size_t{0});
-    BINCV_CHECK_EQ(t.hostArmDivergentRunning, size_t{0});
-    if (t.hostArmDivergentZeroIter != 0) {
-        std::printf("  [NOTICE] the HOST's vector arm differs from its own scalar arm on\n"
-                    "           %zu point(s), at maxIterations == 0 and nowhere else. The\n"
-                    "           device arm matches the scalar arm. Reported, not worked\n"
-                    "           around -- see TrackTally::hostArmDivergentZeroIter.\n",
-                    t.hostArmDivergentZeroIter);
-    }
+    BINCV_CHECK_EQ(t.hostArmDivergent, size_t{0});
     // A comparison over points that were all lost before the iteration loop would
     // pass without exercising anything.
     BINCV_CHECK(t.trackedPoints > 0);
@@ -475,13 +454,7 @@ void runConfig(const std::vector<Point2f>& pts, const bc::DeviceLKLevel* devLeve
             std::memcmp(&refNext[i], &shipNext[i], sizeof(Point2f)) != 0 ||
             refSt[i] != shipSt[i] ||
             (wantErr && std::memcmp(&refErr[i], &shipErr[i], sizeof(float)) != 0);
-        if (hostArmsDiffer) {
-            if (params.maxIterations == 0) {
-                ++t.hostArmDivergentZeroIter;
-            } else {
-                ++t.hostArmDivergentRunning;
-            }
-        }
+        if (hostArmsDiffer) ++t.hostArmDivergent;
         if (refSt[i] != 0) {
             ++t.trackedPoints;
         } else {
