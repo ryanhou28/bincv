@@ -39,7 +39,7 @@ release	test_cuda_orientation_descriptor	939	0
 release	test_cuda_feature_tracking_corner	5959	0
 release	test_cuda_keypoints	118	0
 release	test_cuda_opticalflow	345	0
-release	test_cuda_ransac	129510	0
+release	test_cuda_ransac	129712	0
 release	test_cuda_sparse_match	2850	0
 release	test_cuda_census_box	1082	0
 release	test_cuda_bench_stats	280	0
@@ -58,7 +58,7 @@ debug	test_cuda_orientation_descriptor	929	0
 debug	test_cuda_feature_tracking_corner	5951	0
 debug	test_cuda_keypoints	115	0
 debug	test_cuda_opticalflow	345	0
-debug	test_cuda_ransac	129510	0
+debug	test_cuda_ransac	129712	0
 debug	test_cuda_sparse_match	2848	0
 debug	test_cuda_census_box	1082	0
 debug	test_cuda_bench_stats	280	0

@@ -31,8 +31,11 @@
 // signs -- and their speed rests on the compiler unrolling them completely and
 // specializing each term. -O3 does; -O2 and -Os, the usual flags on a microcontroller,
 // do not, and measured 1.41x and 2.72x slower on the whole tracker for it. So the
-// unrolling is asked for rather than left to the optimization level.
-#if defined(__clang__)
+// unrolling is asked for rather than left to the optimization level. nvcc's front end
+// knows neither spelling and warns at each use, and no device code runs these arms.
+#if defined(__CUDACC__)
+#define BINCV_LK_UNROLL
+#elif defined(__clang__)
 #define BINCV_LK_UNROLL _Pragma("unroll")
 #elif defined(__GNUC__)
 #define BINCV_LK_UNROLL _Pragma("GCC unroll 16")

@@ -55,6 +55,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include <cuda_runtime.h>
@@ -627,14 +628,35 @@ inline void printPitch(const char* array, size_t pitchBytes, size_t rows,
     std::printf("\n");
 }
 
+/// @brief Peak DRAM bandwidth of the current device in bytes per millisecond: two
+/// transfers per peak memory clock, times the bus width. Empty when the driver does not
+/// report a clock or a width, so that a caller prints "unknown" and not a number.
+/// @note The clock is read as an attribute because CUDA 13 removed
+/// `cudaDeviceProp::memoryClockRate`; `cudaDevAttrMemoryClockRate` is the same quantity,
+/// the peak memory clock in kHz.
+inline std::optional<double> peakBytesPerMs() {
+    int dev = 0, clockKHz = 0, busBits = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess ||
+        cudaDeviceGetAttribute(&clockKHz, cudaDevAttrMemoryClockRate, dev) != cudaSuccess ||
+        cudaDeviceGetAttribute(&busBits, cudaDevAttrGlobalMemoryBusWidth, dev) !=
+            cudaSuccess ||
+        clockKHz <= 0 || busBits <= 0)
+        return std::nullopt;
+    return 2.0 * clockKHz * (busBits / 8.0);  // kHz is cycles per millisecond
+}
+
 inline void printDevice() {
     int dev = 0;
     cudaGetDevice(&dev);
     cudaDeviceProp p{};
     cudaGetDeviceProperties(&p, dev);
-    std::printf(" device: %s (sm_%d%d, %d SMs, %.0f GB/s peak)\n", p.name, p.major,
-                p.minor, p.multiProcessorCount,
-                2.0 * p.memoryClockRate * (p.memoryBusWidth / 8.0) / 1.0e6);
+    std::printf(" device: %s (sm_%d%d, %d SMs, ", p.name, p.major, p.minor,
+                p.multiProcessorCount);
+    if (const std::optional<double> peak = peakBytesPerMs()) {
+        std::printf("%.0f GB/s peak)\n", *peak / 1.0e6);
+    } else {
+        std::printf("peak bandwidth unknown)\n");
+    }
 }
 
 } // namespace cudabench

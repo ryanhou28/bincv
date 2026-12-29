@@ -1,16 +1,22 @@
 // The five-point solver and the RANSAC sampler, compiled for BOTH targets and
 // held to the same answer.
 //
-// WHAT THIS SUITE IS FOR. ops/essential.hpp and ops/ransac.hpp now carry
+// WHAT THIS SUITE IS FOR. ops/essential.hpp and ops/ransac.hpp carry
 // BINCV_HOST_DEVICE on the solver chain and the sampler, so a GPU compiles THAT
 // elimination instead of keeping a second one in agreement with it. "It is the
-// same source" does not establish that the two agree: the device has its own
-// libm behind std::cos and std::sqrt, its own double-precision hardware, and its
-// own compiler's licence to contract a multiply and an add into one rounding.
-// The chain is 10 Aberth-Ehrlich roots of a degree-10 polynomial and ten 6x6
-// Jacobi eigendecompositions, both of which break on a convergence test -- so a
-// last-bit difference does not stay a last-bit difference, it changes a trip
-// count and can change which roots come back.
+// same source" does not establish that the two agree. The chain is 10
+// Aberth-Ehrlich roots of a degree-10 polynomial and ten 6x6 Jacobi
+// eigendecompositions, both of which break on a convergence test -- so a last-bit
+// difference does not stay a last-bit difference, it changes a trip count and can
+// change which roots come back.
+//
+// BOTH TARGETS ARE COMPILED WITHOUT FUSED MULTIPLY-ADDS (tests/CMakeLists.txt).
+// nvcc fuses by default and a baseline x86-64 host cannot, and a sample whose five
+// points are nearly degenerate magnifies the difference: fused, one of this suite's
+// models came back with a coefficient 0.17 away from the host's, both of them valid
+// solutions, and one correspondence changed sides of the threshold. Unfused, every
+// + - * / and sqrt rounds the same on both, and what is left is the last bit of the
+// device's cos and sin, which place the Chebyshev nodes and the root finder's start.
 //
 // THE LADDER, in the order the claims get weaker, with the report saying which
 // rung actually held rather than starting at the weakest:
@@ -18,8 +24,8 @@
 //   A  THE SAMPLE INDICES ARE EXACT. impl::ransacSample is pure integer
 //      arithmetic on a counter, so this is not a tolerance, it is equality.
 //      Swept over counts, seeds and both sampling modes.
-//   B  THE MODELS. Attempted as an exact comparison of the nine doubles; the
-//      suite reports what it got rather than assuming.
+//   B  THE MODELS. The same number of them, and an exact comparison of the nine
+//      doubles whose result is reported and not required.
 //   C  THE CONSENSUS. Support counts and the packed flag words, compared to the
 //      host's word for word -- INCLUDING that the bits past `count` in the last
 //      word are zero, which is this library's padding rule applied to the flag
@@ -217,7 +223,7 @@ struct Ladder {
     double worstEpipolar = 0.0;      ///< |q2^T E q1| at the device model's OWN sample
     size_t supportMismatches = 0;
     size_t flagMismatches = 0;
-    size_t modelCountMismatches = 0;  ///< the solver's degeneracy verdict differed
+    size_t modelsProduced = 0;       ///< by the host
 };
 
 /// @brief `|q2^T E q1|` -- the residual the host header calls the check that
@@ -234,13 +240,8 @@ double epipolarResidual(const EssentialMatrix& e, Point2f a, Point2f b) {
 }
 
 /// @brief Runs rungs A, B and C over one configuration and reports what held.
-/// @param requireSameModelCount Hard equality on how many models the solver
-/// returned. True for scenes in general position, where the two targets must
-/// agree. False for deliberately degenerate input, where the count is decided
-/// by a 1e-14 rank tolerance and the mismatch is COUNTED and reported instead
-/// -- see the collinear case for why that is the honest claim there.
 Ladder runLadder(const Scene& sc, size_t count, uint64_t seed, unsigned samples,
-                 float threshold, bool ordered, bool requireSameModelCount = true) {
+                 float threshold, bool ordered) {
     const size_t words = bincv::ransacScratchWords(count);
     DevArray<Point2f> dFrom(sc.from), dTo(sc.to);
     DevArray<size_t> dIdx(static_cast<size_t>(samples) * kMinimalSet);
@@ -277,8 +278,8 @@ Ladder runLadder(const Scene& sc, size_t count, uint64_t seed, unsigned samples,
         if (h.drew == 0u) continue;
 
         // --- B: the models ---
-        if (gProduced[s] != h.produced) ++l.modelCountMismatches;
-        if (requireSameModelCount) BINCV_CHECK_EQ(gProduced[s], h.produced);
+        BINCV_CHECK_EQ(gProduced[s], h.produced);
+        l.modelsProduced += h.produced;
         const uint32_t common = gProduced[s] < h.produced ? gProduced[s] : h.produced;
         for (size_t m = 0; m < common; ++m) {
             const EssentialMatrix& g = gModels[static_cast<size_t>(s) * kMaxModels + m];
@@ -371,13 +372,10 @@ BINCV_TEST(CudaRansac, TheSolverAndTheConsensusAgreeWithTheHostAcrossShapes) {
         if (l.worstAbsCoeff > t.worstAbsCoeff) t.worstAbsCoeff = l.worstAbsCoeff;
         if (l.worstEpipolar > t.worstEpipolar) t.worstEpipolar = l.worstEpipolar;
     }
-    // WHICH RUNG HELD, reported rather than assumed. "Bit-exact" is a claim this
-    // suite is entitled to make only if the measurement supports it, and on the
-    // default build it does not: nvcc contracts a multiply and an add into one
-    // rounding by default, and the chain amplifies that through two loops that
-    // break on convergence. What the suite ENFORCES is the claim that survives --
-    // the same solution count, the epipolar constraint at machine precision, and
-    // an identical consensus set.
+    // WHICH RUNG HELD, reported rather than assumed. The models are not claimed
+    // bit-exact: the device's cos and sin are its own, and their last bit reaches the
+    // coefficients. What the suite ENFORCES is the same solution count, the epipolar
+    // constraint at machine precision, and an identical consensus set.
     std::printf("  five-point, host vs device over %zu models:\n"
                 "    bit-identical            %zu (%.1f%%)\n"
                 "    any coefficient > 1e-6   %zu models\n"
@@ -399,39 +397,25 @@ BINCV_TEST(CudaRansac, TheSolverAndTheConsensusAgreeWithTheHostAcrossShapes) {
 
 BINCV_TEST(CudaRansac, CollinearSamplesReachTheSolversRefusalOnBothTargets) {
     // The rank-deficient Householder, the below-tolerance pure-cubic pivot and
-    // the degenerate nullvector are only reachable on input like this, and a
-    // device that took a different branch everywhere would return models where
-    // the host returned none.
+    // the degenerate nullvector are only reachable on input like this.
     //
-    // WHAT THIS CASE MEASURES RATHER THAN ASSERTS. On rank-deficient input the
-    // solver's verdict comes from `norm > 1e-14` and `best < 1e-12` applied to a
-    // matrix that IS singular, so which side of the tolerance a sample lands on
-    // is decided by the last bits -- and nvcc contracts a multiply and an add
-    // into one rounding where g++ does not. The two targets therefore may
-    // disagree about whether a degenerate sample is degenerate. That is a
-    // property of a tolerance on a singular matrix, not a defect in either
-    // arm, and it is REPORTED with its rate rather than asserted away. What is
-    // still held to equality is the part a driver consumes: for every model both
-    // sides returned, the same consensus set.
-    size_t samplesSeen = 0, countMismatch = 0;
-    double worstEpipolar = 0.0;
+    // THE HARDEST INPUT FOR THE TWO TARGETS TO AGREE ON. The solver's verdict comes
+    // from `norm > 1e-14` and `best < 1e-12` applied to a matrix that IS singular, so
+    // the last bits decide which side of the tolerance a sample lands on. They agree
+    // because those bits come from + - * / and sqrt alone, which round the same on
+    // both once neither fuses; a target that fuses refuses other samples.
+    size_t samplesSeen = 0, modelsProduced = 0;
     for (size_t count : {size_t{8}, size_t{33}, size_t{64}}) {
         const Scene sc = makeCollinearScene(count);
-        const Ladder l = runLadder(sc, count, kDefaultSeed, 64, 0.004f, false, false);
+        const Ladder l = runLadder(sc, count, kDefaultSeed, 64, 0.004f, false);
         samplesSeen += l.samples;
-        countMismatch += l.modelCountMismatches;
-        if (l.worstEpipolar > worstEpipolar) worstEpipolar = l.worstEpipolar;
+        modelsProduced += l.modelsProduced;
         BINCV_CHECK_EQ(l.supportMismatches, size_t{0});
         BINCV_CHECK_EQ(l.flagMismatches, size_t{0});
     }
-    std::printf("  degenerate (collinear) input: %zu samples, %zu where the two targets\n"
-                "    disagreed on whether the sample was degenerate (%.2f%%), worst\n"
-                "    |q2^T E q1| among the models both returned %.3g\n",
-                samplesSeen, countMismatch,
-                samplesSeen ? 100.0 * static_cast<double>(countMismatch) /
-                                  static_cast<double>(samplesSeen)
-                            : 0.0,
-                worstEpipolar);
+    std::printf("  degenerate (collinear) input: %zu samples, %zu models, the same count\n"
+                "    from both targets on every sample\n",
+                samplesSeen, modelsProduced);
     BINCV_CHECK(samplesSeen > 0);
 }
 
@@ -479,6 +463,44 @@ BINCV_TEST(CudaRansac, BothScoringArmsReduceToTheSameWinnerInOneProcess) {
     cudabench::ransacprobe::warpScoreArmEnabled() = saved;
 }
 
+namespace {
+
+/// @brief Rung D over one scene: a device round of 64 hypotheses and the host driver
+/// capped at the same 64 must agree on whether there is a model and on its support.
+/// @return The host's result, which the device's was checked against.
+bincv::RansacResult sameWinnerOnBothTargets(const Scene& sc) {
+    constexpr unsigned kH = 64;
+    const size_t count = sc.from.size();
+    DevArray<Point2f> dFrom(sc.from), dTo(sc.to);
+    DevArray<unsigned long long> dKey(size_t{1});
+    const unsigned long long zero = 0;
+    cudaMemcpy(dKey.get(), &zero, sizeof(zero), cudaMemcpyHostToDevice);
+    BINCV_CHECK_EQ(cudabench::ransacprobe::roundAsync(dFrom.get(), dTo.get(), count,
+                                                      kDefaultSeed, 0, kH, 0.004f,
+                                                      dKey.get(), nullptr),
+                   cudaSuccess);
+    BINCV_CHECK(launchOk());
+    const unsigned long long key = dKey.download()[0];
+
+    bincv::RansacParams rp;
+    rp.threshold = 0.004;
+    rp.maxIterations = static_cast<int>(kH);
+    std::vector<uint32_t> scratch(2 * bincv::ransacScratchWords(count));
+    EssentialMatrix e;
+    const bincv::RansacResult r =
+        bincv::findEssentialMat(sc.from.data(), sc.to.data(), count, rp,
+                                bincv::RansacScratch{scratch.data(), count}, &e);
+
+    // A key still at 0 is what the host's found = false means, and nothing
+    // else may produce it: a zero-support model would pack to a nonzero key
+    // and win an atomicMax against an unset one.
+    BINCV_CHECK_EQ(key != 0ull, r.found);
+    if (r.found) BINCV_CHECK_EQ(static_cast<size_t>(key >> 24), r.inliers);
+    return r;
+}
+
+} // namespace
+
 BINCV_TEST(CudaRansac, TheRoundAndTheHostDriverPickTheSameWinnerOverTheSameHypotheses) {
     // Rung D, and the reason "the target is distributional" is weaker than this
     // comparison has to be. impl::ransacSample is a pure integer function of
@@ -486,71 +508,26 @@ BINCV_TEST(CudaRansac, TheRoundAndTheHostDriverPickTheSameWinnerOverTheSameHypot
     // the minimal sets the host driver draws in its first H iterations. Capping
     // the host at H makes the two searches the SAME search, and then the winner
     // is comparable directly rather than in distribution.
-    constexpr unsigned kH = 64;
     for (size_t count : kCounts) {
         if (count < 8) continue;  // the driver wants more than a minimal set
-        const Scene sc = makeScene(count, 23, 0x5EED + count);
-        DevArray<Point2f> dFrom(sc.from), dTo(sc.to);
-        DevArray<unsigned long long> dKey(size_t{1});
-        const unsigned long long zero = 0;
-        cudaMemcpy(dKey.get(), &zero, sizeof(zero), cudaMemcpyHostToDevice);
-        BINCV_CHECK_EQ(cudabench::ransacprobe::roundAsync(dFrom.get(), dTo.get(), count,
-                                                          kDefaultSeed, 0, kH, 0.004f,
-                                                          dKey.get(), nullptr),
-                       cudaSuccess);
-        BINCV_CHECK(launchOk());
-        const unsigned long long key = dKey.download()[0];
-
-        bincv::RansacParams rp;
-        rp.threshold = 0.004;
-        rp.maxIterations = static_cast<int>(kH);
-        std::vector<uint32_t> scratch(2 * bincv::ransacScratchWords(count));
-        EssentialMatrix e;
-        const bincv::RansacResult r = bincv::findEssentialMat(
-            sc.from.data(), sc.to.data(), count, rp,
-            bincv::RansacScratch{scratch.data(), count}, &e);
-
-        // A key still at 0 is what the host's found = false means, and nothing
-        // else may produce it: a zero-support model would pack to a nonzero key
-        // and win an atomicMax against an unset one.
-        BINCV_CHECK_EQ(key != 0ull, r.found);
-        if (r.found) BINCV_CHECK_EQ(static_cast<size_t>(key >> 24), r.inliers);
+        sameWinnerOnBothTargets(makeScene(count, 23, 0x5EED + count));
     }
+    // Collinear input: nearly every sample is refused, and the winner is the rare one
+    // that clears the solver's rank tolerance on both targets.
+    sameWinnerOnBothTargets(makeCollinearScene(64));
 }
 
 BINCV_TEST(CudaRansac, AnEmptyKeyIsWhatNoModelFoundLooksLike) {
-    // The reachable way to a zero key is a sample that produces no model at all:
-    // a minimal-set fit always supports its own five points, so no scene of
-    // general position yields a zero-support model. Collinear input drives the
-    // solver's rank-deficient return.
-    const Scene sc = makeCollinearScene(64);
-    DevArray<Point2f> dFrom(sc.from), dTo(sc.to);
-    DevArray<unsigned long long> dKey(size_t{1});
-    const unsigned long long zero = 0;
-    cudaMemcpy(dKey.get(), &zero, sizeof(zero), cudaMemcpyHostToDevice);
-    BINCV_CHECK_EQ(cudabench::ransacprobe::roundAsync(dFrom.get(), dTo.get(), 64,
-                                                      kDefaultSeed, 0, 64, 0.004f,
-                                                      dKey.get(), nullptr),
-                   cudaSuccess);
-    BINCV_CHECK(launchOk());
-    BINCV_CHECK_EQ(dKey.download()[0], 0ull);
-
-    // The host over the SAME 64 hypotheses is NOT required to agree here, and
-    // that is the finding rather than a gap: on this input it clears the solver's
-    // 1e-14 rank tolerance on exactly one of the 64 samples and the device does
-    // not. What is asserted is the device side's own contract -- no models, so
-    // no key -- and the host's verdict is printed beside it.
-    bincv::RansacParams rp;
-    rp.threshold = 0.004;
-    rp.maxIterations = 64;
-    std::vector<uint32_t> scratch(2 * bincv::ransacScratchWords(64));
-    EssentialMatrix e;
-    const bincv::RansacResult r = bincv::findEssentialMat(
-        sc.from.data(), sc.to.data(), 64, rp,
-        bincv::RansacScratch{scratch.data(), 64}, &e);
-    std::printf("  collinear, same 64 hypotheses: device key 0 (no model),"
-                " host found=%d\n",
-                r.found ? 1 : 0);
+    // The reachable way to a zero key is a sample that produces no model at all: a
+    // minimal-set fit always supports its own five points, so no model has zero
+    // support. Sixty-four copies of one correspondence give that on every sample: the
+    // design matrix has rank one, and what rounding leaves of its second column is a
+    // few 1e-16 against the solver's 1e-14, however the arithmetic is compiled.
+    Scene sc;
+    sc.from.assign(64, Point2f{0.25f, 0.5f});
+    sc.to.assign(64, Point2f{0.35f, 0.55f});
+    const bincv::RansacResult r = sameWinnerOnBothTargets(sc);
+    BINCV_CHECK(!r.found);
 }
 
 BINCV_TEST(CudaRansac, ADomainItCannotServeIsRefusedRatherThanLaunched) {
