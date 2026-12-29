@@ -2,264 +2,76 @@
 
 /// @file opticalFlow.hpp
 /// @brief Pyramidal Lucas-Kanade keypoint tracking over bit-packed frames.
-/// **API TIER 2** -- `cv::calcOpticalFlowPyrLK`'s role and call shape with
-/// deliberately different numerics. NOT bit-exact against OpenCV, and no
-/// such promise is available even in principle (see THE BOUNDARY below).
+/// **API TIER 2** -- `cv::calcOpticalFlowPyrLK`'s role and call shape with deliberately
+/// different numerics. NOT bit-exact against OpenCV.
 ///
-/// This is the library's **known hard problem**, and it takes route **(b)** of
-/// the two that are open to it. Lucas-Kanade warps its window to
-/// subpixel positions and bilinearly interpolates; that is continuous and does not
-/// bit-parallelize. Route (a) -- census/Hamming block matching at integer pixels,
-/// fully bit-parallel -- is a different algorithm and is ops/blockMatch.hpp, not
-/// this file. Route (b) keeps LK's numerics where LK's accuracy comes from and puts
-/// everything else on population counts.
+/// The tracker finds, for each keypoint of one frame, where it went in the next. It walks
+/// a ladder of pyramid levels from coarse to fine and at each level iterates a 2x2 solve
+/// over the window around the point. The window's sums are exact integers from population
+/// counts; only the position, the four bilinear weights and the solve are floating point,
+/// once per window per iteration.
 ///
-/// ===========================================================================
-/// THE BOUNDARY. WHICH SIDE OF THE BIT-PARALLEL / FLOATING-POINT LINE EACH PIECE
-/// FALLS ON -- THIS IS THE ARCHITECTURAL CLAIM THE FILE EXISTS TO TEST
-/// ===========================================================================
+/// **This header is the public operation**: the entry points, the ladder of levels and
+/// the loop over them. The rest, in the order a reader wants it:
 ///
-/// **BIT-PARALLEL, EXACT INTEGERS, NO PER-PIXEL FLOAT AT ALL:**
+/// | File | Holds |
+/// |---|---|
+/// | ops/opticalFlowTypes.hpp | `LKParams`, `LKArithmetic`, `LKLevel`, `LKLevelN` |
+/// | impl/lkPoint.hpp | one keypoint through one level: placement, gate, iteration, final pass |
+/// | impl/lkNarrow.hpp | the iteration in `float` and in integers |
+/// | impl/lkTrackBatch.hpp, impl/lkBatch_impl.hpp | eight keypoints at a time on AVX2 |
+/// | impl/lkWindowSums.hpp | a window's 2x2 matrix, its ten residual sums, its mean residual |
+/// | impl/lkSumsNeon.hpp, impl/lkWindowCount.hpp | the residual sums on NEON, and where a population count is software |
+/// | impl/lkWindow.hpp | a window's words: reading, shifting and staging them |
+/// | impl/lkContext.hpp, impl/lkArithmetic.hpp, impl/lkDiagnostics.hpp | one call's state, conversions, stage timing |
+/// | impl/lkConfig.hpp, impl/lkForms.hpp | the compile-time choices |
 ///
-/// 1. **Window extraction.** The 31x31 window is a `Rect` clipped against the
-/// level through `impl::clipRegion` and walked by `impl::visitRowWords` --
-/// the same two helpers every reduction in ops/reduce.hpp uses. No patch is
-/// ever copied out. The reference pipeline (the visual-inertial odometry system,
-/// not in this repository, that binCV was built to serve stage by stage; see
-/// docs/ARCHITECTURE.md) copies the warped patch and its derivative into
-/// per-invoker buffers (`winSize.area * 3` shorts = 5766 B at 31x31); this file
-/// copies nothing and needs no scratch buffer.
-/// 2. **The 2x2 normal-equations matrix `A`.** One call to ops/covariance.hpp's
-/// `gradientCovariance` -- four masked popcounts in one traversal, no scratch.
-/// Its three entries are EXACT INTEGERS, which is
-/// what lets the singularity test below be exact rather than epsilon-guarded.
-/// 3. **THE RESIDUAL `b = sum(diff * grad)`, WHICH IS ALSO POPCOUNTS.** This is
-/// the one place this file goes further than route (b) promised, and
-/// the reason is an identity rather than an optimization. Bilinear
-/// interpolation is LINEAR in the four taps, and the taps of a BINARY next
-/// frame are bits:
+/// docs/ARCHITECTURE.md section 11 has the derivation: which side of the bit-parallel /
+/// floating-point boundary each step falls on, why the residual is a population count,
+/// the reasons and measurements behind the deviations below, and the units.
 ///
-/// diff(z) = w00*T00(z) + w01*T01(z) + w10*T10(z) + w11*T11(z) - I(z)
+/// **WHERE IT DEPARTS FROM THE REFERENCE** (the pipeline's tracker and the OpenCV
+/// Lucas-Kanade invoker it calls, whose parameters are the defaults here):
 ///
-/// with `w..` the four bilinear weights -- CONSTANT over the whole window,
-/// because every pixel of the window is displaced by the same vector -- and
-/// `T00..T11` the next frame's four tap planes, each one bit per pixel. The
-/// gradient is ternary, so `sum(M * Ix)` over any bit-plane `M` is a SIGNED
-/// MASKED POPCOUNT, `popcount(magX & M) - 2*popcount(magX & M & signX)`.
-/// Therefore
+/// - **(i)** The previous window sits on the integer grid, at `floor(prevPt - halfWin)`.
+///   The whole subpixel displacement is carried on the next-frame side.
+/// - **(ii)** The window is clipped to the level, not padded.
+/// - **(iii)** Next-frame taps outside the level replicate the edge pixel.
+/// - **(iv)** The singularity test is exact: `det <= 0`, with no epsilon.
+/// - **(v)** The bit depth of each level is the caller's.
+/// - **(vi)** A level no larger than the window is ignored, not refused.
+/// - **(vii)** The range test on the returned position does not depend on `err`.
 ///
-/// b1 = w00*S(T00) + w01*S(T01) + w10*S(T10) + w11*S(T11) - S(I)
+/// **WHEN A POINT IS LOST.** Status is written only at level 0; at a coarser level the
+/// point is skipped and tried again at the next one.
 ///
-/// with `S(M) = sum over the window of M * Ix`, five exact integers. The
-/// bilinear interpolation is *performed*, at full precision, by five integer
-/// counts and four floating-point multiplies **per window per iteration** --
-/// not per pixel. Nothing is approximated and nothing is rounded before the
-/// four weights are applied; the reference, by contrast, rounds each
-/// interpolated sample to 14-bit fixed point (`CV_DESCALE`) at every pixel.
-/// 4. **The tracking error `err`.** Same identity: `|diff|` collapses because
-/// `I` is a bit, so `|Jinterp - I| = I + (1 - 2I)*Jinterp`, and the window sum
-/// is again five popcounts per tap plane. Bit-parallel, exact.
-/// 5. **The four tap planes themselves.** `T01` is `T00` shifted one pixel and
-/// `T1x` is one row down, so all four are word-aligned reads of the SAME two
-/// next-frame rows with a cross-word bit shift -- `impl::ReplicatedShiftedRow`
-/// below. No gather, no per-pixel address arithmetic.
+/// 1. The previous window's origin is out of range (`x < -winWidth || x >= width`, and
+///    likewise in y).
+/// 2. The window is degenerate: `minEig < minEigThreshold`, or a singular matrix.
+/// 3. The estimate's origin goes out of range, tested before every iteration and once
+///    more on the position returned.
+/// 4. The caller set `maxResidual` and the window's mean residual exceeds it.
 ///
-/// **FLOATING POINT, ONCE PER WINDOW PER ITERATION -- NEVER PER PIXEL:**
+/// Before any level, a point is also lost if a coordinate of it, or of its guess under
+/// `useInitialFlow`, is a NaN, an infinity or past 2^24.
 ///
-/// 6. The subpixel position itself, and the split of the flow into an integer
-/// tap offset and a fraction `(a, b)` in `[0, 1)`.
-/// 7. The four bilinear weights `w00 = (1-a)(1-b)`... `w11 = ab`.
-/// 8. The 2x2 solve `delta = -A^-1 b`, its determinant, and the minimum
-/// eigenvalue used to reject a degenerate window.
-/// 9. The iteration: `nextPt += delta`, the epsilon test, the oscillation test.
+/// **WHEN A POINT STOPS.** After `maxIterations`; when a step is no longer than `epsilon`;
+/// or when a step almost exactly undoes the one before it (within 0.01 px in both
+/// components), in which case the estimate backs off by half of it.
 ///
-/// So the per-pixel cost of this tracker is **integers and popcounts only**, and
-/// the floating point is O(iterations), not O(iterations * window area). That is a
-/// STRONGER result than route (b) was specified with -- that specification named
-/// only the window and the covariance -- and it is stated here rather than buried
-/// because the boundary IS the claim. What could not be moved across the line is
-/// items 6-9: the position, the weights and the solve are irreducibly continuous.
+/// **CONTRACTS**
 ///
-/// ===========================================================================
-/// WHAT IS DELIBERATELY DIFFERENT FROM THE REFERENCE, AND WHY
-/// ===========================================================================
-/// Ported from the reference pipeline's tracker and the vendored OpenCV LK
-/// invoker it calls, with that pipeline's parameters (win 31x31, maxLevel 3, maxCount 20,
-/// eps 0.03, minEig 0.001, BINARIZED derivative, 2x2-box pyrDown) -- all of which
-/// are this file's defaults, verbatim.
-///
-/// **(i) THE PREVIOUS WINDOW SITS ON THE INTEGER GRID.** The reference warps BOTH
-/// windows: it bilinearly interpolates the previous frame and its derivative at
-/// the fractional `prevPt`, then interpolates the next frame at `nextPt`. A
-/// bit-plane derivative cannot be interpolated -- the popcount identity the
-/// covariance rests on is exact only for values in {-1, 0, +1} -- so the previous
-/// window is anchored at `floor(prevPt - halfWin)` and the ENTIRE subpixel
-/// displacement is carried on the next-frame side. The estimated flow is
-/// unaffected: the residual still compares `I(z)` with `J(z + d)` for `d` the
-/// full-precision float flow, so `d` is what is being solved for either way. What
-/// moves is only WHICH pixels the aperture covers -- by at most half a pixel.
-/// **This is the concrete thing route (b) trades away**, and it is the reason
-/// this operation is Tier 2 rather than Tier 1.
-///
-/// **WHEN IT IS ACTIVE, AND WHAT IT MEASURES AT.** `floor(prevPt * scale -
-/// halfWin)` truncates nothing when `prevPt` is integral and `scale` is 1: an odd
-/// window makes `halfWin` integral too, so a freshly detected keypoint -- `Corner`
-/// carries `int x, y` -- has its level-0 aperture exactly where the reference would
-/// put it. It IS active at every coarse level, where `scale` makes the product
-/// fractional, and from the second frame of any track, because a caller feeds the
-/// float `nextPts` back in as the next `prevPts` (examples/vio_frontend.cpp does).
-/// So the half-pixel bound is real in a tracking loop and absent on a first step.
-/// Measured on a first step at integer keypoints -- the one case a synthetic
-/// single-warp harness can pose -- its cost on sub-pixel accuracy is not
-/// detectable: a single-level arm, which has no coarse level for it to act on,
-/// is no better than the four-level ladder (0.2487 vs 0.2393 px rms), and
-/// `cv::calcOpticalFlowPyrLK` given the SAME BITS lands in the same place
-/// (0.1423 px median against this tracker's 0.1358). What separates either of
-/// them from the 0.06 px they reach on grayscale is the binarization, not the
-/// anchoring. The multi-frame case is not measured and this note does not claim
-/// it is.
-///
-/// **(ii) THE WINDOW IS CLIPPED, NOT PADDED.** `buildOpticalFlowPyramid` allocates
-/// every pyramid level with a `winSize`-wide border on all four sides and fills it
-/// with BORDER_REFLECT_101 -- at 640x480 and a 31x31 window that is a 702x542
-/// buffer for a 640x480 level, **1.24x the level's own footprint, at every
-/// level**. binCV declines it: the window is intersected with the level exactly as
-/// ops/covariance.hpp and ops/reduce.hpp intersect every other region, so `A` and `b` are
-/// accumulated over the same clipped pixel set and the solve stays consistent.
-/// A window wholly outside gives `A = {0,0,0}`, a zero determinant, and a lost
-/// point -- a value, not an error.
-///
-/// **(iii) NEXT-FRAME TAPS OUTSIDE THE LEVEL REPLICATE.** A tap can fall outside
-/// even when the window pixel is inside, because the flow displaces it. Those bits
-/// read as the nearest edge pixel (BORDER_REPLICATE). Reflect-101 -- the
-/// reference's choice -- is a per-pixel index mapping and is not word-parallel;
-/// replicate is two mask-selects per word. Replicate also cannot manufacture a
-/// gradient outside the frame, which is the property reflect-101 was chosen for
-/// on the derivative.
-///
-/// **(iv) THE SINGULARITY TEST IS EXACT.** The reference guards `D < FLT_EPSILON`
-/// because its `D` is a float product of float box-filtered float Sobel outputs.
-/// Here `det = xx*yy - xy*xy` is a difference of products of exact popcounts: it
-/// is 0 or at least 1, and nothing lies between. The test is `det <= 0`, with no
-/// epsilon, for the same reason ops/corner.hpp's `> threshold` needs none.
-///
-/// **(v) THE BIT DEPTH PER LEVEL IS THE CALLER'S.** Every level of the `LKLevel`
-/// overload is binary: the popcount covariance is exact for a TERNARY derivative,
-/// which is what a ONE-bit level produces (ops/covariance.hpp promise 1). An N-bit
-/// level takes ops/covariance.hpp's bit-sliced weighted-sum form through the
-/// `LKLevelN` and `LKLevels` overloads below. **How many bits each level needs is
-/// a measurement, not a given**: 1/1/1/1 is what the 1-bit overload can express,
-/// and the 1/2/2/2 ladder the figures in this file were taken on is one point of
-/// that measurement, not a claim that it is right.
-///
-/// **(vi) A LEVEL NO LARGER THAN THE WINDOW IS IGNORED, NOT REFUSED.** The
-/// reference stops BUILDING levels at the first one that is not strictly larger
-/// than `winSize` (the reference tracker's `if (sz.width <=
-/// winSize.width || sz.height <= winSize.height)`) and truncates `maxLevel`. Here
-/// the caller owns the pyramid, so the same rule is applied at USE: levels
-/// are consumed as a prefix and one at or below the window size ends it. This is
-/// a deviation only in WHERE the rule lives. It is load-bearing for binCV in a way
-/// it is not for the reference: on such a level every window covers nearly the
-/// whole level, so every point gets nearly the same `A` and `b` -- and because
-/// binCV clips instead of padding, there is no border to make the windows differ.
-///
-/// **(vii) THE FINAL-POSITION RANGE TEST IS UNCONDITIONAL.** The reference
-/// re-tests the returned position and can set `status` false there, but only
-/// inside `if (status && err && level == 0...)` -- so its `status` depends on
-/// whether the caller asked for an error value. That is not reproduced: the test
-/// runs whether or not `err` is null, because `status` describes the position the
-/// caller is handed.
-///
-/// ===========================================================================
-/// THE ITERATION AND THE TERMINATION RULE, TAKEN FROM THE REFERENCE
-/// ===========================================================================
-/// The reference pipeline's LK invoker decides these, and all five are reproduced:
-///
-/// * **Coarse to fine, propagating by doubling.** At the coarsest level the
-/// estimate starts at the point itself (`useInitialFlow` off); at every
-/// finer level it starts at twice the level above's answer. The propagation
-/// happens for EVERY point before ANY point is tracked, and it happens even
-/// for points that were skipped at the level above -- so a point that leaves
-/// the frame at level 2 still arrives at level 1 with a doubled estimate.
-/// * **A point is LOST in exactly three ways**, and status is written **only at
-/// level 0** -- at coarser levels the point is skipped for that level and
-/// tried again at the next one:
-/// 1. the previous window's origin is out of range
-/// (`ip.x < -winWidth || ip.x >= width`, and likewise in y);
-/// 2. the window is degenerate -- `minEig < minEigThreshold` or a singular
-/// `det`;
-/// 3. the current estimate's origin goes out of range -- tested at the top
-/// of every iteration, and once more on the position finally returned
-/// (deviation (vii)).
-/// * **Up to `maxIterations` iterations**, clamped to [0, 100] as the reference
-/// clamps `criteria.maxCount`.
-/// * **Converged when `|delta|^2 <= epsilon^2`.** The reference squares
-/// `criteria.epsilon` once up front and compares `delta.ddot(delta)`; 0.03 px
-/// is the reference pipeline's value and the default here.
-/// * **The oscillation rule, which is NOT the epsilon rule.** From iteration 1
-/// on, if `|delta + prevDelta| < 0.01` in both components -- i.e. this step
-/// almost exactly undoes the last one -- the point is declared converged, the
-/// estimate is backed off by HALF the last step, and the loop breaks. Without
-/// it a point that lands between two pixels ping-pongs for all 20 iterations
-/// and finishes on whichever side the last step took it to.
-///
-/// ===========================================================================
-/// UNITS: WHY THERE IS A FACTOR OF 2 AND A CONSTANT NAMED FOR THE REFERENCE
-/// ===========================================================================
-/// binCV's pixels are {0, 1} and its binarized derivative is the raw `[-1, 0, 1]`
-/// tap, so `Ix` is `I(x+1) - I(x-1)`, which is TWICE the central difference
-/// `dI/dx`. The reference reaches the same place by a different route -- pixels in
-/// {0, 255}, derivative scaled by 16 in its binarized-derivative routine, intensity
-/// descaled by its fixed-point shift -- whose net effect is a gradient of `Ix/2`
-/// per unit intensity,
-/// identical. Substituting `g = Ix/2` into `delta = -A^-1 b` scales `A` by 1/4 and
-/// `b` by 1/2, so the step computed from the raw taps must be multiplied by
-/// **exactly 2** (`impl::kCentralDifferenceScale`). Dropping it would not diverge
-/// -- it is a damped Gauss-Newton step -- it would halve every step and stop early
-/// on the epsilon test, which is the kind of bug that looks like "slightly worse
-/// accuracy".
-///
-/// `minEigThreshold` is quoted in the REFERENCE's units so that
-/// the reference pipeline's 0.001 can be used verbatim.
-/// `impl::kReferenceMinEigScale` is the conversion, and it is a derivation and not
-/// a fitted constant: the reference's `A11` is `FLT_SCALE * sum(ixval^2)` with
-/// `ixval = 16*255*Ix`, i.e. `(16*255)^2 / 2^20 = 65025/4096 = 15.875244...` times
-/// binCV's integer `sumXX`; and its `minEig` divides the eigenvalue SUM by
-/// `2*w*h`, which is this eigenvalue divided by `w*h`.
-///
-/// ===========================================================================
-/// WHAT THIS FILE DOES NOT CLAIM
-/// ===========================================================================
-/// **Tracking across real image sequences is a separate, end-to-end question. ADVIO ships
-/// `.mov`; frame extraction and a comparison harness against the reference
-/// pipeline are end-to-end validation, on the far side of the library's input
-/// boundary. What is claimed here is measured against SYNTHETIC WARPS with
-/// EXACTLY KNOWN ground-truth displacement -- see tests/test_opticalflow.cpp for
-/// the tolerance, which is stated with its derivation BEFORE any error is
-/// measured.
-///
-/// ===========================================================================
-/// CONTRACTS
-/// ===========================================================================
-/// * **Views, never containers**. Every per-level argument is a
-/// `BinMatConstView`; `lkLevel` is the one convenience that names a
-/// container's planes into them.
-/// * **No heap, anywhere.** The keypoint arrays, the status array and the error
-/// array are the caller's. There is no scratch buffer of any kind -- not one
-/// byte -- because item 1 above never copies a patch out.
-/// * **Never throws.** Inconsistent arguments are programming
-/// errors reported by BINCV_ASSERT in debug and undefined in release. A track
-/// that fails reports `status[i] == 0`; that is a value, not an error. So does a point,
-/// or a guess under `useInitialFlow`, with a coordinate that is a NaN, an infinity or
-/// past 2^24.
-/// * **Read-only inputs**, so aliasing between any two inputs is unrestricted.
-/// The OUT arrays are a different matter: `nextPts` must not overlap `prevPts`.
-/// The level loop writes every `nextPts` entry before it reads any `prevPts`
-/// entry, so an in-place call tracks from the wrong anchor -- a BINCV_ASSERT,
-/// in the shape of the aliasing rule, rather than a documented hazard.
-/// * `nextPts` is written for every point at every level and holds LEVEL
-/// coordinates while the level loop runs; on return it holds level-0
-/// coordinates. This is the reference's own use of the same array.
+/// - **Views, never containers.** Every per-level argument is a `BinMatConstView`;
+///   `lkLevel` names a container's planes into them.
+/// - **No heap.** The keypoint, status and error arrays are the caller's, and there is no
+///   scratch buffer to supply. The stack it needs is `stagingStackBytes`.
+/// - **Never throws.** Inconsistent arguments are programming errors, reported by
+///   BINCV_ASSERT in debug and undefined in release. A track that fails reports
+///   `status[i] == 0`.
+/// - **Inputs may alias each other; `nextPts` must not overlap `prevPts`.** Every
+///   `nextPts` entry is written before any `prevPts` entry is read (a BINCV_ASSERT).
+/// - `nextPts` holds LEVEL coordinates while the level loop runs and level-0 coordinates
+///   on return, as the reference's does.
 
 #include <cmath>
 #include <cstddef>
@@ -689,8 +501,8 @@ inline const char* lkPathName() {
 /// the depth and are documented where they live:
 /// `impl::referenceMinEigScale` (the `minEigThreshold` conversion, which
 /// is what keeps the threshold meaning one thing across depths) and
-/// `impl::windowMeanAbsDiff` (the `err` term, the one piece of THE BOUNDARY
-/// that does not survive `N > 1`).
+/// `impl::windowMeanAbsDiff` (the `err` term, the one step that is per
+/// pixel at `N > 1`).
 /// @note `N == 1` here is the same computation as `LKLevel` above, through the
 /// generic code path rather than the hand-written one, and
 /// tests/test_opticalflow.cpp requires the two to agree exactly.

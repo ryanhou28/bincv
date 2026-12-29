@@ -20,8 +20,7 @@ inline namespace BINCV_ABI_NAMESPACE {
 namespace impl {
 
 /// @brief The factor the raw `[-1, 0, 1]` tap needs to become a central
-/// difference. See UNITS at the top of the file -- this is a derivation,
-/// not a tuning knob.
+/// difference. docs/ARCHITECTURE.md section 11 derives it (Units).
 constexpr double kCentralDifferenceScale = 2.0;
 
 /// @brief binCV's integer minimum eigenvalue, in the units the reference's
@@ -116,7 +115,7 @@ BINCV_HOST_DEVICE BINCV_LK_ALWAYS_INLINE long long floorToInteger(Real v) {
 /// @brief The five integer sums one gradient component's residual needs.
 /// @note `sum(T * Ix)` for each of the four tap planes, and `sum(I * Ix)` for the
 /// previous frame. The four bilinear weights combine them ONCE per window --
-/// see the residual identity at the top of the file.
+/// see the residual identity in docs/ARCHITECTURE.md section 11.
 struct TapSums {
     long long t00 = 0;
     long long t01 = 0;

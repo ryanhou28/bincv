@@ -473,8 +473,8 @@ inline void residualSumsSpans(const LKLevelN<N, WordType>& lv, const RegionWords
 /// **INTERNAL, and the generic-N form of the function above.**
 ///
 /// **THE RESIDUAL IDENTITY SURVIVES AN N-BIT ALPHABET UNCHANGED, AND THAT IS THE
-/// WHOLE REASON AN N-BIT TRACKER IS AFFORDABLE AT ALL.** Item 3 of THE BOUNDARY
-/// rests on bilinear interpolation being LINEAR in the four taps -- not on the
+/// WHOLE REASON AN N-BIT TRACKER IS AFFORDABLE AT ALL.** The residual
+/// identity (docs/ARCHITECTURE.md section 11) rests on bilinear interpolation being LINEAR in the four taps -- not on the
 /// taps being bits. A linear functional of a bit-sliced value is the weighted sum
 /// of its planes' popcounts, so widening the alphabet moves `sum(T * Ix)` from two
 /// popcounts to `2N^2` and changes nothing else: the four weights still leave the
@@ -493,8 +493,8 @@ inline void residualSumsSpans(const LKLevelN<N, WordType>& lv, const RegionWords
 /// latency. The count does not grow with N because `slicedSignedSum` folds
 /// its `N^2` terms internally.
 /// @note `4N` displaced row readers per row, not `4`. They are built once per row
-/// and are word-aligned reads of the same two next-frame rows per plane, so
-/// item 5 of THE BOUNDARY also survives: still no gather, still no per-pixel
+/// and are word-aligned reads of the same two next-frame rows per plane:
+/// still no gather, still no per-pixel
 /// address arithmetic.
 /// @tparam AlwaysStaged Every window this level type tracks has been staged (an
 /// on-demand level's, `LkLevelAlwaysStages`): only the staged arms are compiled, and
@@ -650,10 +650,10 @@ inline float windowMeanAbsDiff(const LKLevel<WordType>& lv, const RegionWords<Wo
 /// THIS IS THE ONE PIECE OF THE BIT-PARALLEL BOUNDARY THAT DOES NOT SURVIVE
 /// N > 1, AND IT IS STATED RATHER THAN QUIETLY APPROXIMATED
 /// ===========================================================================
-/// Items 1, 2, 3 and 5 of THE BOUNDARY at the top of this file all carry over to
+/// Steps 1, 2, 3 and 5 of docs/ARCHITECTURE.md section 11 all carry over to
 /// an N-bit alphabet unchanged, because every one of them is LINEAR in the
 /// intensity and a linear functional of a bit-sliced value is a weighted sum of
-/// its planes' popcounts. **Item 4 is the exception, and it is the only one.**
+/// its planes' popcounts. **Step 4 is the exception, and it is the only one.**
 /// `|Jinterp - I|` collapsed to `I + (1 - 2I)*Jinterp` because `I` is a BIT: with
 /// `Jinterp` in `[0, 1]` the SIGN of `Jinterp - I` is fixed by `I` alone, so the
 /// one nonlinearity in the operation never has to be evaluated. At N > 1 the sign

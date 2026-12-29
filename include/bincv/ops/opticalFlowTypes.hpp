@@ -109,7 +109,7 @@ struct LKParams {
     int winHeight = 31;    ///< window height in pixels, > 2
     int maxIterations = 20;      ///< per level, clamped to [0, 100] as the reference clamps
     float epsilon = 0.03f;       ///< converged when |delta| <= this, in pixels
-    float minEigThreshold = 0.001f;  ///< IN THE REFERENCE'S UNITS; see UNITS above
+    float minEigThreshold = 0.001f;  ///< IN THE REFERENCE'S UNITS; docs/ARCHITECTURE.md section 11
 
     /// Which level each keypoint enters the pyramid at. Defaults to
     /// the shipped behavior; nothing changes unless a caller asks for it.
@@ -220,7 +220,7 @@ struct LKLevel {
 };
 
 /// @brief Names a level's containers into an LKLevel. **API TIER 2.**
-/// @note The one container-shaped entry point in this file, in the shape
+/// @note The tracker's one container-shaped entry point, in the shape
 /// ops/derivative.hpp and ops/covariance.hpp use: the container knows which
 /// plane is magnitude and which is sign; the kernel does not.
 template <typename WordType>

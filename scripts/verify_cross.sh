@@ -4,7 +4,7 @@
 #
 # scripts/verify.sh covers whatever architecture it runs on, and only that one.
 # Each side has gated code the other never compiles: the NEON region in
-# ops/opticalFlow.hpp exists only on aarch64, the AVX2 paths in ops/pack.hpp
+# impl/lkSumsNeon.hpp exists only on aarch64, the AVX2 paths in ops/pack.hpp
 # only on x86_64. So this script asks `uname -m` what the host is and runs the
 # core-only and no-exceptions suites inside an emulated container of the OTHER
 # architecture -- aarch64 from an x86_64 host, x86_64 from an aarch64 host --

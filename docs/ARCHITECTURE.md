@@ -469,3 +469,162 @@ Build-system defines are reserved for what the compiler genuinely cannot know, s
 **Runtime dispatch is per-kernel, not per-call.** Marking a small hot function with a
 target attribute blocks inlining; measured during development, that cost 1.9× — more than
 the dispatch saved.
+
+## 11. The Lucas–Kanade tracker
+
+`calcOpticalFlowPyrLK` (`ops/opticalFlow.hpp`) is the library's known hard problem. The
+algorithm warps its window to subpixel positions and interpolates bilinearly, which is
+continuous and does not look bit-parallel. binCV keeps the numerics where Lucas–Kanade's
+accuracy comes from and puts everything else on population counts. Matching census codes at
+integer pixels, which is bit-parallel throughout, is a different algorithm with its own header
+(`ops/blockMatch.hpp`).
+
+### Which side of the boundary each step falls on
+
+**Per pixel there are only integers and population counts.** Floating point costs
+O(iterations), not O(iterations × window area).
+
+Exact integers, bit-parallel:
+
+1. **Reading the window.** It is a `Rect` clipped against the level by `impl::clipRegion`, as
+   every reduction in `ops/reduce.hpp` is, and its words are read in place. The reference copies
+   the warped patch and its derivative into per-invoker buffers (`winSize.area * 3` shorts,
+   5,766 B at 31×31). binCV copies no patch and asks the caller for no scratch buffer; what it
+   stages is the window's words, on the stack (`stagingStackBytes`).
+2. **The 2×2 matrix `A`.** Four masked population counts in one traversal
+   (`ops/covariance.hpp`). Its three entries are exact, which is what lets the singularity test
+   be exact.
+3. **The residual `b = sum(diff * grad)`**, by the identity below.
+4. **The tracking error `err`.** `I` is a bit, so `|Jinterp - I| = I + (1 - 2I) * Jinterp`, and
+   the window's sum is five population counts per tap plane. This one holds only at one bit per
+   pixel (`impl::windowMeanAbsDiff`).
+5. **The four tap planes.** `T01` is `T00` shifted by one pixel and `T1x` is one row down, so all
+   four are word reads of the same two next-frame rows with a cross-word shift. No gather, no
+   per-pixel address arithmetic.
+
+Floating point, once per window per iteration:
+
+6. the subpixel position, split into an integer tap offset and a fraction `(a, b)` in `[0, 1)`;
+7. the four bilinear weights, `w00 = (1-a)(1-b)` to `w11 = ab`;
+8. the solve `delta = -A^-1 b`, its determinant and the smaller eigenvalue;
+9. the iteration: the update, the epsilon test, the oscillation test.
+
+### Why the residual is a population count
+
+Bilinear interpolation is linear in its four taps, and the taps of a binary next frame are bits:
+
+```
+diff(z) = w00*T00(z) + w01*T01(z) + w10*T10(z) + w11*T11(z) - I(z)
+```
+
+The four weights are constant over the window, because every pixel of it is displaced by the same
+vector. The gradient is ternary, so the sum of `M * Ix` over any bit-plane `M` is a signed masked
+population count, `popcount(magX & M) - 2 * popcount(magX & M & signX)`. Writing `S(M)` for it,
+
+```
+b1 = w00*S(T00) + w01*S(T01) + w10*S(T10) + w11*S(T11) - S(I)
+```
+
+That is five exact integers and four multiplies per window per iteration. The interpolation is
+performed at full precision and nothing is rounded before the weights are applied. The reference
+rounds each interpolated sample to 14-bit fixed point (`CV_DESCALE`) at every pixel.
+
+### Where it departs from the reference, and why
+
+It is ported from the reference pipeline's tracker and the OpenCV Lucas–Kanade invoker that
+pipeline calls, with its parameters as defaults: window 31×31, four levels, 20 iterations,
+epsilon 0.03, minimum eigenvalue 0.001, a binarized derivative and a 2×2-box `pyrDown`.
+
+**(i) The previous window sits on the integer grid.** The reference warps both windows: it
+interpolates the previous frame and its derivative at the fractional `prevPt`, then the next frame
+at `nextPt`. A bit-plane derivative cannot be interpolated, because the population-count identity
+is exact only for values in {-1, 0, +1}. So the previous window is anchored at
+`floor(prevPt - halfWin)` and the whole subpixel displacement is carried on the next-frame side.
+The flow being solved for is the same, since the residual still compares `I(z)` with `J(z + d)`
+for the full-precision `d`. What moves is which pixels the aperture covers, by at most half a
+pixel. This is what the approach trades away, and why the operation is Tier 2.
+
+- *When it is active.* Not on a first step at level 0: an odd window makes `halfWin` integral and a
+  detected `Corner` has integer coordinates. It is active at every coarser level, where the scale
+  makes the product fractional, and from the second frame of any track, because a caller feeds
+  the float `nextPts` back in as the next `prevPts`.
+- *What it costs.* On a first step at integer keypoints, which is the one case a synthetic
+  single-warp harness can pose, nothing detectable. A single-level arm, with no coarse level for
+  it to act on, is no better than the four-level ladder (0.2487 against 0.2393 px rms), and
+  `cv::calcOpticalFlowPyrLK` given the same bits lands in the same place (0.1423 px median against
+  0.1358). What separates both from the 0.06 px they reach on grayscale is the binarization. The
+  multi-frame case is not measured.
+
+**(ii) The window is clipped, not padded.** `buildOpticalFlowPyramid` gives every level a
+`winSize`-wide BORDER_REFLECT_101 border on all four sides: a 702×542 buffer for a 640×480 level
+at a 31×31 window, 1.24× the level's own footprint. binCV intersects the window with the level as
+`ops/covariance.hpp` and `ops/reduce.hpp` do every other region, so `A` and `b` are accumulated over
+the same pixels and the solve stays consistent. A window wholly outside gives `A = 0`, a zero
+determinant and a lost point.
+
+**(iii) Next-frame taps outside the level replicate.** A tap can fall outside even when the window
+pixel is inside, because the flow displaces it. Reflect-101 is a per-pixel index mapping and is not
+word-parallel; replicating the edge is two mask-selects per word. It also cannot manufacture a
+gradient outside the frame, which is the property reflect-101 was chosen for on the derivative.
+
+**(iv) The singularity test is exact.** The reference guards `D < FLT_EPSILON` because its `D` is a
+float product of box-filtered float Sobel outputs. Here `det = xx*yy - xy*xy` is a difference of
+products of exact counts: it is 0 or at least 1. The test is `det <= 0`, with no epsilon, for the
+same reason `ops/corner.hpp`'s `> threshold` needs none.
+
+**(v) The bit depth of each level is the caller's.** The `LKLevel` overload is one bit throughout:
+the population-count covariance is exact for a ternary derivative, which is what a one-bit level
+produces. An N-bit level takes the bit-sliced weighted sums through `LKLevelN` and `LKLevels`. How
+many bits each level needs is a measurement; the 1/2/2/2 ladder the published figures use is one
+point of it.
+
+**(vi) A level no larger than the window is ignored, not refused.** The reference stops *building*
+levels at the first one that is not strictly larger than `winSize`. Here the caller owns the
+pyramid, so the same rule is applied at use: levels are consumed as a prefix, and one at or below
+the window size ends it. It matters more here than in the reference, because on such a level
+every window covers nearly the whole level and, with clipping and no padding, every point would
+get nearly the same `A` and `b`.
+
+**(vii) The final range test is unconditional.** The reference re-tests the returned position only
+inside `if (status && err && level == 0...)`, so its `status` depends on whether the caller asked
+for an error value. `status` describes the position the caller is handed, so binCV always tests.
+
+### The iteration
+
+The rules are the reference's own:
+
+- **Coarse to fine, by doubling.** At its coarsest level the estimate starts at the point itself,
+  unless `useInitialFlow` gives a guess, and at every finer level at twice the level above's
+  answer. This happens for every point before any point is tracked, points skipped at the level
+  above included, so a point that leaves the frame at level 2 still arrives at level 1.
+- **At most `maxIterations`**, clamped to [0, 100] as the reference clamps `criteria.maxCount`.
+- **Converged when `|delta|^2 <= epsilon^2`.**
+- **The oscillation rule is separate from the epsilon rule.** From the second iteration on, a step
+  that almost exactly undoes the last one (`|delta + prevDelta| < 0.01` in both components) ends
+  the loop and backs the estimate off by half a step. Without it, a point that lands between two
+  pixels goes back and forth for all 20 iterations and finishes on whichever side the last step took
+  it to.
+
+The three loss rules are listed at the top of `ops/opticalFlow.hpp`.
+
+### Units
+
+binCV's pixels are {0, 1} and its binarized derivative is the raw `[-1, 0, 1]` tap, so `Ix` is
+`I(x+1) - I(x-1)`, twice the central difference. The reference reaches the same gradient by another
+route: pixels in {0, 255}, a derivative scaled by 16, and intensity descaled by its fixed-point
+shift. Substituting `g = Ix/2` into `delta = -A^-1 b` scales `A` by 1/4 and `b` by 1/2, so the step
+computed from the raw taps is multiplied by **exactly 2** (`impl::kCentralDifferenceScale`).
+Dropping the factor would not diverge. It would halve every step and stop early on the epsilon
+test, which looks like slightly worse accuracy.
+
+`minEigThreshold` is quoted in the reference's units so that its 0.001 can be used as it is.
+`impl::kReferenceMinEigScale` converts, and is derived: the reference's `A11` is
+`FLT_SCALE * sum(ixval^2)` with `ixval = 16 * 255 * Ix`, which is
+`(16 * 255)^2 / 2^20 = 65025/4096 = 15.875244...` times binCV's integer `sumXX`, and its `minEig`
+divides the eigenvalue *sum* by `2*w*h`, which is this eigenvalue divided by `w*h`.
+
+### What the tests claim
+
+`tests/test_opticalflow.cpp` measures against synthetic warps whose displacement is known exactly,
+with a tolerance derived before any error is measured. Tracking across real image sequences is a
+separate question; [the feature-tracking report](reports/feature-tracking.md) answers it.
