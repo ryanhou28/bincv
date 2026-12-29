@@ -133,8 +133,8 @@ set_source_files_properties(src/descriptor.cu PROPERTIES COMPILE_OPTIONS "-fmad=
 #
 # src/corner.cu DELIBERATELY DOES NOT GET THIS FLAG, which is a correction to
 # this family's own design. `impl::minEigenValue` computes
-# `disc = d*d + 4.0*c*c` where BOTH products are exact integers -- corner.hpp's
-# PRECISION section bounds `D <= 5*blockSize^4`, far under 2^53 -- so their sum
+# `disc = d*d + 4.0*c*c` where BOTH products are exact integers -- docs/ARCHITECTURE.md
+# section 12 bounds `D <= 5*blockSize^4`, far under 2^53 -- so their sum
 # is exact and a fused multiply-add and a separate mul-then-add give
 # bit-identical results at every blockSize this library can express.
 # `0.5*(s - sqrt(disc))` offers no multiply-add to contract at all. Naming the

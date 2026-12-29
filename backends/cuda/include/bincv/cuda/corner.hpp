@@ -42,8 +42,8 @@
 ///
 /// **AND NO `-fmad=false` ON THIS FILE, WHICH IS A CORRECTION TO THE FAMILY'S
 /// OWN DESIGN.** The hazard the design guarded against does not exist here:
-/// `disc = d*d + 4.0*c*c` has BOTH products exact integers (corner.hpp's
-/// PRECISION section bounds `D <= 5*blockSize^4`, far under 2^53), so their sum
+/// `disc = d*d + 4.0*c*c` has BOTH products exact integers (docs/ARCHITECTURE.md
+/// section 12 bounds `D <= 5*blockSize^4`, far under 2^53), so their sum
 /// is exact and a fused multiply-add and a separate mul-then-add give bit-
 /// identical results at every blockSize this library can express.
 /// `0.5*(s - sqrt(disc))` offers no multiply-add to contract at all. The
@@ -121,8 +121,8 @@
 /// Two facts about the REPRESENTATION replace it, and both are the same fact.
 ///
 /// 1. **`CornerStronger` is a 64-bit unsigned comparison, and the key is the
-/// corner.** A response is never negative and never NaN (the PRECISION
-/// section below), so its IEEE bit pattern orders exactly as the float does;
+/// corner.** A response is never negative and never NaN (docs/ARCHITECTURE.md
+/// section 12), so its IEEE bit pattern orders exactly as the float does;
 /// `x` and `y` are below 65536. So
 /// `key = (~responseBits) << 32 | (0xFFFF - y) << 16 | (0xFFFF - x)`
 /// makes ASCENDING key order identical to `CornerStronger`, and the pack is

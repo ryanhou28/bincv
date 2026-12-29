@@ -46,7 +46,7 @@
 // 32-bit Arm of the M or R profile: Cortex-M, Cortex-R. In-order cores with no vector
 // unit, no population count, conversions between floating point and 32-bit integers only,
 // and a double-precision root and divide that are long unpipelined instructions or library
-// calls. The kernel forms shaped for that (impl/lkConfig.hpp, ops/corner.hpp, ransac.hpp,
+// calls. The kernel forms shaped for that (impl/lkConfig.hpp, cornerConfig.hpp, ops/ransac.hpp,
 // stereo.hpp) default on by this macro. A 32-bit A-profile core is left out: nothing has
 // been measured on one. `__arm__` excludes the 64-bit R-profile cores, which have NEON.
 // -------------------------------------------------------------------------------

@@ -23,7 +23,9 @@ Anything marked INTERNAL in its docstring is omitted here.
 - [`ops/bitslice.hpp`](#opsbitslicehpp) — 5 entries
 - [`ops/blockMatch.hpp`](#opsblockMatchhpp) — 4 entries
 - [`ops/census.hpp`](#opscensushpp) — 5 entries
-- [`ops/corner.hpp`](#opscornerhpp) — 14 entries
+- [`ops/corner.hpp`](#opscornerhpp) — 3 entries
+- [`ops/cornerResponse.hpp`](#opscornerResponsehpp) — 2 entries
+- [`ops/cornerTypes.hpp`](#opscornerTypeshpp) — 9 entries
 - [`ops/covariance.hpp`](#opscovariancehpp) — 2 entries
 - [`ops/denoise.hpp`](#opsdenoisehpp) — 1 entries
 - [`ops/denseDisparity.hpp`](#opsdenseDisparityhpp) — 7 entries
@@ -201,18 +203,32 @@ Anything marked INTERNAL in its docstring is omitted here.
 
 | | tier | |
 |---|---|---|
+| `selectGoodFeatures` | 2 | The quality threshold, 3x3 non-maximum suppression and minimum-distance spacing filter `cv::goodFeaturesToTrack` performs, over an existing response map |
+| `goodFeaturesToTrack` | 2 | `goodFeaturesToTrack` over a binarized ternary derivative pair: the response map, then the selection |
+| `goodFeaturesToTrackStreaming` | 2 | `goodFeaturesToTrack` over a THREE-ROW ring instead of a frame-sized response map |
+
+## `ops/cornerResponse.hpp`
+
+[`include/bincv/ops/cornerResponse.hpp`](../include/bincv/ops/cornerResponse.hpp)
+
+| | tier | |
+|---|---|---|
+| `cornerMinEigenValRow` | 2 | One ROW of the minimum-eigenvalue response map |
+| `cornerMinEigenVal` | 2 | The minimum-eigenvalue corner response at every pixel, from binarized ternary derivatives |
+
+## `ops/cornerTypes.hpp`
+
+[`include/bincv/ops/cornerTypes.hpp`](../include/bincv/ops/cornerTypes.hpp)
+
+| | tier | |
+|---|---|---|
 | `ResponseMap` *(struct)* | 3 | A caller-owned, non-owning view of a `float` response map |
 | `ConstResponseMap` *(struct)* | 3 | The read-only spelling of ResponseMap (the two-view-types rule) |
 | `Corner` *(struct)* | 2 | One detected corner: integer pixel coordinates and its response |
 | `GoodFeaturesParams` *(struct)* | 2 | The four parameters `goodFeaturesToTrack` takes, defaulted to the values the reference pipeline actually runs |
 | `CornerResult` *(struct)* | 3 | What `goodFeaturesToTrack` / `selectGoodFeatures` report back |
 | `CornerCandidate` *(struct)* | 3 | A candidate in the bounded-pool form's pool: eight bytes, where a `Corner` is twelve |
-| `cornerMinEigenVal` | 2 | The minimum-eigenvalue corner response at every pixel, from binarized ternary derivatives |
-| `selectGoodFeatures` | 2 | The quality threshold, 3x3 non-maximum suppression and minimum-distance spacing filter `cv::goodFeaturesToTrack` performs, over an existing response map |
-| `goodFeaturesToTrack` | 2 | `goodFeaturesToTrack` over a binarized ternary derivative pair: the response map, then the selection |
 | `kResponseRingRows` *(constant)* | 3 | Rows the streaming form's ring must have |
-| `cornerMinEigenValRow` | 2 | One ROW of the minimum-eigenvalue response map |
-| `goodFeaturesToTrackStreaming` | 2 | `goodFeaturesToTrack` over a THREE-ROW ring instead of a frame-sized response map |
 | `GradientSource` *(struct)* | 3 | The image a detection takes its gradient from, and the border the gradient is taken with -- `derivativeX` and `derivativeY`'s, defaulting as they do |
 | `gradientRowWords` | 3 | Words of scratch the on-demand detector needs at this width: three rows of both derivatives, `N + 1` planes each |
 

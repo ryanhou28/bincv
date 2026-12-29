@@ -88,7 +88,7 @@
 /// pipeline (the visual-inertial odometry system, not in this repository, that
 /// binCV was built to serve stage by stage; see docs/ARCHITECTURE.md) runs,
 /// over four runs whose ranking never changes. The advice above stands for
-/// large windows and is wrong for small ones; ops/corner.hpp carries the table.
+/// large windows and is wrong for small ones; docs/ARCHITECTURE.md section 12 has the table.
 /// Materializing `magX & magY` and `magX & magY & (signX ^ signY)` as
 /// frame-sized planes would make the third number slide too, at the cost of
 /// TWO frame-sized planes per pyramid level -- more than the one plane already

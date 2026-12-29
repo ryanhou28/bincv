@@ -330,8 +330,8 @@ __device__ inline void appendCandidateWarp(const DeviceCornerBuffer& buf, bool h
 }
 
 /// @brief Block maximum of `myMax`, then ONE atomicMax into the frame maximum.
-/// @note The bit pattern comparison IS the float comparison here: corner.hpp's
-/// PRECISION section proves a response is either exactly 0.0f or at least
+/// @note The bit pattern comparison IS the float comparison here: docs/
+/// ARCHITECTURE.md section 12 proves a response is either exactly 0.0f or at least
 /// `1/(2*blockSize^2)`, so it is never negative and never NaN.
 template <int Threads>
 __device__ inline void reduceFrameMax(float myMax, float* shared, uint32_t* maxBits) {
@@ -484,8 +484,8 @@ __global__ void mapCandidateKernel(DeviceImageConstView<float> map, DeviceCorner
 //
 // 1. **THE ORDERING KEY IS THE CORNER.** `impl::CornerStronger` is response
 //    descending, then y descending, then x descending. A response is either
-//    exactly 0.0f or at least 1/(2*blockSize^2) (corner.hpp's PRECISION
-//    section), so it is never negative and never NaN and its IEEE bit pattern
+//    exactly 0.0f or at least 1/(2*blockSize^2) (docs/ARCHITECTURE.md
+//    section 12), so it is never negative and never NaN and its IEEE bit pattern
 //    orders exactly as the float does. Packing
 //
 //        key = (~responseBits) << 32 | (0xFFFF - y) << 16 | (0xFFFF - x)
