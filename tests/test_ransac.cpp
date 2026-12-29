@@ -194,9 +194,11 @@ BINCV_TEST(Ransac, DegenerateAndUndersizedInputs) {
     RansacScratch sc{fl.data(), 2};
     const Correspondences two = makeScene(kTruth, 2, 0, 1);
     RansacParams p;
+    uint8_t twoMask[3] = {7, 7, 7};   // the third is past the end and must stay
     const RansacResult r =
-        estimateAffine2D(two.from.data(), two.to.data(), 2, p, sc, &untouched, nullptr);
+        estimateAffine2D(two.from.data(), two.to.data(), 2, p, sc, &untouched, twoMask);
     BINCV_CHECK_EQ(r.found, false);
+    BINCV_CHECK(twoMask[0] == 0 && twoMask[1] == 0 && twoMask[2] == 7);
     BINCV_CHECK_EQ(r.inliers, size_t{0});
     BINCV_CHECK_EQ(untouched.m[2], 1234.0f);
 

@@ -401,7 +401,10 @@ inline RansacResult ransac(const Model& model, const Point2f* from, const Point2
     BINCV_ASSERT(params.maxIterations > 0, "ransac: maxIterations must be positive");
 
     RansacResult out;
-    if (count < Model::kMinimalSetSize) return out;
+    if (count < Model::kMinimalSetSize) {
+        for (size_t i = 0; inlierMask != nullptr && i < count; ++i) inlierMask[i] = 0;
+        return out;
+    }
 
     BINCV_ASSERT(!scratch.empty(), "ransac: a non-empty problem needs scratch");
     BINCV_ASSERT(scratch.capacity >= count,
@@ -712,6 +715,7 @@ inline RansacResult ransac(const Point2f* from, const Point2f* to, size_t count,
     if (count == 0) return out;
     uint32_t* flags = new (std::nothrow) uint32_t[2 * ransacScratchWords(count)];
     if (flags == nullptr) {
+        for (size_t i = 0; inlierMask != nullptr && i < count; ++i) inlierMask[i] = 0;
         out.allocationFailed = true;
         return out;
     }
