@@ -279,9 +279,11 @@ run_configuration() {
     fi
     # A warning nvcc emitted but did not turn into an error (it forwards only
     # the host half to -Werror): the same belt-and-braces log scan verify.sh
-    # runs.
-    if grep -q "warning:" "${dir}.build.log"; then
-        grep "warning:" "${dir}.build.log"
+    # runs. nvcc's own front end writes "warning:" in CUDA 11 and, numbered,
+    # "warning #1675-D:" in later releases; both count.
+    local warning_re='warning( #[0-9]+(-D)?)?:'
+    if grep -Eq "${warning_re}" "${dir}.build.log"; then
+        grep -E "${warning_re}" "${dir}.build.log"
         echo "  BUILD EMITTED WARNINGS (${name})"
         exit 1
     fi
