@@ -7,11 +7,9 @@
 // slower than it should have on a Pi 4. Measured on this repo's own diagnostic, on the
 // reference device: 20.31 ms with NEON against 36.16 ms without, 1.78x.
 //
-// THE REAL GUARD FOR THAT IS NOT IN THIS FILE, and it cannot be: this suite links
-// `bincv_core`, so it would pass through the whole bug either way. The guard is in
-// core/simd.hpp itself, which derives `BINCV_HAVE_NEON` from the compiler's own
-// `__ARM_NEON` and `__aarch64__` macros rather than from a build-system define, so a
-// translation unit compiled with no defines at all still gets it; `scripts/verify_cross.sh`
+// The guard for that is in core/simd.hpp, which derives every gate from the compiler's own
+// macros and ignores a build-system define, so a translation unit compiled with no defines
+// at all still gets its arms; `scripts/verify_cross.sh`
 // and the native aarch64 CI job then compile and run every NEON region. What this file
 // pins is the reported STATUS being consistent with the build it is reporting on, which
 // is what a consumer logs and acts on.
@@ -44,9 +42,10 @@ BINCV_TEST(Simd, StatusAgreesWithTheBuildItDescribes) {
     BINCV_CHECK(!s.dsp);
 #elif defined(__arm__)
     // 32-bit ARM: every NEON kernel is aarch64-only, so NEON is never reported here,
-    // whatever the build defined; the DSP arms are reported exactly on M-profile.
+    // whatever the build defined; the DSP arms are reported on the M and R profiles.
     BINCV_CHECK(!s.neon);
-#if defined(__ARM_FEATURE_SIMD32) && defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+#if defined(__ARM_FEATURE_SIMD32) && defined(__ARM_ARCH_PROFILE) && \
+    (__ARM_ARCH_PROFILE == 'M' || __ARM_ARCH_PROFILE == 'R')
     BINCV_CHECK(s.dsp);
 #else
     BINCV_CHECK(!s.dsp);
@@ -86,7 +85,7 @@ BINCV_TEST(Simd, StatusAgreesWithTheBuildItDescribes) {
     }
 
     // The defines and the report are the same facts, so they cannot drift apart.
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     BINCV_CHECK(s.neon);
 #else
     BINCV_CHECK(!s.neon);
@@ -96,6 +95,15 @@ BINCV_TEST(Simd, StatusAgreesWithTheBuildItDescribes) {
 #else
     BINCV_CHECK(!s.dsp);
 #endif
+#if defined(BINCV_HAVE_AVX2)
+    BINCV_CHECK(s.avx2Compiled);
+#else
+    BINCV_CHECK(!s.avx2Compiled);
+#endif
+    BINCV_CHECK(int{s.neon} + int{s.dsp} + int{s.avx2Compiled} <= 1);
+    // An arm runs exactly where the report says one can.
+    BINCV_CHECK_EQ(bincv::impl::simdReady(true), s.neon || s.dsp || s.avx2Runtime);
+    BINCV_CHECK(!bincv::impl::simdReady(false));
 }
 
 BINCV_TEST_MAIN("test_simd")

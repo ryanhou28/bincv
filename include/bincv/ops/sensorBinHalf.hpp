@@ -56,11 +56,11 @@
 ///   unsigned compare too, and eight for 32 on AVX2, which makes both from saturating
 ///   subtracts and a maximum; the row pair is a pairwise widening add and a rounding
 ///   shift (`impl::sensorBinSimdEnabled`);
-/// - the ARMv7E-M DSP extension: `uqsub8` gives each byte's `max(p - q, 0)`, from which
+/// - the Arm DSP extension: `uqsub8` gives each byte's `max(p - q, 0)`, from which
 ///   the minimum is a plain subtract and the absolute difference an or; `usub8` against
 ///   the limit sets the GE flags `sel` reads; the rounded average is
 ///   `(p | q) - (((p ^ q) >> 1) & 0x7F7F7F7F)`, borrow-free by bytes; and the row pair
-///   is two `uxtab16` into 16-bit lanes (`impl::sensorBinDspEnabled`).
+///   is two `uxtab16` into 16-bit lanes (`impl::sensorBinSimdEnabled`).
 ///
 /// A core with neither runs the scalar body.
 ///
@@ -70,26 +70,9 @@
 #include <cstdint>
 #include <cstring>
 
-// BEFORE THE GATE: it defines BINCV_HAVE_NEON from the compiler's own macros.
-#include "../core/simd.hpp"
-
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 #include "../impl/dsp.hpp"
-
-#if defined(BINCV_DSP_EMULATED) || defined(BINCV_DSP_NATIVE)
-#define BINCV_SENSORBIN_DSP 1
-#endif
-// A test build that asks for the DSP arm on a host gets it there instead of the host's
-// own vector arm (impl/dsp.hpp). !__CUDACC__: a CUDA translation unit takes the
-// portable arm, as every other x86 arm's gate does.
-#if !defined(BINCV_DSP_EMULATED) && (defined(__x86_64__) || defined(__i386__)) && \
-    (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-#define BINCV_SENSORBIN_AVX2 1
-#include <immintrin.h>
-#elif !defined(BINCV_DSP_EMULATED) && defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#define BINCV_SENSORBIN_NEON 1
-#include <arm_neon.h>
-#endif
 
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
@@ -115,19 +98,10 @@ inline void sensorBinRowScalar(const uint8_t* r0, const uint8_t* r1, size_t outW
     }
 }
 
-inline uint32_t sensorBinLoad(const uint8_t* p) {
-    uint32_t v;
-    std::memcpy(&v, p, sizeof v);
-    return v;
-}
+/// @brief The vector arm, whichever the build has, on or off. **INTERNAL.**
+BINCV_ARM_SWITCH(sensorBinSimdEnabled, true)
 
-#if defined(BINCV_SENSORBIN_DSP)
-/// @brief The DSP arm on or off, for the board's comparison and the tests. **INTERNAL.**
-inline bool& sensorBinDspEnabled() {
-    static bool on = true;
-    return on;
-}
-
+#if defined(BINCV_HAVE_DSP)
 /// @brief Four column pairs at once: bytes of `p` (row 2y) against bytes of `q` (row
 /// 2y + 1), `lim` the limit in every byte. **INTERNAL.**
 inline uint32_t sensorBinPairsDsp(uint32_t p, uint32_t q, uint32_t lim) {
@@ -146,9 +120,9 @@ inline void sensorBinRowDsp(const uint8_t* r0, const uint8_t* r1, size_t outW, u
     size_t x = 0;
     for (; x + 4 <= outW; x += 4) {
         const uint32_t v0 =
-            sensorBinPairsDsp(sensorBinLoad(r0 + 2 * x), sensorBinLoad(r1 + 2 * x), lim);
+            sensorBinPairsDsp(dsp::loadWord(r0 + 2 * x), dsp::loadWord(r1 + 2 * x), lim);
         const uint32_t v1 =
-            sensorBinPairsDsp(sensorBinLoad(r0 + 2 * x + 4), sensorBinLoad(r1 + 2 * x + 4), lim);
+            sensorBinPairsDsp(dsp::loadWord(r0 + 2 * x + 4), dsp::loadWord(r1 + 2 * x + 4), lim);
         // [v0 + v1 + 1, v2 + v3 + 1] in two 16-bit lanes, halved, packed to bytes.
         const uint32_t s0 = dsp::uxtab16Ror8(dsp::uxtab16(rnd, v0), v0);
         const uint32_t s1 = dsp::uxtab16Ror8(dsp::uxtab16(rnd, v1), v1);
@@ -159,20 +133,7 @@ inline void sensorBinRowDsp(const uint8_t* r0, const uint8_t* r1, size_t outW, u
     }
     sensorBinRowScalar(r0 + 2 * x, r1 + 2 * x, outW - x, out + x, limit);
 }
-#endif
-
-#if defined(BINCV_SENSORBIN_AVX2)
-/// @brief The AVX2 arm on or off. **INTERNAL.**
-inline bool& sensorBinSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasSensorBinSimd() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes && sensorBinSimdEnabled();
-}
-
+#elif defined(BINCV_HAVE_AVX2)
 /// @brief Thirty-two column pairs, from 32 bytes of each row. **INTERNAL.**
 __attribute__((target("avx2"))) inline __m256i sensorBinPairsAvx2(const uint8_t* a,
                                                                   const uint8_t* b,
@@ -206,15 +167,7 @@ __attribute__((target("avx2"))) inline void sensorBinRowAvx2(const uint8_t* r0,
     }
     sensorBinRowScalar(r0 + 2 * x, r1 + 2 * x, outW - x, out + x, limit);
 }
-#elif defined(BINCV_SENSORBIN_NEON)
-/// @brief The NEON arm on or off. **INTERNAL.**
-inline bool& sensorBinSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasSensorBinSimd() { return sensorBinSimdEnabled(); }
-
+#elif defined(BINCV_HAVE_NEON)
 /// @brief Sixteen column pairs: `vrhadd` is `(p + q + 1) >> 1`, `vabd` the absolute
 /// difference. **INTERNAL.**
 inline uint8x16_t sensorBinPairsNeon(const uint8_t* a, const uint8_t* b, uint8x16_t lim) {
@@ -244,23 +197,18 @@ inline void sensorBinRowNeon(const uint8_t* r0, const uint8_t* r1, size_t outW, 
 /// @param r0,r1 Source rows `2y` and `2y + 1`, `2 * outW` pixels each.
 inline void sensorBinRow(const uint8_t* r0, const uint8_t* r1, size_t outW, uint8_t* out,
                          uint8_t limit) {
-#if defined(BINCV_SENSORBIN_AVX2)
-    if (hasSensorBinSimd()) {
-        sensorBinRowAvx2(r0, r1, outW, out, limit);
-        return;
-    }
-#elif defined(BINCV_SENSORBIN_NEON)
-    if (hasSensorBinSimd()) {
-        sensorBinRowNeon(r0, r1, outW, out, limit);
-        return;
-    }
-#endif
-#if defined(BINCV_SENSORBIN_DSP)
-    if (sensorBinDspEnabled()) {
+    if (simdReady(sensorBinSimdEnabled())) {
+#if defined(BINCV_HAVE_DSP)
         sensorBinRowDsp(r0, r1, outW, out, limit);
         return;
-    }
+#elif defined(BINCV_HAVE_AVX2)
+        sensorBinRowAvx2(r0, r1, outW, out, limit);
+        return;
+#elif defined(BINCV_HAVE_NEON)
+        sensorBinRowNeon(r0, r1, outW, out, limit);
+        return;
 #endif
+    }
     sensorBinRowScalar(r0, r1, outW, out, limit);
 }
 

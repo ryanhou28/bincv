@@ -59,12 +59,6 @@
 /// `BORDER_REFLECT_101`, so index -1 reads index 1 and index `w` reads index `w-2`.
 /// That is what makes the shipped defaults reproduce the reference exactly rather
 /// than approximately.
-// BEFORE THE GATE, NOT AFTER. This header defines BINCV_HAVE_NEON from the
-// compiler's own macros on aarch64, so an include-only integration still gets the
-// NEON kernels. Relying on transitive inclusion would not do -- this file evaluates
-// its gate before its first core include.
-#include "../core/simd.hpp"
-
 
 #include <cstddef>
 #include <cstdint>
@@ -72,29 +66,9 @@
 #include <type_traits>
 
 #include "../binMat.hpp"
-#include "../impl/kernel_util.hpp"
-
+#include "../core/simd.hpp"
 #include "../impl/dsp.hpp"
-
-// BINCV_DSP_EMULATED first: a test build that asks for the DSP arm on a host gets
-// it there instead of the host's own vector arm (impl/dsp.hpp).
-// !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
-// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
-#if defined(BINCV_DSP_EMULATED)
-#define BINCV_EDGE_DSP 1
-#include <cstring>
-#elif (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-#define BINCV_EDGE_AVX2 1
-#include <immintrin.h>
-#elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#define BINCV_EDGE_NEON 1
-#include <arm_neon.h>
-#elif defined(BINCV_DSP_NATIVE)
-// The ARMv7E-M / ARMv8-M DSP extension: four byte lanes in a general register, which
-// on a core with no vector unit is the widest arithmetic there is.
-#define BINCV_EDGE_DSP 1
-#include <cstring>
-#endif
+#include "../impl/kernel_util.hpp"
 
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
@@ -245,20 +219,10 @@ inline void edgeRowScalar(const SrcT* up, const SrcT* mid, const SrcT* dn, size_
 // The scalar body above stays: it is the border rule, the general `SrcT`, the general
 // `EdgeSpatial`, and the oracle `tests/test_edge.cpp` compares against.
 
-#if defined(BINCV_EDGE_AVX2)
-/// @brief Force the portable arm, for the benchmark and the tests: the rule is
-/// that a vector arm is switchable off and the benchmark shows it is on.
-/// **INTERNAL.**
-inline bool& edgeSimdEnabled() {
-    static bool on = true;
-    return on;
-}
+/// @brief The vector arm, whichever the build has, on or off. **INTERNAL.**
+BINCV_ARM_SWITCH(edgeSimdEnabled, true)
 
-inline bool hasEdgeSimd() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes && edgeSimdEnabled();
-}
-
+#if defined(BINCV_HAVE_AVX2)
 /// @brief `|a - b| >= tp` for thirty-two unsigned bytes, as a byte mask.
 __attribute__((target("avx2"))) inline __m256i edgePass32(__m256i a, __m256i b, int tp) {
     const __m256i d = _mm256_or_si256(_mm256_subs_epu8(a, b), _mm256_subs_epu8(b, a));
@@ -286,15 +250,7 @@ __attribute__((target("avx2"))) inline uint32_t edgeMask32(const uint8_t* rowUp,
                                              : _mm256_and_si256(px, py);
     return static_cast<uint32_t>(_mm256_movemask_epi8(m));
 }
-#elif defined(BINCV_EDGE_NEON)
-/// @brief Force the portable arm, for the benchmark and the tests. **INTERNAL.**
-inline bool& edgeSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasEdgeSimd() { return edgeSimdEnabled(); }
-
+#elif defined(BINCV_HAVE_NEON)
 inline uint8x16_t edgePass16(uint8x16_t a, uint8x16_t b, int tp) {
     const uint8x16_t d = vorrq_u8(vqsubq_u8(a, b), vqsubq_u8(b, a));
     return vceqq_u8(vqsubq_u8(vdupq_n_u8(static_cast<uint8_t>(tp)), d), vdupq_n_u8(0));
@@ -324,16 +280,7 @@ inline uint32_t edgeMask32(const uint8_t* rowUp, const uint8_t* row, const uint8
     }
     return out;
 }
-#elif defined(BINCV_EDGE_DSP)
-/// @brief Force the portable arm, for the board's arm comparison and the tests.
-/// **INTERNAL.**
-inline bool& edgeSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasEdgeSimd() { return edgeSimdEnabled(); }
-
+#elif defined(BINCV_HAVE_DSP)
 /// @brief Thirty-two pixels of the edge predicate as thirty-two bits, four byte lanes
 /// at a time. **INTERNAL.**
 /// @note `|a - b|` is `uqsub8(a, b) | uqsub8(b, a)`, as on the vector arms. The two
@@ -379,10 +326,7 @@ inline uint32_t edgeMask32(const uint8_t* rowUp, const uint8_t* row, const uint8
 
 /// @brief Force the unaligned arm on rows the aligned one could serve, so the board
 /// can time the two in one image. **INTERNAL.**
-inline bool& edgeAlignedRowEnabled() {
-    static bool on = true;
-    return on;
-}
+BINCV_ARM_SWITCH(edgeAlignedRowEnabled, true)
 
 /// @brief The narrowest row ending in a partial chunk (`width % 8 != 0`) that the
 /// aligned arm takes; a row of whole chunks takes it at any width. **INTERNAL.**
@@ -532,7 +476,7 @@ BINCV_EDGE_ALIGNED_ROW void edgeRowAligned(const SrcT* up, const SrcT* mid, cons
 #undef BINCV_EDGE_ALIGNED_ROW
 #endif
 
-#if defined(BINCV_EDGE_AVX2) || defined(BINCV_EDGE_NEON) || defined(BINCV_EDGE_DSP)
+#if defined(BINCV_HAVE_AVX2) || defined(BINCV_HAVE_NEON) || defined(BINCV_HAVE_DSP)
 /// @brief Whether the vector row serves this call. **INTERNAL.** Only the shipped
 /// shape -- 8-bit source, 32-bit words, the WIDE central difference -- because that is
 /// what the sensor stage runs; every other combination keeps the scalar body.
@@ -595,11 +539,11 @@ template <EdgeCombine C, EdgeRelation R, EdgeSpatial S, typename SrcT, typename 
 inline void edgeRow(const SrcT* up, const SrcT* mid, const SrcT* dn, size_t width,
                     WordType* out, SrcT threshold) {
     const EdgeDiff<SrcT> t = static_cast<EdgeDiff<SrcT>>(threshold);
-#if defined(BINCV_EDGE_AVX2) || defined(BINCV_EDGE_NEON) || defined(BINCV_EDGE_DSP)
+#if defined(BINCV_HAVE_AVX2) || defined(BINCV_HAVE_NEON) || defined(BINCV_HAVE_DSP)
     if constexpr (kEdgeVectorShape<S, SrcT, WordType>) {
         const int tp = static_cast<int>(t) + (R == EdgeRelation::Ge ? 0 : 1);
-        if (hasEdgeSimd() && width >= bitsPerWord<WordType>() + 2 && tp <= 255) {
-#if defined(BINCV_EDGE_DSP)
+        if (simdReady(edgeSimdEnabled()) && width >= bitsPerWord<WordType>() + 2 && tp <= 255) {
+#if defined(BINCV_HAVE_DSP)
             const uintptr_t rows = reinterpret_cast<uintptr_t>(up) |
                                    reinterpret_cast<uintptr_t>(mid) |
                                    reinterpret_cast<uintptr_t>(dn);

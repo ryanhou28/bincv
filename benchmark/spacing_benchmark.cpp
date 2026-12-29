@@ -70,9 +70,9 @@ int main() {
     std::printf("=== spacing new detections against live tracks ===\n");
     std::printf("%zux%zu, radius %.0f, %d interleaved rounds, minimum reported\n",
                 kWidth, kHeight, static_cast<double>(kRadius), kRounds);
-#if defined(BINCV_OCCUPANCY_AVX2)
+#if defined(BINCV_HAVE_AVX2)
     std::printf("distance arm: AVX2, eight live points per register\n");
-#elif defined(BINCV_OCCUPANCY_NEON)
+#elif defined(BINCV_HAVE_NEON)
     std::printf("distance arm: NEON, four live points per register\n");
 #else
     std::printf("distance arm: portable scalar (no vector arm compiled)\n");

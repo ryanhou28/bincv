@@ -118,13 +118,8 @@ size_t bitsWrong(const std::vector<W>& bits, size_t stride, size_t w, size_t h,
 }
 
 void setVectorArms(bool on) {
-#if defined(BINCV_EDGE_AVX2) || defined(BINCV_EDGE_NEON) || defined(BINCV_EDGE_DSP)
     impl::edgeSimdEnabled() = on;
-#endif
-#if defined(BINCV_MEDIAN_AVX2) || defined(BINCV_MEDIAN_NEON) || defined(BINCV_MEDIAN_DSP)
     impl::medianSimdEnabled() = on;
-#endif
-    (void)on;
 }
 
 /// The DSP arms' aligned-row forms, where they exist: off leaves the unaligned DSP
@@ -134,11 +129,9 @@ void setVectorArms(bool on) {
 size_t gEdgeTailMin = 0;
 
 void setAlignedArms(bool on) {
-#if defined(BINCV_EDGE_DSP)
+#if defined(BINCV_HAVE_DSP)
     impl::edgeAlignedRowEnabled() = on;
     impl::edgeAlignedTailMinWidth() = on ? gEdgeTailMin : impl::kEdgeAlignedTailMinWidth;
-#endif
-#if defined(BINCV_MEDIAN_DSP)
     impl::medianAlignedRowEnabled() = on;
 #endif
     (void)on;
@@ -146,7 +139,7 @@ void setAlignedArms(bool on) {
 
 /// How many arm settings sweepOne runs: all on, the aligned DSP rows off (DSP builds
 /// only), all off.
-#if defined(BINCV_EDGE_DSP) || defined(BINCV_MEDIAN_DSP)
+#if defined(BINCV_HAVE_DSP)
 constexpr int kArmSettings = 3;
 #else
 constexpr int kArmSettings = 2;
@@ -271,7 +264,7 @@ BINCV_TEST(MedianEdgeStream, EdgeTailAtTheLibrarysMinimum) {
     // The edge's aligned rows at the library's own partial-chunk minimum
     // (impl::kEdgeAlignedTailMinWidth): every residue mod 8 on both sides of it, so the
     // widths it declines and the widths it takes are both held to the oracle.
-#if defined(BINCV_EDGE_DSP)
+#if defined(BINCV_HAVE_DSP)
     gEdgeTailMin = impl::kEdgeAlignedTailMinWidth;
     const size_t lo = impl::kEdgeAlignedTailMinWidth - 8;
 #else
@@ -353,7 +346,7 @@ BINCV_TEST(MedianEdgeStream, OtherShapesTheAlignedMedianTakes) {
     constexpr MedianPattern<3> reordered{{{0, 1}, {-2, 0}, {0, 0}}};
     constexpr MedianPattern<3> upper{{{-1, 0}, {-1, 1}, {0, 0}}};
     for (const MedianPattern<3>* p : {&down, &reordered, &upper}) {
-#if defined(BINCV_MEDIAN_DSP)
+#if defined(BINCV_HAVE_DSP)
         size_t a = 0, b = 0, r = 0;
         BINCV_CHECK(impl::medianAlignedShape(*p, a, b, r));
 #endif
@@ -407,7 +400,7 @@ BINCV_TEST(MedianEdgeStream, ScratchIsTheNeighbourhood) {
                 4 * 34);
 }
 
-#if defined(BINCV_MEDIAN_DSP)
+#if defined(BINCV_HAVE_DSP)
 BINCV_TEST(MedianEdgeStream, DifferenceFormMedianIsExhaustivelyTheMedian) {
     // med3WordDiff, the M7's assembly median step for step (medianPairsAsm) and the C
     // that finishes its rows, against the median of three by sorting, for every triple

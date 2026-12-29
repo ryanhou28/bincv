@@ -75,22 +75,8 @@
 #include <chrono>
 #endif
 
-// The winner-take-all's vector arm. BEFORE THE GATE, NOT AFTER -- simd.hpp
-// defines BINCV_HAVE_NEON from the compiler's own macros on aarch64, so an
-// include-only integration still gets the NEON kernels, and BINCV_NO_NEON
-// remains the deliberate off-switch a benchmark times the scalar arm through.
-#include "../core/simd.hpp"
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#include <arm_neon.h>
-#endif
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-// !__CUDACC__: the portable arms for CUDA translation units, matching every
-// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
-#define BINCV_DENSE_AVX2 1
-#include <immintrin.h>
-#endif
-
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 #include "../impl/kernel_util.hpp"
 #include "bitslice.hpp"
 #include "census.hpp"
@@ -188,7 +174,7 @@ inline WordType censusWordShiftedRight(const WordType* row, size_t rowWords,
                                  static_cast<WordType>(lo >> (wb - r)));
 }
 
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
 /// @brief Two uint64 words of `laneShiftDown` -- words `i` and `i+1` of the
 /// result, whose reads (`i+s` .. `i+s+2`) the CALLER has bounds-checked; the
 /// scalar body keeps the words it cannot prove in-row. `j = 64*s + r`.
@@ -216,7 +202,7 @@ inline uint64x2_t censusShiftRightPair(const uint64_t* row, size_t i, size_t s,
     const int64x2_t shr = vdupq_n_s64(-static_cast<int64_t>(64u - r));
     return vorrq_u64(vshlq_u64(hi, shl), vshlq_u64(lo, shr));
 }
-#endif  // BINCV_HAVE_NEON && __aarch64__
+#endif  // BINCV_HAVE_NEON
 
 
 /// @brief `acc += v`, bit-sliced: `v` carries `vPlanes` planes, `acc` carries
@@ -267,7 +253,7 @@ inline WordType laneShiftDown(const WordType* row, size_t rowWords, size_t i, un
                                  static_cast<WordType>(b << (wb - r)));
 }
 
-#if defined(BINCV_DENSE_AVX2)
+#if defined(BINCV_HAVE_AVX2)
 /// @brief Four uint64 words of `laneShiftDown`; the caller has bounds-checked
 /// reads `i+s` .. `i+s+4`. Shift counts of 64 read as zero, so `r == 0`
 /// needs no branch -- same contract as the NEON pair. **INTERNAL.**
@@ -461,9 +447,9 @@ __attribute__((target("avx2"))) inline void accSlideRowAvx2(
     }
     for (; i < rowWords; ++i) scalarWord(i);
 }
-#endif  // BINCV_DENSE_AVX2
+#endif  // BINCV_HAVE_AVX2
 
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
 /// @brief The NEON arm of `planesAddShifted`. **INTERNAL.**
 inline void planesAddShiftedNeon(uint64_t* dst, const uint64_t* src, size_t planeCap,
                                  size_t rowWords, unsigned j, size_t srcPlanes) {
@@ -626,37 +612,25 @@ inline void accSlideRowNeon(uint64_t* acc, size_t accPlanes, size_t rowWords,
     }
     for (; i < rowWords; ++i) scalarWord(i);
 }
-#endif  // BINCV_HAVE_NEON && __aarch64__
+#endif  // BINCV_HAVE_NEON
 
-#if defined(BINCV_DENSE_AVX2) || (defined(BINCV_HAVE_NEON) && defined(__aarch64__))
-#define BINCV_DENSE_SIMD 1
-// The arm choice is read in loops that run ~150K times per frame, so both
-// halves are namespace-scope inline variables -- plain loads -- rather than
-// function-local statics, whose thread-safe init guard costs a fenced check
-// per call and measured 2% of the whole kernel on the reference device (a
-// Raspberry Pi 4).
-#if defined(BINCV_DENSE_AVX2)
-inline const bool kDenseSimdAvailable = __builtin_cpu_supports("avx2") != 0;
-#else
-inline const bool kDenseSimdAvailable = true;   // NEON is baseline on aarch64
+/// @brief The vector arm, whichever the build has, on or off. **INTERNAL.**
+BINCV_ARM_SWITCH(denseSimdEnabled, true)
+
+#if defined(BINCV_HAVE_AVX2)
+// Read about 150K times a frame, so the probe's answer is held where reading it is a
+// plain load: `cpuHasAvx2`'s own static checks its initialization on every call.
+inline const bool kDenseCpuHasAvx2 = cpuHasAvx2();
 #endif
-inline bool gDenseSimdOn = true;
 
-/// @brief Force the portable path, for the benchmark and the tests. **INTERNAL.**
-/// @note Not a tuning knob: it is how a vector arm is held to bit-exactness in
-/// ONE binary and how a benchmark shows the arm it timed -- the same contract
-/// packQuantSimdEnabled carries, for the same reason. It gates the
-/// NEON arm as well as the AVX2 one, so the check-count of the arm-equality
-/// test is the same on both architectures.
-inline bool& denseSimdEnabled() {
-    return gDenseSimdOn;
-}
-
-/// @brief Is a vector arm available AND enabled? Two plain loads. **INTERNAL.**
+/// @brief `simdReady(denseSimdEnabled())`, without the probe's check. **INTERNAL.**
 inline bool hasDenseSimd() {
-    return kDenseSimdAvailable && gDenseSimdOn;
+#if defined(BINCV_HAVE_AVX2)
+    return kDenseCpuHasAvx2 && denseSimdEnabled();
+#else
+    return simdReady(denseSimdEnabled());
+#endif
 }
-#endif  // BINCV_DENSE_SIMD
 
 /// @brief `dst += shift(src, j)` over `planes` plane rows, bit-sliced ripple,
 /// all arrays `planeCap` planes wide. **INTERNAL.**
@@ -667,7 +641,7 @@ inline void planesAddShifted(WordType* dst, const WordType* src, size_t planeCap
     // never read -- the ripple continues to planeCap in the two-op carry-only
     // form. The tree's runs are bounded per stage, and rippling seven planes
     // where four can be nonzero was a third of its work.
-#if defined(BINCV_DENSE_AVX2)
+#if defined(BINCV_HAVE_AVX2)
     if constexpr (std::is_same_v<WordType, uint64_t>) {
         if (hasDenseSimd()) {
             planesAddShiftedAvx2(dst, src, planeCap, rowWords, j, srcPlanes);
@@ -675,7 +649,7 @@ inline void planesAddShifted(WordType* dst, const WordType* src, size_t planeCap
         }
     }
 #endif
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     // The tree owns two thirds of the binary path's scalar time on the
     // reference device, so it is the one that pays for lanes.
     // Word-pair outer, planes inner, the carry in a REGISTER: the plane loop's
@@ -744,7 +718,7 @@ inline void planesAddShifted(WordType* dst, const WordType* src, size_t planeCap
 template <typename WordType>
 inline void planesLess(const WordType* h, const WordType* best, size_t planeCap,
                        size_t rowWords, WordType* maskOut) {
-#if defined(BINCV_DENSE_AVX2)
+#if defined(BINCV_HAVE_AVX2)
     if constexpr (std::is_same_v<WordType, uint64_t>) {
         if (hasDenseSimd()) {
             planesLessAvx2(h, best, planeCap, rowWords, maskOut);
@@ -752,7 +726,7 @@ inline void planesLess(const WordType* h, const WordType* best, size_t planeCap,
         }
     }
 #endif
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     // Same shape as the adder's arm: the per-word borrow chain that keeps the
     // scalar body word-inner rides in a register, two lanes at a time. No
     // shifted reads, so only an odd last word falls to scalar.
@@ -780,7 +754,7 @@ inline void planesLess(const WordType* h, const WordType* best, size_t planeCap,
 template <typename WordType>
 inline void planesSelect(WordType* best, const WordType* h, const WordType* mask,
                          size_t planeCap, size_t rowWords) {
-#if defined(BINCV_DENSE_AVX2)
+#if defined(BINCV_HAVE_AVX2)
     if constexpr (std::is_same_v<WordType, uint64_t>) {
         if (hasDenseSimd()) {
             planesSelectAvx2(best, h, mask, planeCap, rowWords);
@@ -788,7 +762,7 @@ inline void planesSelect(WordType* best, const WordType* h, const WordType* mask
         }
     }
 #endif
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     if constexpr (std::is_same_v<WordType, uint64_t>) {
         if (hasDenseSimd()) {
             planesSelectNeon(best, h, mask, planeCap, rowWords);
@@ -819,7 +793,7 @@ inline void accSlideRow(WordType* acc, size_t accPlanes, size_t rowWords,
                         const WordType* leftLeave, const WordType* rightLeave,
                         const WordType* leftEnter, const WordType* rightEnter,
                         WordType tailMask, int d) {
-#if defined(BINCV_DENSE_AVX2)
+#if defined(BINCV_HAVE_AVX2)
     if constexpr (std::is_same_v<WordType, uint64_t>) {
         if (hasDenseSimd()) {
             accSlideRowAvx2(acc, accPlanes, rowWords, leftLeave, rightLeave, leftEnter,
@@ -828,7 +802,7 @@ inline void accSlideRow(WordType* acc, size_t accPlanes, size_t rowWords,
         }
     }
 #endif
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     if constexpr (std::is_same_v<WordType, uint64_t>) {
         if (hasDenseSimd()) {
             accSlideRowNeon(acc, accPlanes, rowWords, leftLeave, rightLeave,

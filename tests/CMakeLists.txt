@@ -277,8 +277,8 @@ foreach(TEST_NAME ${BINCV_CORE_TESTS})
     bincv_add_test_target(${TEST_NAME} ${TEST_NAME}.cpp)
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 endforeach()
-# The DSP arms, on the host. They compile only where __ARM_FEATURE_SIMD32 is defined,
-# which no test host is, so these suites build the same sources a second time with
+# The DSP arms, on the host. They compile only for a Cortex-M or Cortex-R with the DSP
+# extension, which no test host is, so these suites build the same sources a second time with
 # BINCV_EMULATE_DSP: impl/dsp.hpp then models the instructions in portable C++ and the
 # DSP arms, aligned rows included, are held to the same oracles as every other arm, on
 # x86-64 and aarch64 alike. A test-only define, never a build to ship.
@@ -293,7 +293,7 @@ endforeach()
 # Lucas-Kanade's window-count arm is compiled only where it is the default -- a core
 # whose population count is software -- so this suite compiles it everywhere, and
 # Flow.WindowCountArmIsBitExact holds it to the other arm on whatever runs the tests.
-# The same for its narrowed conversions, M-profile's: Flow.NarrowConvertIsBitExact.
+# The same for its narrowed conversions, M- and R-profile's: Flow.NarrowConvertIsBitExact.
 # Switched off by default here as anywhere else, so every other case is unchanged.
 # And the Float and Fixed forms, compiled by default only where there is no double FPU:
 # Flow.NarrowArithmetic* hold them to their tolerances against the Double form.
@@ -301,7 +301,7 @@ target_compile_definitions(test_opticalflow PRIVATE BINCV_LK_WINDOW_COUNT=1
                                                     BINCV_LK_NARROW_CONVERT=1
                                                     BINCV_LK_NARROW_FORMS=1)
 # The same for goodFeaturesToTrack's square-root table, compiled by default only on
-# M-profile: Corner.RootTable_EveryWindowCount holds it to the root everywhere. And for
+# the M and R profiles: Corner.RootTable_EveryWindowCount holds it to the root everywhere. And for
 # the sweep's skip of groups with a zero response: Corner.GroupSkipIsTheSweepThatReadsEveryPixel,
 # and with it on, every other streaming case in both suites runs the skipping sweep.
 target_compile_definitions(test_corner PRIVATE BINCV_CORNER_ROOT_TABLE=1

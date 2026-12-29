@@ -1052,7 +1052,7 @@ multiple of 4.
   `cv::resize` matched at 8 and 16 bits, and the DSP arms held to the same oracles through
   `BINCV_EMULATE_DSP`.
 - **The box's default arm on this core is the fastest** by more than the ~1% layout band.
-  The DSP arm comes in three forms behind one switch (`impl::areaHalfDspForm`): the four
+  The DSP arm was timed in three forms: the four
   `uxtab16` of a lane in one dependent chain, the form the arm was first written in; the even
   and odd bytes summed
   in two independent pairs and joined by a plain add; and half the outputs by `uxtab16`,
@@ -1089,15 +1089,15 @@ median's and edge's aligned rows on, the edge's partial-chunk rows from 188 wide
 | scalar body | 919,713 | |
 | 32-bit SWAR | 604,031 | 1.52× the scalar body |
 | DSP, chained | 538,866 | 1.12× SWAR |
-| **DSP, tree (the default)** | **528,146** | 1.14× SWAR |
+| **DSP, tree (the library's)** | **528,146** | 1.14× SWAR |
 
 SWAR passes its rule, so it stays the default where the DSP extension is absent. The third
-DSP form, half the outputs by SWAR, was slower than both others alone and inside the stage,
-and is not in the library.
+DSP form, half the outputs by SWAR, was slower than both others alone and inside the stage.
+Only the tree form is in the library.
 
 | the fused stage, 752×480 in, 376×240 bits out | cycles |
 |---|---|
-| **DSP box, tree (the default)** | **1,129,099** |
+| **DSP box, tree (the library's)** | **1,129,099** |
 | DSP box, chained | 1,098,233 |
 | SWAR box | 1,207,198 |
 | scalar box | 1,522,149 |
@@ -1111,9 +1111,8 @@ frame, an earlier image timed the chained form at 491,944 and the tree at 528,32
 times them at 538,866 and 528,146. Each form moves by up to 9.5% between images while its
 own instructions do not, which is more than the gap between the forms in any of them and
 far more than the rule's ~1% band. The rule as written, read on this image alone, would keep
-the chained form; on the earlier ones it chose the tree. The tree form stays the default,
-and the choice is listed for the owner rather than flipped on a difference inside what
-layout moves.
+the chained form; on the earlier ones it chose the tree. With no form reliably the faster,
+the library keeps the tree and no switch between them.
 
 **The fused stream against the staged form: passes.** Staged with the same tree box,
 1,224,709 cycles, so the fused stream takes 7.8% fewer and holds 1,880 bytes against 4,512.

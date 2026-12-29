@@ -44,24 +44,16 @@
 #include <cstddef>
 #include <cstdint>
 
-// The comparison rows' vector arm. BEFORE THE GATE, NOT AFTER -- simd.hpp
-// defines BINCV_HAVE_NEON from the compiler's own macros on aarch64. The x86
-// arm is SSE2, which is baseline for x86-64, so neither arm needs a CPU probe;
-// the runtime switch below exists for the rule, not for dispatch.
-#include "../core/simd.hpp"
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#include <arm_neon.h>
-#define BINCV_CENSUS_SIMD 1
-#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-// !__CUDACC__: the portable row for CUDA translation units, matching every
-// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
-#include <emmintrin.h>
-#define BINCV_CENSUS_SIMD 1
-#endif
-
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 #include "../core/view.hpp"
 #include "../impl/kernel_util.hpp"
+
+// The comparison rows' vector arm. On x86 it is SSE2, which every x86-64 has, so
+// neither arm needs a CPU probe.
+#if defined(BINCV_HAVE_NEON) || (defined(BINCV_HAVE_AVX2) && defined(__SSE2__))
+#define BINCV_CENSUS_SIMD 1
+#endif
 
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
@@ -100,17 +92,12 @@ inline constexpr CensusPattern<24> kCensus5x5 = {
 namespace impl {
 
 #if defined(BINCV_CENSUS_SIMD)
-/// @brief Force the portable row, for the benchmark and the tests: the rule is
-/// that a vector arm is switchable off and the benchmark shows it is on.
-/// **INTERNAL.**
-inline bool& censusSimdEnabled() {
-    static bool on = true;
-    return on;
-}
+/// @brief The vector row on or off. **INTERNAL.**
+BINCV_ARM_SWITCH(censusSimdEnabled, true)
 
 /// @brief Sixteen comparison bits, LSB = lowest x: `n[i] > c[i]`. **INTERNAL.**
 inline unsigned censusMask16(const uint8_t* c, const uint8_t* n) {
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     const uint8x16_t weights = {1, 2, 4, 8, 16, 32, 64, 128,
                                 1, 2, 4, 8, 16, 32, 64, 128};
     const uint8x16_t gt = vcgtq_u8(vld1q_u8(n), vld1q_u8(c));

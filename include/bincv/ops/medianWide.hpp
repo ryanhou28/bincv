@@ -38,38 +38,13 @@
 /// against a replicated or reflected neighbour. ops/denoise.hpp records the same
 /// rule for the same reason.
 
-// BEFORE THE GATE, NOT AFTER. This header defines BINCV_HAVE_NEON from the
-// compiler's own macros on aarch64, so an include-only integration still gets the
-// NEON kernels. Relying on transitive inclusion would not do -- this file evaluates
-// its gate before its first core include.
-#include "../core/simd.hpp"
-
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include "../core/error.hpp"
-
+#include "../core/simd.hpp"
 #include "../impl/dsp.hpp"
-
-// BINCV_DSP_EMULATED first: a test build that asks for the DSP arm on a host gets
-// it there instead of the host's own vector arm (impl/dsp.hpp).
-// !__CUDACC__: a CUDA translation unit takes the portable arm, matching every
-// other x86 arm's gate (impl/binMat_impl.hpp has the full note).
-#if defined(BINCV_DSP_EMULATED)
-#define BINCV_MEDIAN_DSP 1
-#include <cstring>
-#elif (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-#define BINCV_MEDIAN_AVX2 1
-#include <immintrin.h>
-#elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#define BINCV_MEDIAN_NEON 1
-#include <arm_neon.h>
-#elif defined(BINCV_DSP_NATIVE)
-// The ARMv7E-M / ARMv8-M DSP extension: four byte lanes in a general register, which
-// on a core with no vector unit is the widest arithmetic there is.
-#define BINCV_MEDIAN_DSP 1
-#include <cstring>
-#endif
 
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
@@ -101,19 +76,10 @@ inline constexpr MedianPattern<5> kMedianReferencePlus{
 
 namespace impl {
 
-#if defined(BINCV_MEDIAN_AVX2)
-/// @brief Force the portable arm, for the benchmark and the tests. **INTERNAL.**
-inline bool& medianSimdEnabled() {
-    static bool on = true;
-    return on;
-}
+/// @brief The vector arm, whichever the build has, on or off. **INTERNAL.**
+BINCV_ARM_SWITCH(medianSimdEnabled, true)
 
-/// @brief Is AVX2 present? Asked once, not once per row. **INTERNAL.**
-inline bool hasMedianSimd() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes && medianSimdEnabled();
-}
-
+#if defined(BINCV_HAVE_AVX2)
 /// @brief `med3` for thirty-two pixels: `max(min(a,b), min(max(a,b), c))`.
 __attribute__((target("avx2"))) inline void med3Store(const uint8_t* a, const uint8_t* b,
                                                       const uint8_t* c, uint8_t* out) {
@@ -125,15 +91,7 @@ __attribute__((target("avx2"))) inline void med3Store(const uint8_t* a, const ui
     _mm256_storeu_si256(reinterpret_cast<__m256i*>(out),
                         _mm256_max_epu8(lo, _mm256_min_epu8(hi, vc)));
 }
-#elif defined(BINCV_MEDIAN_NEON)
-/// @brief Force the portable arm, for the benchmark and the tests. **INTERNAL.**
-inline bool& medianSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasMedianSimd() { return medianSimdEnabled(); }
-
+#elif defined(BINCV_HAVE_NEON)
 /// @brief `med3` for sixteen pixels. NEON is baseline on aarch64; nothing to dispatch on.
 inline void med3Store(const uint8_t* a, const uint8_t* b, const uint8_t* c, uint8_t* out) {
     const uint8x16_t va = vld1q_u8(a), vb = vld1q_u8(b), vc = vld1q_u8(c);
@@ -141,14 +99,7 @@ inline void med3Store(const uint8_t* a, const uint8_t* b, const uint8_t* c, uint
     const uint8x16_t hi = vmaxq_u8(va, vb);
     vst1q_u8(out, vmaxq_u8(lo, vminq_u8(hi, vc)));
 }
-#elif defined(BINCV_MEDIAN_DSP)
-inline bool& medianSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasMedianSimd() { return medianSimdEnabled(); }
-
+#elif defined(BINCV_HAVE_DSP)
 /// @brief Four medians of three: `max(min(a, b), min(max(a, b), c))`, seven DSP
 /// instructions sharing three compares. **INTERNAL.**
 inline uint32_t med3Word(uint32_t a, uint32_t b, uint32_t c) {
@@ -174,10 +125,7 @@ inline void med3Store(const uint8_t* a, const uint8_t* b, const uint8_t* c, uint
 
 /// @brief Force the unaligned arm on rows the aligned one could serve, so the board
 /// can time the two in one image. **INTERNAL.**
-inline bool& medianAlignedRowEnabled() {
-    static bool on = true;
-    return on;
-}
+BINCV_ARM_SWITCH(medianAlignedRowEnabled, true)
 
 /// @brief The same four medians from three saturating differences and four plain adds
 /// and subtracts, in the order `medianPairsAsm` computes them. **INTERNAL.**
@@ -238,14 +186,11 @@ inline bool medianAlignedShape(const MedianPattern<K>& pattern, size_t& a, size_
     }
 }
 
-#if defined(BINCV_SENSOR_ASM) && defined(BINCV_DSP_NATIVE) && defined(__thumb2__)
+#if defined(BINCV_SENSOR_ASM) && !defined(BINCV_EMULATE_DSP) && defined(__thumb2__)
 #define BINCV_MEDIAN_ASM 1
 /// @brief Use the assembly loop below on aligned rows with a row above (on), or the C
 /// forms (off). **INTERNAL.** Compiled only where `BINCV_SENSOR_ASM` asks for it.
-inline bool& medianAsmEnabled() {
-    static bool on = true;
-    return on;
-}
+BINCV_ARM_SWITCH(medianAsmEnabled, true)
 
 /// @brief The first `2 * pairs` words of an aligned row of medians, two words a step,
 /// scheduled by hand for the Cortex-M7. **INTERNAL.**
@@ -400,11 +345,11 @@ inline SrcT medianOf(SrcT (&v)[K]) {
 template <size_t K, typename SrcT>
 inline void medianRow(const SrcT* const (&rows)[K], size_t width, SrcT* out,
                       const MedianPattern<K>& pattern) {
-#if defined(BINCV_MEDIAN_DSP)
+#if defined(BINCV_HAVE_DSP)
     if constexpr (K == 3 && sizeof(SrcT) == 1) {
         size_t ka = 0, kb = 0, kr = 0;
-        if (hasMedianSimd() && medianAlignedRowEnabled() && width % 4 == 0 && width > 0 &&
-            medianAlignedShape(pattern, ka, kb, kr) && rows[kb] != nullptr &&
+        if (simdReady(medianSimdEnabled()) && medianAlignedRowEnabled() && width % 4 == 0 &&
+            width > 0 && medianAlignedShape(pattern, ka, kb, kr) && rows[kb] != nullptr &&
             rows[kr] == rows[kb] &&
             ((reinterpret_cast<uintptr_t>(rows[ka]) | reinterpret_cast<uintptr_t>(rows[kb]) |
               reinterpret_cast<uintptr_t>(out)) & 3u) == 0) {
@@ -449,7 +394,7 @@ inline void medianRow(const SrcT* const (&rows)[K], size_t width, SrcT* out,
     for (size_t x = 0; x < lo; ++x) checked(x);
 
     size_t x = lo;
-#if defined(BINCV_MEDIAN_AVX2) || defined(BINCV_MEDIAN_NEON) || defined(BINCV_MEDIAN_DSP)
+#if defined(BINCV_HAVE_AVX2) || defined(BINCV_HAVE_NEON) || defined(BINCV_HAVE_DSP)
     // ==================================================================
     // THE THREE-SAMPLE MEDIAN IS MIN AND MAX, AND NOTHING ELSE.
     //
@@ -463,12 +408,12 @@ inline void medianRow(const SrcT* const (&rows)[K], size_t width, SrcT* out,
     //
     // ONLY THE INTERIOR: every sample of every pixel it covers is inside its row.
     if constexpr (K == 3 && sizeof(SrcT) == 1) {
-#if defined(BINCV_MEDIAN_AVX2)
+#if defined(BINCV_HAVE_AVX2)
         constexpr size_t kStep = 32;
 #else
         constexpr size_t kStep = 16;
 #endif
-        if (hasMedianSimd()) {
+        if (simdReady(medianSimdEnabled())) {
             const ptrdiff_t d0 = pattern.offset[0].dx, d1 = pattern.offset[1].dx,
                             d2 = pattern.offset[2].dx;
             for (; x + kStep <= hi; x += kStep) {

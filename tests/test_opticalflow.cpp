@@ -1293,7 +1293,7 @@ void residualNeonMatchesScalar(const char* label) {
             }
         }
     }
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     const char* note = "NEON vs scalar";
 #elif defined(__x86_64__) || defined(_M_X64)
     // Since the x86 path is real at N == 2, so this comparison has teeth
@@ -2606,7 +2606,7 @@ void batchMatchesOracle(const char* label) {
                 bY[k] = ~oY[k];
             }
             bool batchRan = false;
-#if defined(BINCV_X86_LK_BATCH)
+#if defined(BINCV_HAVE_AVX2)
             if (bincv::impl::hasLkBatch()) {
                 std::vector<uint32_t> splitP(planeWords), splitN(planeWords);
                 bincv::impl::lkBatchResidual<N>(self.data(), t00.data(), t01.data(), t10.data(),
@@ -2639,7 +2639,7 @@ void batchMatchesOracle(const char* label) {
     std::printf("\n %s: %zu batches; oracle vs pixel sums %zu wrong, batch vs oracle %zu wrong "
                 "(batch %s)\n",
                 label, cases, oracleWrong, batchWrong,
-#if defined(BINCV_X86_LK_BATCH)
+#if defined(BINCV_HAVE_AVX2)
                 bincv::impl::hasLkBatch() ? "EXERCISED" : "not available on this machine"
 #else
                 "not compiled on this architecture"
@@ -4350,7 +4350,7 @@ BINCV_TEST(Flow, CovarianceNeonArmIsBitExact_uint32_t) {
         if (std::memcmp(&outA[i], &outB[i], sizeof(Point2f)) != 0) ++posDiff;
         if (std::memcmp(&errA[i], &errB[i], sizeof(float)) != 0) ++errDiff;
     }
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     const char* arm = "EXERCISED (NEON arm compiled)";
 #else
     const char* arm = "not compiled on this machine (scalar arm both times)";
@@ -4679,7 +4679,7 @@ BINCV_TEST(Flow, WindowCountArmIsBitExact) {
 // ---------------------------------------------------------------------------
 // The narrowed conversions (`impl::lkNarrowConvertEnabled()`): a 64-bit integer to
 // double, and a floor to a 64-bit integer, taken through 32 bits where the value fits.
-// Compiled and on by default only on M-profile, where the 64-bit conversions are
+// Compiled and on by default only on the M and R profiles, where the 64-bit conversions are
 // software; this suite compiles them everywhere (tests/CMakeLists.txt). The helpers at
 // and across the 32-bit boundary first, then whole trackings with the switch on and off
 // -- with the window-count arm and without, the reference window and a short one, and

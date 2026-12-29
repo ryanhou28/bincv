@@ -84,7 +84,7 @@ int main() {
     std::printf("=== what an initial-flow guess buys ===\n");
     std::printf("640x480, ladder 1/2/2/2, 31x31 window, %d interleaved rounds, minimum\n\n",
                 kRounds);
-#if defined(BINCV_X86_LK_BATCH)
+#if defined(BINCV_HAVE_AVX2)
     std::printf("shipped path: %s; the iteration counter only sees the SCALAR path,\n"
                 "because the keypoint batch does not go through `trackOnePoint` -- so the\n"
                 "table times BOTH and counts iterations on the one that can be counted.\n\n",
@@ -175,9 +175,7 @@ int main() {
         std::vector<uint8_t> status(n);
         std::vector<double> tShipped, tScalar;
         for (int r = 0; r < kRounds; ++r) {
-#if defined(BINCV_X86_LK_BATCH)
             bincv::impl::lkBatchEnabled() = true;
-#endif
             if (row.guess) out = seed; else out.assign(n, Point2f{});
             auto t0 = Clock::now();
             bincv::calcOpticalFlowPyrLK(levels, pts.data(), out.data(), status.data(), nullptr, n,
@@ -189,17 +187,13 @@ int main() {
             // not call `trackOnePoint`, so with the batch on the histogram records
             // nothing at all -- the first run of this benchmark reported 0.000
             // iterations for every arm and it read like a converged tracker.
-#if defined(BINCV_X86_LK_BATCH)
             bincv::impl::lkBatchEnabled() = false;
-#endif
             if (row.guess) out = seed; else out.assign(n, Point2f{});
             t0 = Clock::now();
             bincv::calcOpticalFlowPyrLK(levels, pts.data(), out.data(), status.data(), nullptr, n,
                                         params);
             tScalar.push_back(std::chrono::duration<double, std::nano>(Clock::now() - t0).count());
-#if defined(BINCV_X86_LK_BATCH)
             bincv::impl::lkBatchEnabled() = true;
-#endif
         }
 
         // ONE MORE CALL, WITH THE COUNTER ZEROED FIRST. `iterationTrace` ACCUMULATES:
@@ -208,15 +202,11 @@ int main() {
         // iterations per point-level against a cap of 20, which is impossible and was
         // the tell. Counting once, after the timing, keeps the timed loop clean too.
         std::fill(counts.begin(), counts.end(), 0u);
-#if defined(BINCV_X86_LK_BATCH)
         bincv::impl::lkBatchEnabled() = false;
-#endif
         if (row.guess) out = seed; else out.assign(n, Point2f{});
         bincv::calcOpticalFlowPyrLK(levels, pts.data(), out.data(), status.data(), nullptr, n,
                                     params);
-#if defined(BINCV_X86_LK_BATCH)
         bincv::impl::lkBatchEnabled() = true;
-#endif
 
         unsigned long long iterSum = 0;
         size_t pointLevels = 0;

@@ -14,6 +14,11 @@
 #   * There is no OS. No heap beyond what the link provides, no exceptions, no
 #     threads -- `-fno-exceptions -fno-rtti`, newlib, no vendor SDK.
 #
+# It also checks which 32-bit Arm cores compile the DSP extension's arms (core/simd.hpp):
+# the M and R profiles with the extension, and nothing else. A Cortex-R5 has the same
+# instructions, and a core that loses the arms computes the same answers more slowly, so
+# only a look at the compiled code notices.
+#
 # CORRECTNESS ONLY, AND COMPILE-ONLY. This gate does not execute anything: a
 # Cortex-M image cannot run on the host, and qemu-system emulation of a specific
 # part is a heavier dependency than a gate should carry; a cross-compiler
@@ -211,6 +216,38 @@ for fatal in "test_covariance_n_bound" "test_area_half_signed" \
         echo "    ok -- ${fatal} fails, as it must"
     fi
 done
+
+# --- the DSP arms, on the profiles that have them -----------------------------
+echo
+echo "  checking the DSP arms on Cortex-R5 and their absence elsewhere..."
+R5="-mcpu=cortex-r5 -mthumb -mfpu=vfpv3-d16 -mfloat-abi=hard"
+A7="-mcpu=cortex-a7 -mthumb -mfpu=neon-vfpv4 -mfloat-abi=hard"
+M0="-mcpu=cortex-m0 -mthumb"
+DSP_INSTRUCTIONS='uadd8|usub8|uqsub8|uhadd8|usada?8|uxtab16|sel'
+# suite, core flags, "dsp" or "none"
+dsp_check() {
+    local obj="${TMP_DIR}/$1.o" log="${TMP_DIR}/$1-dsp.log" count
+    # shellcheck disable=SC2086
+    if ! "${CXX}" $2 ${LANG_FLAGS} ${WARN} ${INCLUDES} -c "${SRC_DIR}/tests/$1.cpp" \
+            -o "${obj}" 2>"${log}"; then
+        echo "    FAILED: $1 does not compile for ${2%% *}"
+        grep -E 'error:' "${log}" | head -4 | sed 's/^/      /'
+        failed=$((failed + 1))
+        return
+    fi
+    count="$("${CXX%g++}objdump" -d "${obj}" | grep -cE "[[:space:]](${DSP_INSTRUCTIONS})[[:space:]]")"
+    if [[ ("$3" == dsp && ${count} -eq 0) || ("$3" == none && ${count} -ne 0) ]]; then
+        echo "    FAILED: $1 for ${2%% *} has ${count} DSP instructions; expected $3"
+        failed=$((failed + 1))
+    else
+        echo "    ok -- $1 for ${2%% *}: ${count} DSP instructions"
+    fi
+}
+for suite in test_edge test_median_wide test_resize_area_half test_sensor_bin_half; do
+    dsp_check "${suite}" "${R5}" dsp
+done
+dsp_check test_edge "${A7}" none
+dsp_check test_edge "${M0}" none
 
 # --- the library must link into a real image ---------------------------------
 # Compiling every suite proves the headers are portable. It does not prove the

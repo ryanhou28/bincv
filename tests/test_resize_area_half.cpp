@@ -58,23 +58,12 @@ std::vector<T> naiveAreaHalf(const std::vector<T>& in, size_t w, size_t h, size_
     return out;
 }
 
-enum Arm { kScalar, kSwar, kDsp, kDspTree, kVector };
-constexpr Arm kArms[] = {kScalar, kSwar, kDsp, kDspTree, kVector};
+/// kVector is whichever the build has: AVX2, NEON or DSP.
+enum Arm { kScalar, kSwar, kVector };
+constexpr Arm kArms[] = {kScalar, kSwar, kVector};
 
 bool setArm(Arm a) {
-#if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
     impl::areaHalfSimdEnabled() = a == kVector;
-#else
-    if (a == kVector) return false;
-#endif
-    const bool dspArm = a == kDsp || a == kDspTree;
-#if defined(BINCV_AREA_DSP)
-    impl::areaHalfDspEnabled() = dspArm;
-    impl::areaHalfDspForm() =
-        a == kDspTree ? impl::AreaHalfDspForm::Tree : impl::AreaHalfDspForm::Chain;
-#else
-    if (dspArm) return false;
-#endif
 #if defined(BINCV_AREA_SWAR)
     impl::areaHalfSwarEnabled() = a == kSwar;
 #else
@@ -84,13 +73,7 @@ bool setArm(Arm a) {
 }
 
 void restoreArms() {
-#if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
     impl::areaHalfSimdEnabled() = true;
-#endif
-#if defined(BINCV_AREA_DSP)
-    impl::areaHalfDspEnabled() = true;
-    impl::areaHalfDspForm() = impl::AreaHalfDspForm::Tree;
-#endif
 #if defined(BINCV_AREA_SWAR)
     impl::areaHalfSwarEnabled() = BINCV_AREA_SWAR_DEFAULT != 0;
 #endif

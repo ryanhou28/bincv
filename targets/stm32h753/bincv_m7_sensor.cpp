@@ -125,28 +125,13 @@ uint32_t timeChunked(uint32_t* bits) {
 }
 
 void setArms(bool on) {
-#if defined(BINCV_EDGE_DSP)
     bincv::impl::edgeSimdEnabled() = on;
-#endif
-#if defined(BINCV_MEDIAN_DSP)
     bincv::impl::medianSimdEnabled() = on;
-#endif
-    (void)on;
 }
 
-void setAligned(bool on) {
-#if defined(BINCV_EDGE_DSP)
-    bincv::impl::edgeAlignedRowEnabled() = on;
-#endif
-    (void)on;
-}
+void setAligned(bool on) { bincv::impl::edgeAlignedRowEnabled() = on; }
 
-void setMedianAligned(bool on) {
-#if defined(BINCV_MEDIAN_DSP)
-    bincv::impl::medianAlignedRowEnabled() = on;
-#endif
-    (void)on;
-}
+void setMedianAligned(bool on) { bincv::impl::medianAlignedRowEnabled() = on; }
 
 size_t wordsDiffer(const uint32_t* a, const uint32_t* b, size_t n) {
     size_t bad = 0;

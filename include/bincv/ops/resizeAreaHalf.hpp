@@ -37,15 +37,14 @@
 /// - 32-bit SWAR: four outputs a step from two words of each row, the pair sums in
 ///   16-bit lanes, for a core with no vector unit and no DSP extension
 ///   (`impl::areaHalfSwarEnabled`);
-/// - the ARMv7E-M DSP extension: `uxtab16` adds bytes 0 and 2 of a word -- or 1 and 3,
+/// - the Arm DSP extension: `uxtab16` adds bytes 0 and 2 of a word -- or 1 and 3,
 ///   rotated -- into two 16-bit lanes in one instruction, so a block's four pixels are
 ///   four instructions for two outputs, the rounding constant folded into the first
-///   (`impl::areaHalfDspEnabled`, and `impl::areaHalfDspForm` for how the four are
-///   scheduled).
+///   (`impl::areaHalfSimdEnabled`).
 ///
 /// The SWAR and DSP arms read four bytes of a row as one word with byte 0 in the low
 /// lane, which is the layout only on a little-endian machine, so they compile only
-/// where the compiler says it is one (`__BYTE_ORDER__`); elsewhere the scalar body runs.
+/// where the compiler says it is one; elsewhere the scalar body runs.
 ///
 /// ---------------------------------------------------------------------------
 /// WHICH ARM RUNS BY DEFAULT, AND WHERE THAT WAS MEASURED
@@ -54,9 +53,8 @@
 ///   thread. SWAR is off: it timed level with the scalar body, which the compiler
 ///   vectorizes. 32-bit x86 takes the same defaults, unmeasured. MSVC states no byte
 ///   order and compiles no AVX2 arm here, so it runs the scalar body.
-/// - Cortex-M7: the DSP arm, `Tree` form (below), 1.14x SWAR. SWAR is 1.52x the scalar
-///   body there, so it is the default on a core with neither a vector unit nor the DSP
-///   extension.
+/// - Cortex-M7: the DSP arm, 1.14x SWAR. SWAR is 1.52x the scalar body there, so it is
+///   the default on a core with neither a vector unit nor the DSP extension.
 /// - **aarch64: unmeasured.** The NEON arm is on by default, and SWAR behind it, by the
 ///   same reasoning as the measured targets; nothing has timed either there.
 ///
@@ -69,29 +67,13 @@
 #include <cstring>
 #include <type_traits>
 
-// BEFORE THE GATE: it defines BINCV_HAVE_NEON from the compiler's own macros.
-#include "../core/simd.hpp"
-
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 #include "../impl/dsp.hpp"
 
-// The word arms (SWAR, DSP) assume a little-endian word; see the file note.
+// The SWAR arm assumes a little-endian word; see the file note.
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define BINCV_AREA_SWAR 1
-#if defined(BINCV_DSP_EMULATED) || defined(BINCV_DSP_NATIVE)
-#define BINCV_AREA_DSP 1
-#endif
-#endif
-// A test build that asks for the DSP arm on a host gets it there instead of the host's
-// own vector arm (impl/dsp.hpp). !__CUDACC__: a CUDA translation unit takes the
-// portable arms, as every other x86 arm's gate does.
-#if !defined(BINCV_DSP_EMULATED) && (defined(__x86_64__) || defined(__i386__)) && \
-    (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-#define BINCV_AREA_AVX2 1
-#include <immintrin.h>
-#elif !defined(BINCV_DSP_EMULATED) && defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#define BINCV_AREA_NEON 1
-#include <arm_neon.h>
 #endif
 
 // Whether the SWAR arm is on by default: off on x86, where it timed level with the
@@ -121,10 +103,7 @@ inline void areaHalfRowScalar(const SrcT* r0, const SrcT* r1, size_t outW, SrcT*
 
 #if defined(BINCV_AREA_SWAR)
 /// @brief The 32-bit SWAR arm on or off. **INTERNAL.**
-inline bool& areaHalfSwarEnabled() {
-    static bool on = BINCV_AREA_SWAR_DEFAULT != 0;
-    return on;
-}
+BINCV_ARM_SWITCH(areaHalfSwarEnabled, BINCV_AREA_SWAR_DEFAULT != 0)
 
 /// @brief Four outputs from two pair-sum words, each holding two 16-bit lane sums with
 /// the rounding constant in: `[s0 s1]`, `[s2 s3]` -> bytes `o0 o1 o2 o3`. **INTERNAL.**
@@ -158,86 +137,35 @@ inline void areaHalfRowSwar(const uint8_t* r0, const uint8_t* r1, size_t outW, u
 }
 #endif
 
-#if defined(BINCV_AREA_DSP)
-/// @brief The DSP arm on or off, for the board's comparison and the tests. **INTERNAL.**
-inline bool& areaHalfDspEnabled() {
-    static bool on = true;
-    return on;
-}
+/// @brief The vector arm, whichever the build has, on or off. **INTERNAL.**
+BINCV_ARM_SWITCH(areaHalfSimdEnabled, true)
 
-/// @brief How the DSP arm sums a block. **INTERNAL.** Two forms, one switch, so the
-/// board times both in one image:
-/// - `Chain`: each lane sum is four dependent `uxtab16`, the rounding constant folded
-///   into the first;
-/// - `Tree`: the even and odd bytes summed in two independent pairs of `uxtab16` and
-///   joined by one plain add, so the dependent chain is three deep instead of four.
-///
-/// `Tree` is the default. On a Cortex-M7 neither form is reliably the faster: their
-/// order turns over with the layout of the image around them, though their own
-/// instructions do not change. Inside the fused half-size sensor stage
-/// (ops/areaHalfMedianEdgeStream.hpp) one image timed `Tree` at 1,157,212 cycles a
-/// 752x480 frame against `Chain`'s 1,234,761, another at 1,129,099 against 1,098,233;
-/// alone over a frame, 528,323 against 491,944 in one and 528,146 against 538,866 in
-/// another. Either form moves by up to 9.5% between images, more than the gap between
-/// them in any one.
-enum class AreaHalfDspForm { Chain, Tree };
-
-inline AreaHalfDspForm& areaHalfDspForm() {
-    static AreaHalfDspForm f = AreaHalfDspForm::Tree;
-    return f;
-}
-
-/// @brief Two pair-sum lanes of one row-pair word by the DSP form `F`. **INTERNAL.**
-template <AreaHalfDspForm F>
+#if defined(BINCV_HAVE_DSP)
+/// @brief Two pair-sum lanes of one row-pair word: the even and the odd bytes summed in
+/// two independent pairs of `uxtab16`, the rounding constant folded into the first, and
+/// joined by one plain add. **INTERNAL.**
 inline uint32_t areaHalfLanesDsp(uint32_t a, uint32_t b) {
     constexpr uint32_t rnd = 0x00020002u;
-    if constexpr (F == AreaHalfDspForm::Tree) {
-        const uint32_t even = dsp::uxtab16(dsp::uxtab16(rnd, a), b);
-        const uint32_t odd = dsp::uxtab16Ror8(dsp::uxtab16Ror8(0u, a), b);
-        return even + odd;  // each lane at most 1,022: no carry crosses into the next
-    } else {
-        return dsp::uxtab16Ror8(dsp::uxtab16(dsp::uxtab16Ror8(dsp::uxtab16(rnd, a), a), b), b);
-    }
+    const uint32_t even = dsp::uxtab16(dsp::uxtab16(rnd, a), b);
+    const uint32_t odd = dsp::uxtab16Ror8(dsp::uxtab16Ror8(0u, a), b);
+    return even + odd;  // each lane at most 1,022: no carry crosses into the next
 }
 
 /// @brief The DSP arm, four outputs a step. **INTERNAL.**
 /// @note Eight outputs a step, two independent chains, measured slower on the M7
 /// (537,692 against 517,073 cycles a 752x480 frame): the loop then runs out of
 /// registers.
-template <AreaHalfDspForm F>
-inline void areaHalfRowDspForm(const uint8_t* r0, const uint8_t* r1, size_t outW,
-                               uint8_t* out) {
+inline void areaHalfRowDsp(const uint8_t* r0, const uint8_t* r1, size_t outW, uint8_t* out) {
     size_t x = 0;
     for (; x + 4 <= outW; x += 4) {
         const uint32_t a0 = dsp::loadWord(r0 + 2 * x), a1 = dsp::loadWord(r0 + 2 * x + 4);
         const uint32_t b0 = dsp::loadWord(r1 + 2 * x), b1 = dsp::loadWord(r1 + 2 * x + 4);
-        const uint32_t o = areaHalfPack(areaHalfLanesDsp<F>(a0, b0), areaHalfLanesDsp<F>(a1, b1));
+        const uint32_t o = areaHalfPack(areaHalfLanesDsp(a0, b0), areaHalfLanesDsp(a1, b1));
         std::memcpy(out + x, &o, 4);
     }
     areaHalfRowScalar(r0 + 2 * x, r1 + 2 * x, outW - x, out + x);
 }
-
-inline void areaHalfRowDsp(const uint8_t* r0, const uint8_t* r1, size_t outW, uint8_t* out) {
-    if (areaHalfDspForm() == AreaHalfDspForm::Tree) {
-        areaHalfRowDspForm<AreaHalfDspForm::Tree>(r0, r1, outW, out);
-    } else {
-        areaHalfRowDspForm<AreaHalfDspForm::Chain>(r0, r1, outW, out);
-    }
-}
-#endif
-
-#if defined(BINCV_AREA_AVX2)
-/// @brief The AVX2 arm on or off. **INTERNAL.**
-inline bool& areaHalfSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasAreaHalfSimd() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes && areaHalfSimdEnabled();
-}
-
+#elif defined(BINCV_HAVE_AVX2)
 /// @brief Sixteen rounded block means as 16-bit lanes, from 32 bytes of each row.
 /// `maddubs` against ones sums each horizontal pair into a 16-bit lane, one add takes
 /// the row below, and the rounding is an add and a shift. **INTERNAL.**
@@ -265,15 +193,7 @@ __attribute__((target("avx2"))) inline void areaHalfRowAvx2(const uint8_t* r0,
     }
     areaHalfRowScalar(r0 + 2 * x, r1 + 2 * x, outW - x, out + x);
 }
-#elif defined(BINCV_AREA_NEON)
-/// @brief The NEON arm on or off. **INTERNAL.**
-inline bool& areaHalfSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasAreaHalfSimd() { return areaHalfSimdEnabled(); }
-
+#elif defined(BINCV_HAVE_NEON)
 /// @brief Sixteen outputs a step: `uaddlp` sums each horizontal pair into a 16-bit lane,
 /// `uadalp` adds the row below's, and `rshrn #2` is `(s + 2) >> 2` narrowed -- the
 /// rule in one instruction. **INTERNAL.**
@@ -301,23 +221,18 @@ inline void areaHalfRow(const SrcT* r0, const SrcT* r1, size_t outW, SrcT* out) 
         const uint8_t* a = reinterpret_cast<const uint8_t*>(r0);
         const uint8_t* b = reinterpret_cast<const uint8_t*>(r1);
         uint8_t* o = reinterpret_cast<uint8_t*>(out);
-#if defined(BINCV_AREA_AVX2)
-        if (hasAreaHalfSimd()) {
-            areaHalfRowAvx2(a, b, outW, o);
-            return;
-        }
-#elif defined(BINCV_AREA_NEON)
-        if (hasAreaHalfSimd()) {
-            areaHalfRowNeon(a, b, outW, o);
-            return;
-        }
-#endif
-#if defined(BINCV_AREA_DSP)
-        if (areaHalfDspEnabled()) {
+        if (simdReady(areaHalfSimdEnabled())) {
+#if defined(BINCV_HAVE_DSP)
             areaHalfRowDsp(a, b, outW, o);
             return;
-        }
+#elif defined(BINCV_HAVE_AVX2)
+            areaHalfRowAvx2(a, b, outW, o);
+            return;
+#elif defined(BINCV_HAVE_NEON)
+            areaHalfRowNeon(a, b, outW, o);
+            return;
 #endif
+        }
 #if defined(BINCV_AREA_SWAR)
         if (areaHalfSwarEnabled()) {
             areaHalfRowSwar(a, b, outW, o);

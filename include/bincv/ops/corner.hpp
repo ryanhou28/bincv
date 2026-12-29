@@ -376,6 +376,7 @@
 #include <utility>      // declval -- whether an admit policy lists runs
 
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 #include "../core/types.hpp"
 #include "../core/view.hpp"
 #include "../quantMat.hpp"
@@ -384,18 +385,13 @@
 // two sums that slide. Nothing here writes a word loop.
 #include "reduce.hpp"
 
-// The non-maximum suppression prefilter's vector path, gated the way
-// ops/pack.hpp gates the packer's: selected at RUN TIME so the baseline ISA is
-// unchanged and a benchmark can time both arms.
-//
-// IT IS ATTACHED TO THE STREAMING FORM ONLY. That is the recommended path at
-// the reference pipeline's blockSize 3, the one with the smaller working set
-// (12.56 B/pixel against the frame map's 16.54) and the one the reports
-// publish. The frame-map form keeps the scalar scan: it is a different caller's
+// The non-maximum suppression prefilter's vector path IS ATTACHED TO THE STREAMING FORM
+// ONLY. That is the recommended path at the reference pipeline's blockSize 3, the one
+// with the smaller working set (12.56 B/pixel against the frame map's 16.54) and the one
+// the reports publish. The frame-map form keeps the scalar scan: it is a different caller's
 // path, and an arm nobody has measured there would be an arm nobody has priced.
-// !__CUDACC__: no vector arm is reachable from device code.
 //
-// x86 ONLY, AND THAT IS A MEASUREMENT RATHER THAN AN OVERSIGHT. A NEON arm was
+// AVX2 ONLY, AND THAT IS A MEASUREMENT RATHER THAN AN OVERSIGHT. A NEON arm was
 // written, compiled and run on the reference device, and it LOST: 43.936 ns per
 // pixel against the scalar path's 43.395, at 0.13% and 0.30% spread, so the
 // regression is several times the noise. AVX2 tests eight pixels per step where
@@ -403,21 +399,16 @@
 // scalar path short-circuits on a cheap threshold compare that rejects ~97% of
 // pixels. At four lanes that trade does not pay. The arm is gated to the ISA it
 // was measured to help on, not to every ISA that could host it.
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && \
-    !defined(__CUDACC__)
-#define BINCV_CORNERNMS_AVX2 1
-#define BINCV_CORNERNMS_SIMD 1
-#include <immintrin.h>
-#endif
 
 // The 3x3 response's square root FROM A TABLE (`impl::minEigenValue3x3`): selected by
-// default on M-profile Arm, where a double-precision root is a long unpipelined
+// default on M- and R-profile Arm, where a double-precision root is a long unpipelined
 // instruction or, without a double FPU, a library call -- and every pixel with a
 // gradient in its window pays one. On the Cortex-M7 detection measured 1.47x faster
-// for it, for 2,984 bytes of flash (targets/stm32h753/README.md). Compiled there, or where a translation unit asks;
-// the tests define it to hold the table to the root on any machine. It changes
-// inline bodies, so it must be the same in every translation unit of a program.
-#if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+// for it, for 2,984 bytes of flash (targets/stm32h753/README.md). Compiled there, or
+// where a translation unit asks; the tests define it to hold the table to the root on any
+// machine. It changes inline bodies, so it must be the same in every translation unit of
+// a program.
+#if defined(BINCV_ARM_M_OR_R_PROFILE)
 #define BINCV_CORNER_ROOT_TABLE_DEFAULT 1
 #else
 #define BINCV_CORNER_ROOT_TABLE_DEFAULT 0
@@ -441,14 +432,14 @@
 
 // The sweep's running maximum and suppression SKIP EIGHT-PIXEL GROUPS whose response
 // is known to be zero, from a bitmap the bit-sliced response row writes as it goes
-// (`impl::GroupBits`). Selected by default on M-profile Arm, where the suppression
+// (`impl::GroupBits`). Selected by default on M- and R-profile Arm, where the suppression
 // tests every pixel scalar: on the Cortex-M7 a grid detection over the cells a
 // tracker has not filled measured 1.08x faster, and a dense one the same, for about
 // 4.7 KB of flash (targets/stm32h753/README.md). Compiled there, or where a
 // translation unit asks; the tests define it to hold the skipping sweep to the one
 // that reads every pixel. It changes inline bodies, so it must be the same in every
 // translation unit of a program.
-#if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+#if defined(BINCV_ARM_M_OR_R_PROFILE)
 #define BINCV_CORNER_GROUP_SKIP_DEFAULT 1
 #else
 #define BINCV_CORNER_GROUP_SKIP_DEFAULT 0
@@ -660,22 +651,15 @@ inline constexpr CornerResponse3x3 kCornerResponse3x3 = makeCornerResponse3x3();
 #if BINCV_CORNER_ROOT_TABLE
 /// @brief Select `minEigenValue3x3` in the 3x3 response. **INTERNAL, and not a tuning
 /// knob.** Exists where the table is compiled (BINCV_CORNER_ROOT_TABLE); on by default
-/// on M-profile. A benchmark flips it to time both arms; it is a plain `bool`, so
-/// not thread-safe to flip during a detection.
-inline bool& cornerRootTableEnabled() {
-    static bool on = BINCV_CORNER_ROOT_TABLE_DEFAULT != 0;
-    return on;
-}
+/// on M- and R-profile Arm.
+BINCV_ARM_SWITCH(cornerRootTableEnabled, BINCV_CORNER_ROOT_TABLE_DEFAULT != 0)
 
 /// @brief Read the whole 3x3 response from `kCornerResponse3x3` instead of computing
 /// it around the tabled root. **INTERNAL, and not a tuning knob.** The same floats;
 /// it removes the last double arithmetic from the per-pixel path, which a core
 /// without a double FPU does in software. Applies only while
 /// `cornerRootTableEnabled()` is on. Default: BINCV_CORNER_RESPONSE_TABLE_DEFAULT.
-inline bool& cornerResponseTableEnabled() {
-    static bool on = BINCV_CORNER_RESPONSE_TABLE_DEFAULT != 0;
-    return on;
-}
+BINCV_ARM_SWITCH(cornerResponseTableEnabled, BINCV_CORNER_RESPONSE_TABLE_DEFAULT != 0)
 #endif
 
 /// @brief The window OpenCV's box filter of side `blockSize` reduces at pixel
@@ -1052,37 +1036,15 @@ inline size_t spacingFilter(Corner* corners, size_t ranked, double minDistance, 
 // not suppress, there as here.
 // ---------------------------------------------------------------------------
 
-/// @brief Force the portable arms, for the benchmark and the tests. **INTERNAL.**
-/// @note Not a tuning knob. It is how the vector arms are held to producing the
-/// same candidates and the same threshold as the scalar ones, and how a
-/// benchmark can show a vector arm is actually RUNNING -- a vector block
-/// that is compiled out looks exactly like one that is on, and improvements
-/// measured against it are measured against nothing.
-/// @note ONE switch for both of this file's arms -- the suppression prefilter
-/// and the running maximum. They are compiled by the same gate and timed by
-/// the same benchmark row, so two switches would be two things to forget.
-inline bool& cornerSimdEnabled() {
-    static bool on = true;
-    return on;
-}
+/// @brief Both of this file's vector arms, the suppression prefilter and the running
+/// maximum, on or off: the same gate compiles them and the same benchmark row times
+/// them. **INTERNAL.**
+BINCV_ARM_SWITCH(cornerSimdEnabled, true)
 
-#if defined(BINCV_CORNERNMS_AVX2)
-inline bool hasCornerSimd() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes && cornerSimdEnabled();
-}
-#else
-inline bool hasCornerSimd() { return false; }
-#endif
-
+#if defined(BINCV_HAVE_AVX2)
 /// @brief How many pixels one prefilter step covers. **INTERNAL.**
-#if defined(BINCV_CORNERNMS_AVX2)
 inline constexpr int kNmsLanes = 8;
-#else
-inline constexpr int kNmsLanes = 1;
-#endif
 
-#if defined(BINCV_CORNERNMS_AVX2)
 /// @brief Which of the eight pixels at `x` are strict 3x3 maxima above `threshold`.
 /// @return Bit `i` set means `x + i` passes; the caller does the rest scalar.
 /// @note Reads `above/mid/below` at `x - 1 .. x + 8`, so the caller must keep one
@@ -1106,9 +1068,7 @@ __attribute__((target("avx2"))) inline unsigned nmsLaneMask(const float* above, 
     const __m256 isMax = _mm256_cmp_ps(c, mx, _CMP_GE_OQ);
     return static_cast<unsigned>(_mm256_movemask_ps(_mm256_and_ps(overT, isMax)));
 }
-#endif
 
-#if defined(BINCV_CORNERNMS_AVX2)
 /// @brief `rowMaxNonNegative` over eight lanes. **INTERNAL.**
 /// @note `vpmaxud` is one instruction for eight lanes. The baseline ISA has no
 /// unsigned 32-bit maximum at all -- `pmaxud` arrived with SSE4.1 -- so the
@@ -1142,8 +1102,8 @@ __attribute__((target("avx2"))) inline float rowMaxNonNegativeAvx2(const float* 
 
 /// @brief The running maximum's dispatch. **INTERNAL.**
 inline float rowMax(const float* row, size_t n) {
-#if defined(BINCV_CORNERNMS_AVX2)
-    if (hasCornerSimd()) return rowMaxNonNegativeAvx2(row, n);
+#if defined(BINCV_HAVE_AVX2)
+    if (simdReady(cornerSimdEnabled())) return rowMaxNonNegativeAvx2(row, n);
 #endif
     return rowMaxNonNegative(row, n);
 }
@@ -1228,12 +1188,8 @@ inline float rowMaxMarked(const float* row, size_t lo, size_t hi, const uint32_t
     return out;
 }
 
-/// @brief Force the sweep to read every pixel, so the board can time both forms in one
-/// image and the tests can hold one to the other. **INTERNAL.**
-inline bool& cornerGroupSkipEnabled() {
-    static bool on = true;
-    return on;
-}
+/// @brief The sweep's skip of zero groups on or off; off, it reads every pixel. **INTERNAL.**
+BINCV_ARM_SWITCH(cornerGroupSkipEnabled, true)
 #endif
 
 } // namespace impl
@@ -2450,8 +2406,8 @@ inline float sweepCornerResponses(size_t frameWidth, size_t frameHeight,
         // when the arm is switched off -- runs the same predicate scalar.
         int x = 1;
         const int xEnd = width - 1;
-#if defined(BINCV_CORNERNMS_SIMD)
-        if (impl::hasCornerSimd()) {
+#if defined(BINCV_HAVE_AVX2)
+        if (impl::simdReady(impl::cornerSimdEnabled())) {
             for (; x + impl::kNmsLanes <= xEnd; x += impl::kNmsLanes) {
                 unsigned lanes = impl::nmsLaneMask(above, mid, below, x, running);
                 while (lanes != 0u) {

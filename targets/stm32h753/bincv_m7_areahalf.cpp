@@ -5,8 +5,7 @@
 /// chunk and the median's aligned rows decline a width that is not a multiple of 4.
 ///
 ///   AREAHALF   every comparison first, 0 must differ:
-///              - the box's SWAR arm and its DSP arm in both forms against its scalar
-///                body, whole frame;
+///              - the box's SWAR and DSP arms against its scalar body, whole frame;
 ///              - the fused stream and the staged one, with every box arm and the
 ///                sensor arms with and without their aligned rows, against the
 ///                portable chain (scalar box, portable median and edge), whole frame;
@@ -93,12 +92,10 @@ void fill() {
 
 // ---------------------------------------------------------------------------- arms
 
-enum BoxArm { kBoxScalar, kBoxSwar, kBoxChain, kBoxTree };
+enum BoxArm { kBoxScalar, kBoxSwar, kBoxDsp };
 
 void setBox(BoxArm a) {
-    bincv::impl::areaHalfDspEnabled() = a >= kBoxChain;
-    bincv::impl::areaHalfDspForm() = a == kBoxTree ? bincv::impl::AreaHalfDspForm::Tree
-                                                   : bincv::impl::AreaHalfDspForm::Chain;
+    bincv::impl::areaHalfSimdEnabled() = a == kBoxDsp;
     bincv::impl::areaHalfSwarEnabled() = a == kBoxSwar;
 }
 
@@ -115,9 +112,9 @@ void setSensor(int level, bool edgeOnly = false, bool tailEverywhere = false) {
     bincv::impl::medianAlignedRowEnabled() = level > 1 || (edgeOnly && level > 0);
 }
 
-/// The library's defaults: the tree-form DSP box, every sensor arm on.
+/// The library's defaults: the DSP box, every sensor arm on.
 void defaults() {
-    setBox(kBoxTree);
+    setBox(kBoxDsp);
     setSensor(2);
 }
 
@@ -250,7 +247,7 @@ void cmdAreaHalf(const char*) {
     for (size_t y = 0; y < kH4; ++y) std::memcpy(g_q184 + y * kW184, g_q188 + y * kW4, kW184);
 
     size_t badBox = 0;
-    for (BoxArm a : {kBoxSwar, kBoxChain, kBoxTree}) {
+    for (BoxArm a : {kBoxSwar, kBoxDsp}) {
         setBox(a);
         timeBox(g_halfB);
         badBox += bytesDiffer(g_half, g_halfB, sizeof g_half);
@@ -263,7 +260,7 @@ void cmdAreaHalf(const char*) {
     setSensor(0);
     timeStream(g_half, kW2, kH2, g_bitsA);
     size_t badFused = 0;
-    for (BoxArm a : {kBoxScalar, kBoxSwar, kBoxChain, kBoxTree}) {
+    for (BoxArm a : {kBoxScalar, kBoxSwar, kBoxDsp}) {
         for (int level = 1; level <= 2; ++level) {
             setBox(a);
             setSensor(level);
@@ -291,9 +288,8 @@ void cmdAreaHalf(const char*) {
         return;
     }
 
-    enum { kBoxS, kBoxW, kBoxC, kBoxT, kFusedTree, kFusedChain, kFusedW, kFusedS,
-           kFusedUnal, kStagedTree, kStagedChain, kHalfOnly, kFull, k188On, k188EdgeOff,
-           k188Off, k184On, k94On, k94Tail, k94Off, kParts };
+    enum { kBoxS, kBoxW, kBoxD, kFused, kFusedW, kFusedS, kFusedUnal, kStaged, kHalfOnly,
+           kFull, k188On, k188EdgeOff, k188Off, k184On, k94On, k94Tail, k94Off, kParts };
     uint32_t c[kParts][kRepeats];
     for (size_t r = 0; r < kRepeats; ++r) {
         defaults();
@@ -303,14 +299,10 @@ void cmdAreaHalf(const char*) {
         setBox(kBoxSwar);
         c[kBoxW][r] = timeBox(g_halfB);
         c[kFusedW][r] = timeFused(g_bitsB);
-        setBox(kBoxChain);
-        c[kBoxC][r] = timeBox(g_halfB);
-        c[kFusedChain][r] = timeFused(g_bitsB);
-        c[kStagedChain][r] = timeStaged(g_bitsB);
         defaults();
-        c[kBoxT][r] = timeBox(g_halfB);
-        c[kFusedTree][r] = timeFused(g_bitsB);
-        c[kStagedTree][r] = timeStaged(g_bitsB);
+        c[kBoxD][r] = timeBox(g_halfB);
+        c[kFused][r] = timeFused(g_bitsB);
+        c[kStaged][r] = timeStaged(g_bitsB);
         c[kHalfOnly][r] = timeStream(g_half, kW2, kH2, g_bitsB);
         c[kFull][r] = timeStream(g_frame, kW, kH, g_bitsFull);
         c[k188On][r] = timeStream(g_q188, kW4, kH4, g_bitsB);
@@ -332,23 +324,18 @@ void cmdAreaHalf(const char*) {
     boardPuts("-- cycles a frame, median of 5 --\n");
     putPart("box 752x480 -> 376x240, scalar body", v[kBoxS]);
     putPart("box 752x480 -> 376x240, 32-bit SWAR arm", v[kBoxW]);
-    putPart("box 752x480 -> 376x240, DSP arm, chained", v[kBoxC]);
-    putPart("box 752x480 -> 376x240, DSP arm, tree (the default)", v[kBoxT]);
+    putPart("box 752x480 -> 376x240, DSP arm (the default)", v[kBoxD]);
     putRatio("SWAR buys over scalar", v[kBoxS], v[kBoxW]);
-    putRatio("DSP chained buys over SWAR", v[kBoxW], v[kBoxC]);
-    putRatio("DSP tree buys over SWAR", v[kBoxW], v[kBoxT]);
-    putPart("fused stream 752x480 in, 376x240 out, DSP box tree (the default)", v[kFusedTree]);
-    putPart("fused stream, DSP box chained", v[kFusedChain]);
+    putRatio("DSP buys over SWAR", v[kBoxW], v[kBoxD]);
+    putPart("fused stream 752x480 in, 376x240 out, DSP box (the default)", v[kFused]);
     putPart("fused stream, SWAR box", v[kFusedW]);
     putPart("fused stream, scalar box", v[kFusedS]);
-    putPart("fused stream, DSP box tree, aligned median/edge rows off", v[kFusedUnal]);
-    putPart("staged: 8 rows boxed (DSP tree), pushed to MedianEdgeStream", v[kStagedTree]);
-    putRatio("staged / fused, DSP box tree", v[kStagedTree], v[kFusedTree]);
-    putPart("staged, DSP box chained", v[kStagedChain]);
-    putRatio("staged chained / fused tree", v[kStagedChain], v[kFusedTree]);
+    putPart("fused stream, DSP box, aligned median/edge rows off", v[kFusedUnal]);
+    putPart("staged: 8 rows boxed (DSP), pushed to MedianEdgeStream", v[kStaged]);
+    putRatio("staged / fused, DSP box", v[kStaged], v[kFused]);
     putPart("MedianEdgeStream 376x240 over a boxed frame (no box)", v[kHalfOnly]);
     putPart("MedianEdgeStream 752x480 (the stage replaced)", v[kFull]);
-    putRatio("full size / fused", v[kFull], v[kFusedTree]);
+    putRatio("full size / fused", v[kFull], v[kFused]);
     putPart("stream 188x120, defaults (edge partial chunk on)", v[k188On]);
     putPart("stream 188x120, edge's aligned rows off, median's on", v[k188EdgeOff]);
     putPart("stream 188x120, aligned rows off", v[k188Off]);

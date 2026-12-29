@@ -1,22 +1,23 @@
 #pragma once
 
 /// @file dsp.hpp
-/// @brief The ARMv7E-M DSP instructions binCV's DSP arms use, by one spelling that is
+/// @brief The DSP-extension instructions binCV's DSP arms use, by one spelling that is
 /// either the instruction or a portable model of it. **INTERNAL.**
 ///
 /// ---------------------------------------------------------------------------
 /// WHY A MODEL OF THE INSTRUCTIONS EXISTS
 ///
-/// The DSP arms (the median, the edge test, the 2x2 area downsample) compile only
-/// where core/simd.hpp defines `BINCV_HAVE_DSP` -- `__ARM_FEATURE_SIMD32` on an
-/// M-profile part -- which is nothing a test host is. Without a model they are checked
+/// The DSP arms (the median, the edge test, the 2x2 halvings) compile only where
+/// core/simd.hpp defines `BINCV_HAVE_DSP` -- a Cortex-M or Cortex-R with the DSP
+/// extension -- which is nothing a test host is. Without a model they are checked
 /// only by board images, by hand, so an edit to one could be structurally wrong and
 /// pass every host configuration.
 ///
-/// `BINCV_EMULATE_DSP` is a TEST-ONLY define: it selects the DSP arms on any host and
-/// runs them on the model below, so `verify.sh` holds them to the scalar rule on every
-/// push, on x86-64 and aarch64 alike. It is never a build a caller should ship --
-/// the model is a byte loop and is slower than the scalar body it stands in for.
+/// `BINCV_EMULATE_DSP` is a TEST-ONLY define: core/simd.hpp then selects the DSP arms on
+/// any host, in place of the host's own vector arms, and this file runs them on the model
+/// below, so `verify.sh` holds them to the scalar rule on every push, on x86-64 and
+/// aarch64 alike. It is never a build a caller should ship -- the model is a byte loop and
+/// is slower than the scalar body it stands in for.
 ///
 /// ---------------------------------------------------------------------------
 /// THE GE FLAGS ARE STATE, AND THE MODEL KEEPS THEM AS STATE
@@ -33,20 +34,13 @@
 #include "../core/error.hpp"  // the ABI namespace
 #include "../core/simd.hpp"   // BINCV_HAVE_DSP
 
-#if defined(BINCV_EMULATE_DSP)
-#define BINCV_DSP_EMULATED 1
-#elif defined(BINCV_HAVE_DSP)
-#define BINCV_DSP_NATIVE 1
-#include <arm_acle.h>
-#endif
-
-#if defined(BINCV_DSP_EMULATED) || defined(BINCV_DSP_NATIVE)
+#if defined(BINCV_HAVE_DSP)
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
 namespace impl {
 namespace dsp {
 
-#if defined(BINCV_DSP_NATIVE)
+#if !defined(BINCV_EMULATE_DSP)
 
 inline uint32_t usub8(uint32_t a, uint32_t b) { return __usub8(a, b); }
 inline uint32_t uadd8(uint32_t a, uint32_t b) { return __uadd8(a, b); }
@@ -65,7 +59,7 @@ inline uint32_t uxtab16Ror8(uint32_t acc, uint32_t x) {
     return d;
 }
 
-#else  // BINCV_DSP_EMULATED
+#else  // the model
 
 /// The four APSR.GE bits, one per byte lane, as the last `usub8` or `uadd8` left them.
 inline uint32_t& geFlags() {

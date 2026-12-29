@@ -146,22 +146,15 @@ struct Form {
 };
 
 void setForm(const Form& f) {
-#if defined(BINCV_EDGE_DSP)
     bincv::impl::edgeSimdEnabled() = f.simd;
-#endif
-#if defined(BINCV_MEDIAN_DSP)
     bincv::impl::medianSimdEnabled() = f.simd;
-#endif
 #if defined(BINCV_MEDIAN_ASM)
     bincv::impl::medianAsmEnabled() = f.medAsm;
 #endif
-#if defined(BINCV_M7_BIN3) && defined(BINCV_SENSORBIN_DSP)
-    bincv::impl::sensorBinDspEnabled() = f.simd;
+#if defined(BINCV_M7_BIN3)
+    bincv::impl::sensorBinSimdEnabled() = f.simd;
+    bincv::impl::areaHalfSimdEnabled() = f.simd;
 #endif
-#if defined(BINCV_M7_BIN3) && defined(BINCV_AREA_DSP)
-    bincv::impl::areaHalfDspEnabled() = f.simd;
-#endif
-    (void)f;
 }
 
 const Form kPortable{"portable arms", false, false};

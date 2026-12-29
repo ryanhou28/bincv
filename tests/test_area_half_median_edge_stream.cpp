@@ -139,40 +139,22 @@ size_t bitsWrong(const std::vector<W>& bits, size_t stride, size_t w, size_t h,
 }
 
 void setSensorArms(bool on, bool aligned) {
-#if defined(BINCV_EDGE_AVX2) || defined(BINCV_EDGE_NEON) || defined(BINCV_EDGE_DSP)
     impl::edgeSimdEnabled() = on;
-#endif
-#if defined(BINCV_MEDIAN_AVX2) || defined(BINCV_MEDIAN_NEON) || defined(BINCV_MEDIAN_DSP)
     impl::medianSimdEnabled() = on;
-#endif
-#if defined(BINCV_EDGE_DSP)
+#if defined(BINCV_HAVE_DSP)
     // On, the edge's partial-chunk rows are taken at every width, not only from the
     // default minimum, so the small widths here reach them.
     impl::edgeAlignedRowEnabled() = aligned;
     impl::edgeAlignedTailMinWidth() = aligned ? 0 : impl::kEdgeAlignedTailMinWidth;
-#endif
-#if defined(BINCV_MEDIAN_DSP)
     impl::medianAlignedRowEnabled() = aligned;
 #endif
-    (void)on;
     (void)aligned;
 }
 
-/// 0 scalar, 1 SWAR, 2 and 3 the DSP arm's two forms (chained, tree), 4 the host's
-/// vector arm; false when the build has no such arm.
+/// 0 scalar, 1 SWAR, 2 the build's vector arm (AVX2, NEON or DSP); false when the build
+/// has no such arm.
 bool setBoxArm(int arm) {
-#if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
-    impl::areaHalfSimdEnabled() = arm == 4;
-#else
-    if (arm == 4) return false;
-#endif
-#if defined(BINCV_AREA_DSP)
-    impl::areaHalfDspEnabled() = arm == 2 || arm == 3;
-    impl::areaHalfDspForm() =
-        arm == 3 ? impl::AreaHalfDspForm::Tree : impl::AreaHalfDspForm::Chain;
-#else
-    if (arm == 2 || arm == 3) return false;
-#endif
+    impl::areaHalfSimdEnabled() = arm == 2;
 #if defined(BINCV_AREA_SWAR)
     impl::areaHalfSwarEnabled() = arm == 1;
 #else
@@ -181,39 +163,16 @@ bool setBoxArm(int arm) {
     return true;
 }
 
-/// The sensor rule's arms: 0 scalar, 1 the host's vector arm, 2 the DSP arm.
-bool setBinArm(int arm) {
-#if defined(BINCV_SENSORBIN_AVX2) || defined(BINCV_SENSORBIN_NEON)
-    impl::sensorBinSimdEnabled() = arm == 1;
-#else
-    if (arm == 1) return false;
-#endif
-#if defined(BINCV_SENSORBIN_DSP)
-    impl::sensorBinDspEnabled() = arm == 2;
-#else
-    if (arm == 2) return false;
-#endif
-    return true;
-}
+/// The sensor rule's arms: 0 scalar, 1 the build's vector arm.
+void setBinArm(int arm) { impl::sensorBinSimdEnabled() = arm == 1; }
 
 void restoreArms() {
     setSensorArms(true, true);
-#if defined(BINCV_EDGE_DSP)
+#if defined(BINCV_HAVE_DSP)
     impl::edgeAlignedTailMinWidth() = impl::kEdgeAlignedTailMinWidth;
 #endif
-#if defined(BINCV_SENSORBIN_AVX2) || defined(BINCV_SENSORBIN_NEON)
     impl::sensorBinSimdEnabled() = true;
-#endif
-#if defined(BINCV_SENSORBIN_DSP)
-    impl::sensorBinDspEnabled() = true;
-#endif
-#if defined(BINCV_AREA_AVX2) || defined(BINCV_AREA_NEON)
     impl::areaHalfSimdEnabled() = true;
-#endif
-#if defined(BINCV_AREA_DSP)
-    impl::areaHalfDspEnabled() = true;
-    impl::areaHalfDspForm() = impl::AreaHalfDspForm::Tree;
-#endif
 #if defined(BINCV_AREA_SWAR)
     impl::areaHalfSwarEnabled() = BINCV_AREA_SWAR_DEFAULT != 0;
 #endif
@@ -243,7 +202,7 @@ size_t sweepOne(size_t ow, size_t oh, uint8_t threshold, uint64_t seed, unsigned
                   threshold);
     const size_t stride = (ow + 31) / 32;
     size_t wrong = 0;
-    for (int box = 0; box < 5; ++box) {
+    for (int box = 0; box < 3; ++box) {
         if (!setBoxArm(box)) continue;
         for (int sensor = 2; sensor >= 0; --sensor) {
             setSensorArms(sensor != 0, sensor == 2);
@@ -304,8 +263,8 @@ size_t sweepSensor(size_t ow, size_t oh, uint8_t threshold, uint8_t limit, uint6
                   ow, oh, threshold);
     const size_t stride = (ow + 31) / 32;
     size_t wrong = 0;
-    for (int bin = 0; bin < 3; ++bin) {
-        if (!setBinArm(bin)) continue;
+    for (int bin = 0; bin < 2; ++bin) {
+        setBinArm(bin);
         for (int sensor = 2; sensor >= 0; --sensor) {
             setSensorArms(sensor != 0, sensor == 2);
             std::vector<uint8_t> half(ow * oh), med(ow * oh);

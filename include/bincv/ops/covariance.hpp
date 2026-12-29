@@ -268,21 +268,12 @@
 /// precondition on the caller. Dirtying the sign planes wherever the magnitude
 /// is clear cannot move any of the three numbers, and the test sweeps a frame
 /// built exactly that way.
-// BEFORE THE GATE, NOT AFTER. This header defines BINCV_HAVE_NEON from the
-// compiler's own macros on aarch64, so an include-only integration still gets the
-// NEON kernels. Relying on transitive inclusion would not do -- this file evaluates
-// its gate before its first core include.
-#include "../core/simd.hpp"
-
 
 #include <cstddef>
 #include <cstdint>
 
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#include <arm_neon.h>
-#endif
-
 #include "../core/error.hpp"
+#include "../core/simd.hpp"
 #include "../core/types.hpp"
 #include "../core/view.hpp"
 // TernaryMat / SignedQuantMat, for the container spelling -- what
@@ -441,10 +432,7 @@ namespace impl {
 /// the same planes and compare, as `lkCovarianceNeonEnabled` does for the staged
 /// window. A plain `bool`, so not thread-safe to flip while another thread is
 /// computing -- tests flip it between calls. Off-aarch64 it changes nothing.
-inline bool& covarianceNeonEnabled() {
-    static bool on = true;
-    return on;
-}
+BINCV_ARM_SWITCH(covarianceNeonEnabled, true)
 
 /// @brief Per-plane-pair popcounts for one window (or for one row of it).
 /// **INTERNAL.**
@@ -549,7 +537,7 @@ inline void bitSlicedPairRowRegion(const WordType* (&mx)[N], const WordType* (&m
     });
 }
 
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
 /// @brief The whole clipped region's plane-pair counts, in NEON lanes. **INTERNAL.**
 /// `N` in {1, 2} at `uint32_t` — the shipped 1/2/2/2-bit pyramid.
 ///
@@ -653,7 +641,7 @@ inline void bitSlicedPairRegionNeon(const BinMatConstView<WordType> (&magX)[N],
         out.xySet[1][1] += vgetq_lane_u32(accD, 3);
     }
 }
-#endif  // BINCV_HAVE_NEON && __aarch64__
+#endif  // BINCV_HAVE_NEON
 
 /// @brief Weights the plane-pair counts into the 2x2 matrix. **INTERNAL.**
 /// @note This is where `2^(i+j)` enters, once per pair per window rather than once
@@ -782,7 +770,7 @@ inline GradientCovariance gradientCovariance(const BinMatConstView<WordType> (&m
                  "covariance: a non-empty view needs a non-null pointer");
 
     impl::BitSlicedPairCounts<N> total;
-#if defined(BINCV_HAVE_NEON) && defined(__aarch64__)
+#if defined(BINCV_HAVE_NEON)
     // The shipped pyramid's depths (N = 1 and 2 at uint32_t) take the NEON arm
     // unless `impl::covarianceNeonEnabled()` is off; anything else takes the
     // portable body below, which is also the exactness oracle.

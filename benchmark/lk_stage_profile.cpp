@@ -130,9 +130,7 @@ int main(int argc, char** argv) {
     // the reference device has no batch at all. Profiling the same code both places is
     // what makes the two columns comparable, and the device column is the one this is
     // about.
-#if defined(BINCV_X86_LK_BATCH)
     bincv::impl::lkBatchEnabled() = false;
-#endif
 
     Pipeline fe(w, h);
     std::vector<bincv::Corner> corners(20000);

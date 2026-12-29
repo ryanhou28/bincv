@@ -448,18 +448,22 @@ An integrator with an existing pool installs theirs and binCV never spawns anyth
 
 ## 10. Vector paths
 
-Vector arms exist for every measured architecture — AVX2 and NEON, and on Cortex-M the DSP extension's byte lanes — and three rules govern them.
+Vector arms exist for every measured architecture — AVX2 and NEON, and on Cortex-M the DSP
+extension's byte lanes, which a Cortex-R with the extension also takes — and three rules
+govern them.
 
 **Every vector arm is switchable off**, so a benchmark can time both and a test can hold
 them to producing identical results. A vector kernel that is faster and different is not
 an optimization.
 
 **A feature gate is derived from the compiler's own macros wherever the compiler can know
-it.** NEON is mandatory in ARMv8, so `__ARM_NEON` is defined with no flags — routing that
-through a build-system define once made every NEON kernel vanish for a consumer who added
-the include path without linking the target, silently, at 2.25× the cost on the reference
-device (measured during development, not re-taken). Build-system
-defines are reserved for what the compiler genuinely cannot know, such as whether
+it.** `core/simd.hpp` derives all of them, once: `BINCV_HAVE_AVX2`, `BINCV_HAVE_NEON` or
+`BINCV_HAVE_DSP`, at most one in a build. Every kernel's `#if` tests one of the three and
+`simdStatus()` reports from them. NEON is mandatory in ARMv8, so `__ARM_NEON` is defined
+with no flags — routing that through a build-system define once made every NEON kernel
+vanish for a consumer who added the include path without linking the target, silently, at
+2.25× the cost on the reference device (measured during development, not re-taken).
+Build-system defines are reserved for what the compiler genuinely cannot know, such as whether
 `-mpopcnt` was passed, and those are reported by `simdStatus()` instead.
 
 **Runtime dispatch is per-kernel, not per-call.** Marking a small hot function with a

@@ -43,27 +43,8 @@
 #include <cstdint>
 
 #include "../binMat.hpp"
-#include "../impl/kernel_util.hpp"
-
-// The N-bit packer's vector path is selected at RUN TIME on x86, so the library's
-// baseline ISA is unchanged, and is baseline on aarch64, where NEON always exists.
-// BEFORE THE GATE, NOT AFTER. This header defines BINCV_HAVE_NEON from the
-// compiler's own macros on aarch64, so an include-only integration still gets the
-// NEON kernels. Relying on transitive inclusion would not do -- this file evaluates
-// its gate before its first core include.
 #include "../core/simd.hpp"
-
-// !__CUDACC__: the portable arm for CUDA translation units -- no vector arm is
-// reachable from device code, and nvcc's frontend rejects gcc's AVX-512 headers
-// under -O3 (impl/binMat_impl.hpp has the full note).
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__)
-#define BINCV_PACKQUANT_AVX2 1
-#define BINCV_PACKQUANT_SIMD 1
-#include <immintrin.h>
-#elif defined(BINCV_HAVE_NEON) && defined(__aarch64__)
-#define BINCV_PACKQUANT_SIMD 1
-#include <arm_neon.h>
-#endif
+#include "../impl/kernel_util.hpp"
 
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
@@ -165,24 +146,10 @@ enum class QuantRule {
 
 namespace impl {
 
-#if defined(BINCV_PACKQUANT_SIMD)
+/// @brief The vector arm, whichever the build has, on or off. **INTERNAL.**
+BINCV_ARM_SWITCH(packQuantSimdEnabled, true)
 
-#if defined(BINCV_PACKQUANT_AVX2)
-/// @brief Force the portable path, for the benchmark and the tests. **INTERNAL.**
-/// @note Not a tuning knob. It is how the vector path is held to BIT-EXACTNESS and how
-/// a benchmark can show it is actually RUNNING: a vector block that a mis-attached
-/// `#define` compiles out still measures, as if it were there.
-inline bool& packQuantSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-/// @brief Is AVX2 present? Asked once, not once per row. **INTERNAL.**
-inline bool hasPackQuantSimd() {
-    static const bool kYes = __builtin_cpu_supports("avx2");
-    return kYes && packQuantSimdEnabled();
-}
-
+#if defined(BINCV_HAVE_AVX2)
 /// @brief Thirty-two pixels quantized and transposed into N plane words. **INTERNAL.**
 /// @param bits `out[p]` receives plane `p`'s thirty-two bits, LSB = lowest x, which is
 /// `bitMask(x) = 1 << (x % WordBits)` -- the convention every kernel in the
@@ -206,15 +173,7 @@ __attribute__((target("avx2"))) inline void quantMask32(const uint8_t* src,
         bits[p] = static_cast<uint32_t>(_mm256_movemask_epi8(m));
     }
 }
-#else
-/// @brief Force the portable path; see the AVX2 form above. **INTERNAL.**
-inline bool& packQuantSimdEnabled() {
-    static bool on = true;
-    return on;
-}
-
-inline bool hasPackQuantSimd() { return packQuantSimdEnabled(); }
-
+#elif defined(BINCV_HAVE_NEON)
 /// @brief The same, without a move-mask. **INTERNAL.**
 /// @note aarch64 has none, so AND with per-lane bit weights and let pairwise adds fold
 /// sixteen byte masks into sixteen bits -- the move-mask's substitute, unchanged.
@@ -242,8 +201,6 @@ inline void quantMask32(const uint8_t* src, const uint8_t* thresholds, unsigned 
     }
 }
 #endif
-
-#endif  // BINCV_PACKQUANT_SIMD
 
 }  // namespace impl
 
@@ -290,7 +247,7 @@ inline void packQuant(const SrcT* src, size_t width, size_t height, size_t srcSt
             for (size_t i = 0; i < words; ++i) out[p][i] = 0;
         }
         size_t x = 0;
-#if defined(BINCV_PACKQUANT_SIMD)
+#if defined(BINCV_HAVE_AVX2) || defined(BINCV_HAVE_NEON)
         // THE SCALE IS A HANDFUL OF COMPARISONS AND THE TRANSPOSE IS A MOVE-MASK.
         // `quantScale` is monotonic, so the value is the number of thresholds a pixel
         // clears -- `MaxValue` byte compares, three at N = 2. Extracting plane p is then
@@ -298,7 +255,7 @@ inline void packQuant(const SrcT* src, size_t width, size_t height, size_t srcSt
         // the comparison replaced. A 256-entry lookup table, which is what
         // `fromCVMat` uses, cannot be done in a vector register at all.
         if constexpr (sizeof(SrcT) == 1 && sizeof(WordType) == 4 && kMaxValue <= 15) {
-            if (impl::hasPackQuantSimd()) {
+            if (impl::simdReady(impl::packQuantSimdEnabled())) {
                 for (; x + 32 <= width; x += 32) {
                     uint32_t bits[N];
                     impl::quantMask32<N>(reinterpret_cast<const uint8_t*>(rowIn + x),
