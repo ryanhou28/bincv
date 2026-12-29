@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -93,23 +94,17 @@ double cpuMedianMs(const char* name, std::function<void(int)> body, double* spre
     return t[0].medianNs / 1e6;
 }
 
-/// @brief Peak DRAM bandwidth in bytes/ms, read off the device.
-double peakBytesPerMs() {
-    int dev = 0;
-    cudaGetDevice(&dev);
-    cudaDeviceProp p{};
-    cudaGetDeviceProperties(&p, dev);
-    const double gbPerSec =
-        2.0 * p.memoryClockRate * (p.memoryBusWidth / 8.0) / 1.0e6;  // GB/s
-    return gbPerSec * 1.0e9 / 1000.0;
-}
-
 /// @brief One arm, with BOTH floors it stands on named on the following line.
 void printArmWithFloors(const char* name, const cudabench::Timing& t,
                         const cudabench::Timing& floor, size_t trafficBytes,
-                        double bytesPerMs) {
+                        std::optional<double> bytesPerMs) {
     cudabench::printArmVsFloor(name, t, floor, "kernel");
-    const double bwFloor = static_cast<double>(trafficBytes) / bytesPerMs;
+    if (!bytesPerMs) {
+        std::printf("   %-42s   unknown      (%zu B; the peak bandwidth is unknown)\n",
+                    "bandwidth floor for this op's traffic", trafficBytes);
+        return;
+    }
+    const double bwFloor = static_cast<double>(trafficBytes) / *bytesPerMs;
     std::printf("   %-42s %9.4f ms   (%zu B of unavoidable traffic at peak)\n",
                 "bandwidth floor for this op's traffic", bwFloor, trafficBytes);
 }
@@ -168,7 +163,7 @@ int main() {
 
     const auto floor = cudabench::measureLaunchFloor();
     cudabench::printLaunchFloor(floor);
-    const double bytesPerMs = peakBytesPerMs();
+    const std::optional<double> bytesPerMs = cudabench::peakBytesPerMs();
     std::printf("\n");
 
     for (const auto& geo : kGeometries) {

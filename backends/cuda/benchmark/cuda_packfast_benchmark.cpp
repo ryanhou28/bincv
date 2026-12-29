@@ -57,6 +57,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -110,15 +111,6 @@ std::vector<uint8_t> makeFrame(size_t w, size_t h) {
     std::vector<uint8_t> img(w * h);
     for (auto& v : img) v = nextByte();
     return img;
-}
-
-double peakBytesPerMs() {
-    int dev = 0;
-    cudaGetDevice(&dev);
-    cudaDeviceProp p{};
-    cudaGetDeviceProperties(&p, dev);
-    const double gbPerSec = 2.0 * p.memoryClockRate * (p.memoryBusWidth / 8.0) / 1.0e6;
-    return gbPerSec * 1.0e9 / 1000.0;
 }
 
 size_t bitBytes(size_t w, size_t h) { return h * bc::rowWords(w) * 4; }
@@ -190,9 +182,14 @@ void printControl(const char* key, const char* geom, const char* nameA, const ch
 }
 
 void printArmWithFloors(const char* name, const Timing& t, const Timing& floor,
-                        size_t trafficBytes, double bytesPerMs) {
+                        size_t trafficBytes, std::optional<double> bytesPerMs) {
     printArmVsFloor(name, t, floor, "kernel");
-    const double bwFloor = static_cast<double>(trafficBytes) / bytesPerMs;
+    if (!bytesPerMs) {
+        std::printf("   %-42s   unknown      (%zu B; the peak bandwidth is unknown)\n",
+                    "bandwidth floor for this op's traffic", trafficBytes);
+        return;
+    }
+    const double bwFloor = static_cast<double>(trafficBytes) / *bytesPerMs;
     const double realized = t.medianMs > 0.0
                                 ? static_cast<double>(trafficBytes) / t.medianMs / 1.0e6
                                 : 0.0;
@@ -227,7 +224,7 @@ int main(int argc, char** argv) {
     const Timing floor = measureLaunchFloor(dim3(1), dim3(32), 100, 25, 250.0, gStream);
     printLaunchFloor(floor);
     std::printf("FLOOR,%.6f,%.6f,%.6f\n", floor.minMs, floor.medianMs, floor.maxMs);
-    const double bytesPerMs = peakBytesPerMs();
+    const std::optional<double> bytesPerMs = peakBytesPerMs();
 
     for (const Geometry& geo : kGeometries) {
         if (!only.empty() && only != geo.label && only != std::to_string(geo.w)) continue;
