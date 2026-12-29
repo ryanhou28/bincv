@@ -239,10 +239,10 @@ set_tests_properties(cuda_optical_flow PROPERTIES SKIP_RETURN_CODE 77)
 # chain and the sampler, so a device compiles THAT elimination rather than
 # keeping a second one in agreement with it. This suite is what makes that
 # annotation a checked claim instead of a hopeful one: same source is not the
-# same answer when the device has its own libm behind std::cos, its own
-# double-precision hardware, and its own licence to contract a multiply and an
-# add into one rounding -- and the chain runs two loops that BREAK ON
-# CONVERGENCE, so a last-bit difference does not stay a last-bit difference.
+# same answer when the device has its own libm behind std::cos and its own
+# licence to contract a multiply and an add into one rounding -- and the chain
+# runs two loops that BREAK ON CONVERGENCE, so a last-bit difference does not
+# stay a last-bit difference.
 #
 # A CUDA translation unit, necessarily: the claim is about what nvcc's device
 # pass produces, and only a .cu has one.
@@ -259,6 +259,17 @@ target_include_directories(test_cuda_ransac PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../benchmark)
 set_target_properties(test_cuda_ransac PROPERTIES CUDA_STANDARD 17
                                                   CUDA_STANDARD_REQUIRED ON)
+# NEITHER HALF MAY FUSE A MULTIPLY-ADD, and both flags are correctness flags. The
+# solver divides by whatever a near-degenerate sample leaves it, so one rounding more or
+# less per product moves a coefficient by up to 0.17 there and a correspondence across
+# the inlier threshold. Left to its default nvcc fuses, and which products it fuses
+# changes with its release: the suite passed under CUDA 11.1 and failed two consensus
+# checks under 13.5. -ffp-contract=off is the host half, for a host compiler that
+# targets an FMA. The benchmark's copy of the kernels keeps nvcc's default, as its
+# published figure was taken: fused is the faster device arm, and that arm loses.
+target_compile_options(test_cuda_ransac PRIVATE
+    $<$<COMPILE_LANGUAGE:CUDA>:-fmad=false>
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-ffp-contract=off>)
 
 add_test(NAME cuda_ransac COMMAND test_cuda_ransac)
 set_tests_properties(cuda_ransac PROPERTIES SKIP_RETURN_CODE 77)
