@@ -401,13 +401,12 @@ inline RansacResult ransac(const Model& model, const Point2f* from, const Point2
     BINCV_ASSERT(params.maxIterations > 0, "ransac: maxIterations must be positive");
 
     RansacResult out;
-    if (count < Model::kMinimalSetSize) {
-        for (size_t i = 0; inlierMask != nullptr && i < count; ++i) inlierMask[i] = 0;
-        return out;
-    }
-
-    BINCV_ASSERT(!scratch.empty(), "ransac: a non-empty problem needs scratch");
-    BINCV_ASSERT(scratch.capacity >= count,
+    // Too few points draw no sample, touch no scratch, and have their mask zeroed at the end
+    // with everyone's: an exit here with a loop of its own makes GCC 14 stop inlining this
+    // into the known-rotation estimator, 3% slower on a Cortex-M7.
+    const bool enough = count >= Model::kMinimalSetSize;
+    BINCV_ASSERT(!enough || !scratch.empty(), "ransac: a non-empty problem needs scratch");
+    BINCV_ASSERT(!enough || scratch.capacity >= count,
                  "ransac: scratch capacity must cover every correspondence");
 
     const float threshold = static_cast<float>(params.threshold);
@@ -415,7 +414,7 @@ inline RansacResult ransac(const Model& model, const Point2f* from, const Point2
     const bool squaredTest = impl::ransacSquaredTestEnabled();   // once a call, not a point
     const bool floatScorer = squaredTest && impl::ransacFloatScorerEnabled();
 #endif
-    const size_t words = ransacScratchWords(count);
+    const size_t words = enough ? ransacScratchWords(count) : 0;
     uint32_t* bestFlags = scratch.words;
     uint32_t* candFlags = scratch.words + words;
     for (size_t w = 0; w < words; ++w) bestFlags[w] = 0;
@@ -424,7 +423,7 @@ inline RansacResult ransac(const Model& model, const Point2f* from, const Point2
     typename Model::Type models[Model::kMaxModels];
 
     size_t bestInliers = 0;
-    int limit = params.maxIterations;
+    int limit = enough ? params.maxIterations : 0;
 
     for (int iter = 0; iter < limit && iter < params.maxIterations; ++iter) {
         out.iterations = iter + 1;
