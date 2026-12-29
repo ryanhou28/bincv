@@ -53,7 +53,7 @@
 ///   thread. SWAR is off: it timed level with the scalar body, which the compiler
 ///   vectorizes. 32-bit x86 takes the same defaults, unmeasured. MSVC states no byte
 ///   order and compiles no AVX2 arm here, so it runs the scalar body.
-/// - Cortex-M7: the DSP arm, 1.14x SWAR. SWAR is 1.52x the scalar body there, so it is
+/// - Cortex-M7: the DSP arm, 1.14x SWAR. SWAR is 1.47x the scalar body there, so it is
 ///   the default on a core with neither a vector unit nor the DSP extension.
 /// - **aarch64: unmeasured.** The NEON arm is on by default, and SWAR behind it, by the
 ///   same reasoning as the measured targets; nothing has timed either there.

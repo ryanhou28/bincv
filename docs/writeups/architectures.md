@@ -195,7 +195,7 @@ choice loses on a core of the other width:
 |---|---|---|---|---|
 | x86-64 | `countNonZero`, 640×480 | 1.57× faster | 0.005895 against 0.009270 ns/pixel | [primitives.md](../reports/primitives.md) |
 | aarch64 | `countNonZero`, 640×480 | 1.95× faster | 1.95× [1.95, 1.95] | [footprint.md](../reports/footprint.md) |
-| Cortex-M7 | dense disparity, 320×240 | 1.41× slower | 56,819,546 against 40,177,240 cycles | [targets/stm32h753](../../targets/stm32h753/README.md) |
+| Cortex-M7 | dense disparity, 320×240 | 1.28× slower | 49,892,302 against 39,080,267 cycles | [targets/stm32h753](../../targets/stm32h753/README.md) |
 | GPU | every kernel | not offered | `uint64_t` is two 32-bit operations | [ARCHITECTURE.md §8.5](../ARCHITECTURE.md) |
 
 The x86-64 speedup is computed from the two published medians; the others are published as
@@ -332,7 +332,7 @@ binCV threads only through a backend the caller installs.
 |---|---|---|
 | a 752×480 frame, as bits and as `CV_8U` | 46,080 against 360,960 bytes | [limits.md](../reports/limits.md#what-is-not-measured-at-all) |
 | tracker staging on the stack, at 2 bits per pixel | 4,120 bytes of a 16 KiB stack | [limits.md](../reports/limits.md#what-is-not-measured-at-all) |
-| dense disparity, 320×240, 32 disparities, `uint32_t` | 83.7 ms at 480 MHz, in 6,480 B of scratch | [targets/stm32h753](../../targets/stm32h753/README.md) |
+| dense disparity, 320×240, 32 disparities, `uint32_t` | 81.4 ms at 480 MHz, in 6,480 B of scratch | [targets/stm32h753](../../targets/stm32h753/README.md) |
 
 The stack budget is a compile-time setting that fails the build rather than overflowing at
 run time, which matters on a part where an overflow is silent corruption rather than a

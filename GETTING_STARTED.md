@@ -208,8 +208,8 @@ extension's arms are selected on both profiles too:
 | `BINCV_LK_WINDOW_COUNT` | Lucas–Kanade counts down the window in byte lanes | tracking 4.57× faster; 13,556 B of flash |
 | `BINCV_LK_NARROW_CONVERT` | Lucas–Kanade converts its window sums and offsets through 32 bits where they fit, instead of calling the C runtime's 64-bit conversions | tracking 1.05× faster; 2,976 B |
 | `BINCV_CORNER_ROOT_TABLE` | the 3x3 corner response's square root from a table | detection 1.47× faster; 2,984 B of flash |
-| `BINCV_STEREO_WINDOW_COUNT` | sparse stereo's refinement reads its windows once and counts down them in byte lanes | refinement 6.48× faster; 1,137 B |
-| `BINCV_STEREO_INTEGER_ROW_GATE` | sparse stereo's descriptor stage tests rows on the coordinates' bit patterns | descriptor stage 2.89× faster; 2,209 B |
+| `BINCV_STEREO_WINDOW_COUNT` | sparse stereo's refinement reads its windows once and counts down them in byte lanes | refinement 6.37× faster; 1,137 B |
+| `BINCV_STEREO_INTEGER_ROW_GATE` | sparse stereo's descriptor stage tests rows on the coordinates' bit patterns | descriptor stage 2.88× faster; 2,209 B |
 | `BINCV_RANSAC_SQUARED_TEST` | RANSAC decides an inlier in single precision under a proven error bound, then on squares, taking the root only near the threshold | scoring 1.66× faster, the estimation up to 1.11×; 1,914 B |
 
 Each has a run-time switch (`impl::lkWindowCountEnabled`, `impl::lkNarrowConvertEnabled`,
