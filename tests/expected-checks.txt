@@ -52,7 +52,7 @@ opencv	test_pyramid	262480	0
 opencv	test_derivative	48526	0
 opencv	test_covariance	17706	0
 opencv	test_corner	3925	0
-opencv	test_opticalflow	649	0
+opencv	test_opticalflow	699	0
 opencv	test_pack	72	0
 opencv	test_sequence	73	0
 opencv	test_edge	31	0
@@ -106,7 +106,7 @@ core	test_pyramid	236587	0
 core	test_derivative	47675	0
 core	test_covariance	17706	0
 core	test_corner	3925	0
-core	test_opticalflow	557	0
+core	test_opticalflow	607	0
 core	test_pack	72	0
 core	test_sequence	73	0
 core	test_edge	30	0
@@ -158,7 +158,7 @@ noexcept	test_pyramid	236587	0
 noexcept	test_derivative	47675	0
 noexcept	test_covariance	17706	0
 noexcept	test_corner	3925	0
-noexcept	test_opticalflow	557	0
+noexcept	test_opticalflow	607	0
 noexcept	test_pack	72	0
 noexcept	test_sequence	73	0
 noexcept	test_edge	30	0
@@ -210,7 +210,7 @@ debug	test_pyramid	236587	0
 debug	test_derivative	47675	0
 debug	test_covariance	17706	0
 debug	test_corner	3925	0
-debug	test_opticalflow	555	0
+debug	test_opticalflow	605	0
 debug	test_pack	72	0
 debug	test_sequence	73	0
 debug	test_edge	30	0
@@ -262,7 +262,7 @@ fma	test_pyramid	236587	0
 fma	test_derivative	47675	0
 fma	test_covariance	17706	0
 fma	test_corner	3925	0
-fma	test_opticalflow	557	0
+fma	test_opticalflow	607	0
 fma	test_pack	72	0
 fma	test_sequence	73	0
 fma	test_edge	30	0

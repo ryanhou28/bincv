@@ -2572,6 +2572,93 @@ BINCV_TEST(Flow, KeypointBatchIsBitExact_uint32_t) {
 }
 
 // ---------------------------------------------------------------------------
+// THE ITERATION LIMIT AT BOTH ENDS OF ITS RANGE, [0, 100].
+//
+// The scalar loops test the count before an iteration and the AVX2 batch tests it after
+// one, so 0 is where the two can part. At 0 the reference takes no step: every point
+// comes back where it started, with a status that still says whether its window could
+// have been tracked and an error measured at that position.
+// ---------------------------------------------------------------------------
+BINCV_TEST(Flow, IterationLimitZeroOneAndCapOnEveryPath) {
+    const int width = kW, height = kH;
+    BinMat<uint32_t> prevSrc(width, height), nextSrc(width, height);
+    renderWarped(prevSrc, Warp{});
+    renderWarped(nextSrc, translation(1.3, -0.7));
+    LadderPipeline<uint32_t, 1, 2, 2, 2> fe(width, height);
+    seedLevelZero(fe, prevSrc, nextSrc);
+    fe.build();
+
+    std::vector<Point2f> pts;
+    for (int y = 1; y < height - 1; y += 5) {
+        for (int x = 1; x < width - 1; x += 7) {
+            pts.push_back(Point2f{static_cast<float>(x) + 0.25f, static_cast<float>(y) + 0.5f});
+        }
+    }
+    const size_t n = pts.size();
+    struct Tracks {
+        std::vector<Point2f> pts;
+        std::vector<uint8_t> status;
+        std::vector<float> err;
+    };
+    const auto run = [&](int maxIterations, bincv::LKArithmetic arithmetic, bool batch) {
+        LKParams params;
+        params.maxIterations = maxIterations;
+        params.arithmetic = arithmetic;
+        params.epsilon = 0.0f;  // so that points do reach the limit
+        Tracks t{std::vector<Point2f>(n), std::vector<uint8_t>(n), std::vector<float>(n)};
+        bincv::impl::lkBatchEnabled() = batch;
+        calcOpticalFlowPyrLK(fe.levels, pts.data(), t.pts.data(), t.status.data(),
+                             t.err.data(), n, params);
+        bincv::impl::lkBatchEnabled() = true;
+        return t;
+    };
+    const auto pointsThatDiffer = [&](const std::vector<Point2f>& a,
+                                      const std::vector<Point2f>& b) {
+        size_t differ = 0;
+        for (size_t i = 0; i < n; ++i) {
+            if (std::memcmp(&a[i], &b[i], sizeof(Point2f)) != 0) ++differ;
+        }
+        return differ;
+    };
+    const auto tracked = [&](const Tracks& t) {
+        size_t k = 0;
+        for (const uint8_t s : t.status) k += s;
+        return k;
+    };
+    using bincv::LKArithmetic;
+
+    // The batch against the scalar path: 0, 1, the cap, and a value outside each end.
+    for (const int maxIterations : {-1, 0, 1, 100, 101}) {
+        const Tracks batch = run(maxIterations, LKArithmetic::Double, true);
+        const Tracks scalar = run(maxIterations, LKArithmetic::Double, false);
+        const size_t differ = pointsThatDiffer(batch.pts, scalar.pts);
+        std::printf(" maxIterations %4d: %zu of %zu points differ between batch and scalar, "
+                    "%zu tracked\n",
+                    maxIterations, differ, n, tracked(batch));
+        BINCV_CHECK_EQ(differ, size_t{0});
+        BINCV_CHECK(batch.status == scalar.status);
+        BINCV_CHECK(std::memcmp(batch.err.data(), scalar.err.data(), n * sizeof(float)) == 0);
+        BINCV_CHECK(tracked(batch) > 20);
+    }
+
+    // Zero takes no step on any path; one does; out of range means the nearer end.
+    for (const LKArithmetic arithmetic :
+         {LKArithmetic::Double, LKArithmetic::Float, LKArithmetic::Fixed}) {
+        for (const bool batch : {true, false}) {
+            const Tracks none = run(0, arithmetic, batch);
+            BINCV_CHECK_EQ(pointsThatDiffer(none.pts, pts), size_t{0});
+            BINCV_CHECK(tracked(none) > 20);
+            BINCV_CHECK(pointsThatDiffer(run(1, arithmetic, batch).pts, pts) > 20);
+            BINCV_CHECK_EQ(pointsThatDiffer(run(-1, arithmetic, batch).pts, none.pts),
+                           size_t{0});
+            BINCV_CHECK_EQ(pointsThatDiffer(run(101, arithmetic, batch).pts,
+                                            run(100, arithmetic, batch).pts),
+                           size_t{0});
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // THE BATCH KERNEL AGAINST ITS OWN ORACLE, WORD FOR WORD.
 //
 // `impl::lkBatchResidualScalar` is the scalar spelling `lkBatchResidual` is held to,
