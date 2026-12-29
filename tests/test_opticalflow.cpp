@@ -5048,7 +5048,7 @@ BINCV_TEST(Flow, NarrowFormsSamePointsWhetherSumsAreReusedOrRecounted) {
 
 BINCV_TEST(Flow, NarrowFormsRefuseAWindowPastTheirBound) {
     using bincv::LKArithmetic;
-    // M = w h (2^N - 1)^2: Fixed needs M < 2^22, Float M < 2^31.
+    // M = w h (2^N - 1)^2: Fixed needs M < 2^22 - 256, Float M < 2^31.
     BINCV_CHECK(bincv::impl::narrowFormFits(LKArithmetic::Fixed, 2, 31, 31));
     BINCV_CHECK(bincv::impl::narrowFormFits(LKArithmetic::Fixed, 6, 32, 32));
     BINCV_CHECK(!bincv::impl::narrowFormFits(LKArithmetic::Fixed, 6, 33, 33));

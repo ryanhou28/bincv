@@ -551,7 +551,7 @@ inline void bitSlicedPairRowRegion(const WordType* (&mx)[N], const WordType* (&m
 ///
 /// The counts go into LANES and stay there to the end of the window, so the register
 /// domain is crossed **once per point per level** instead of `14 * rows` times — the
-/// shape ops/opticalFlow.hpp's NEON residual accumulator has, applied to the
+/// shape impl/lkSumsNeon.hpp's residual accumulator has, applied to the
 /// operation that sits next to it.
 ///
 /// **Bit-exact:** the same integers, counted the same way. The scalar body above is the

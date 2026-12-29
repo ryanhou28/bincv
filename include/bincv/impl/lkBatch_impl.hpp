@@ -10,7 +10,7 @@
 /// @file
 /// @brief EIGHT KEYPOINTS' RESIDUAL SUMS IN AVX2 LANES. **INTERNAL**.
 ///
-/// **WHY THIS IS A SEPARATE FILE AND NOT PART OF ops/opticalFlow.hpp.** Everything
+/// **WHY THE KERNEL IS APART FROM impl/lkTrackBatch.hpp, WHICH DRIVES IT.** Everything
 /// here is arithmetic over `uint32_t` arrays with no notion of a level, a window or a
 /// keypoint — which makes it testable against a scalar oracle on synthetic input, and
 /// keeps the tracker's geometry (staging, refill, clipping, convergence) out of a

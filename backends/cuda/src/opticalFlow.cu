@@ -3,9 +3,9 @@
 //
 // WHAT PORTED AND WHAT DID NOT
 //
-// Most of include/bincv/ops/opticalFlow.hpp is CPU SHAPE that has no device
-// meaning: the AVX2 eight-keypoint batch and
-// impl/lkBatch_impl.hpp, the four NEON residual kernels, StagedWindow/TapCache
+// Most of the host tracker (include/bincv/ops/opticalFlow.hpp and the impl/lk*.hpp
+// headers under it) is CPU SHAPE that has no device meaning: the AVX2
+// eight-keypoint batch, the four NEON residual kernels, StagedWindow/TapCache
 // as STACK buffers with BINCV_STAGING_BUDGET_BYTES (a Cortex-M stack budget),
 // RowReader's Staged specialization, narrowLevel and the 64-bit-word trap (the
 // device word type is uint32_t and nothing else, so there is nothing to
@@ -13,7 +13,7 @@
 // propagation, the entry level, the clip, the staging, the covariance, the three
 // loss rules, the iteration with its epsilon and oscillation rules, the final
 // range test and the error term -- and the bit-exactness target. Roughly 400
-// lines of algorithm out of 3,267 lines of file.
+// lines of algorithm out of some 4,900.
 //
 // WHAT IS SHARED RATHER THAN FORKED, WHICH IS THE POINT OF BINCV_HOST_DEVICE
 //
@@ -612,7 +612,7 @@ __global__ __launch_bounds__(kBlockThreads) void trackKernel(TrackArgs<MaxBits> 
                 const double b2 = combineTaps(ry, selfY, w00, w01, w10, w11);
 
                 // The factor of 2 turns the raw [-1, 0, 1] tap into a central
-                // difference -- the host's UNITS section, and a derivation rather
+                // difference (docs/ARCHITECTURE.md section 11, Units): a derivation rather
                 // than a tuning knob.
                 const double deltaX =
                     bincv::impl::kCentralDifferenceScale * (a12 * b2 - a22 * b1) / det;

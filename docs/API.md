@@ -39,8 +39,9 @@ Anything marked INTERNAL in its docstring is omitted here.
 - [`ops/medianWide.hpp`](#opsmedianWidehpp) — 3 entries
 - [`ops/morphology.hpp`](#opsmorphologyhpp) — 17 entries
 - [`ops/occupancy.hpp`](#opsoccupancyhpp) — 6 entries
-- [`ops/opticalFlow.hpp`](#opsopticalFlowhpp) — 11 entries
+- [`ops/opticalFlow.hpp`](#opsopticalFlowhpp) — 5 entries
 - [`ops/opticalFlowOnDemand.hpp`](#opsopticalFlowOnDemandhpp) — 4 entries
+- [`ops/opticalFlowTypes.hpp`](#opsopticalFlowTypeshpp) — 6 entries
 - [`ops/orbPattern.hpp`](#opsorbPatternhpp) — 1 entries
 - [`ops/orientation.hpp`](#opsorientationhpp) — 1 entries
 - [`ops/pack.hpp`](#opspackhpp) — 8 entries
@@ -415,12 +416,6 @@ Anything marked INTERNAL in its docstring is omitted here.
 
 | | tier | |
 |---|---|---|
-| `LKEntryLevel` *(enum)* | 3 | Which pyramid level a keypoint ENTERS at |
-| `LKArithmetic` *(enum)* | 3 | The arithmetic of each tracking iteration: the bilinear weights, the right-hand side, the 2x2 solve and the stopping tests |
-| `LKParams` *(struct)* | 2 | The tracker's parameters, defaulted to the reference pipeline's verbatim |
-| `LKLevel` *(struct)* | 2 | One pyramid level's six planes: both frames, and the previous frame's ternary derivative |
-| `lkLevel` | 2 | Names a level's containers into an LKLevel |
-| `LKLevelN` *(struct)* | 2 | One pyramid level at N bits per pixel: both frames' bit-planes, and the previous frame's N-bit signed derivative |
 | `calcOpticalFlowPyrLK` | 2 | Pyramidal Lucas-Kanade tracking of sparse keypoints between two binary frames |
 | `narrowLevel` | 3 | Reads a 64-bit pyramid level as a 32-bit one, so the vector kernels apply |
 | `lkPathName` | 3 | Which residual kernel this level type will actually run, as a string |
@@ -437,6 +432,19 @@ Anything marked INTERNAL in its docstring is omitted here.
 | `lkLevelOnDemand` | 2 | An on-demand level over two `QuantMat` frames |
 | `calcOpticalFlowPyrLK` | 2 | Pyramidal Lucas–Kanade over on-demand levels of one depth, level 0 first |
 | `LKLevelsOnDemand` *(struct)* | 2 | A ladder of on-demand levels of different depths, level 0 first: `LKLevels` without the derivative planes |
+
+## `ops/opticalFlowTypes.hpp`
+
+[`include/bincv/ops/opticalFlowTypes.hpp`](../include/bincv/ops/opticalFlowTypes.hpp)
+
+| | tier | |
+|---|---|---|
+| `LKEntryLevel` *(enum)* | 3 | Which pyramid level a keypoint ENTERS at |
+| `LKArithmetic` *(enum)* | 3 | The arithmetic of each tracking iteration: the bilinear weights, the right-hand side, the 2x2 solve and the stopping tests |
+| `LKParams` *(struct)* | 2 | The tracker's parameters, defaulted to the reference pipeline's verbatim |
+| `LKLevel` *(struct)* | 2 | One pyramid level's six planes: both frames, and the previous frame's ternary derivative |
+| `lkLevel` | 2 | Names a level's containers into an LKLevel |
+| `LKLevelN` *(struct)* | 2 | One pyramid level at N bits per pixel: both frames' bit-planes, and the previous frame's N-bit signed derivative |
 
 ## `ops/orbPattern.hpp`
 

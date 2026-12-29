@@ -1528,7 +1528,7 @@ inline void pyrDownFiltered(const BinMatConstView<WordType> (&src)[NIn],
                             BinMatView<WordType> (&dst)[NOut]) {
     // PER-FILTER SPECIALIZATION, dispatched at compile time. `F` is a closed enum,
     // not a caller-supplied functor, so specializing the cases that earn it is the
-    // design rather than an exception -- the same shape ops/opticalFlow.hpp uses to
+    // design rather than an exception -- the same shape the tracker (impl/lkWindowSums.hpp) uses to
     // reach alignedResidualSumsNeon1/2.
     //
     // Box2x2 + Replicate is the one specialization: the hand-optimized route

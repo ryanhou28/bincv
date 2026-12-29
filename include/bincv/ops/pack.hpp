@@ -33,7 +33,7 @@
 /// **14x** on aarch64. That only works if the comparison is ONE PREDICATE the
 /// compiler can see. A runtime callback would put a call in the inner loop and
 /// give the whole factor back -- a runtime BRANCH in the tracker's row loop
-/// measured 17% of its time (ops/opticalFlow.hpp, `RowReader`).
+/// measured 17% of its time (impl/lkWindow.hpp, `RowReader`).
 ///
 /// So the shipped rules are an enum, resolved at compile time. `packBitsIf`
 /// takes an arbitrary predicate for anything they cannot express, and is
