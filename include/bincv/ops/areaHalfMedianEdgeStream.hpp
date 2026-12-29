@@ -58,6 +58,7 @@
 #include "../binMat.hpp"
 #include "../core/error.hpp"
 #include "edge.hpp"
+#include "medianEdgeStream.hpp"
 #include "medianWide.hpp"
 #include "resizeAreaHalf.hpp"
 #include "sensorBinHalf.hpp"
@@ -102,11 +103,12 @@ class HalfMedianEdgeStream : private impl::HalfBinLimit<B> {
                   "AreaHalfMedianEdgeStream: an unsigned 8- or 16-bit source, as resizeAreaHalf");
     static_assert(B == HalfBin::AREA || sizeof(SrcT) == 1,
                   "HalfBin::SENSOR: an 8-bit source (sensorBinHalf)");
+    using Schedule = impl::MedianEdgeSchedule<K, SrcT, WordType, C, R, S>;
 
 public:
     /// @brief Scratch elements (of `SrcT`) for an OUTPUT `width` (half the input's).
     static constexpr size_t scratchElements(size_t width, const MedianPattern<K>& pattern) {
-        return (inputRows(pattern) + kMedianRows) * slotElements(width);
+        return Schedule::scratchElements(width, Schedule::inputRows(pattern));
     }
 
     /// @param scratch At least `scratchElements(dst.width, pattern)` elements, the
@@ -119,10 +121,9 @@ public:
     template <HalfBin B2 = B, std::enable_if_t<B2 == HalfBin::AREA, int> = 0>
     HalfMedianEdgeStream(SrcT* scratch, size_t scratchCount, const MedianPattern<K>& pattern,
                          BinMatView<WordType> dst, SrcT threshold)
-        : impl::HalfBinLimit<B>(0), scratch_(scratch), pattern_(pattern), dst_(dst),
-          threshold_(threshold) {
-        setUp(scratchCount, pattern, dst.width);
-    }
+        : impl::HalfBinLimit<B>(0),
+          schedule_(scratch, scratchCount, Schedule::inputRows(pattern), pattern, dst,
+                    threshold) {}
 
     /// @param scratch, scratchCount, pattern, dst, threshold As above.
     /// @param binLimit The binning's limit, as `sensorBinHalf`'s; by default the
@@ -131,116 +132,44 @@ public:
     HalfMedianEdgeStream(SrcT* scratch, size_t scratchCount, const MedianPattern<K>& pattern,
                          BinMatView<WordType> dst, SrcT threshold,
                          uint8_t binLimit = kMt9v034BinLimit)
-        : impl::HalfBinLimit<B>(binLimit), scratch_(scratch), pattern_(pattern), dst_(dst),
-          threshold_(threshold) {
-        setUp(scratchCount, pattern, dst.width);
-    }
+        : impl::HalfBinLimit<B>(binLimit),
+          schedule_(scratch, scratchCount, Schedule::inputRows(pattern), pattern, dst,
+                    threshold) {}
 
     /// @brief Starts a new frame; `dst` is written again from row 0.
-    void reset() {
-        boxed_ = 0;
-        medians_ = 0;
-        edges_ = 0;
-    }
+    void reset() { schedule_.reset(); }
 
     /// @brief Feeds the next `count` full-size rows, `2 * dst.width` pixels each and
     /// `srcStride` elements apart, and writes every edge row they complete.
     /// @pre `count` even.
     /// @note The rows are read in place and only for the duration of the call.
     void push(const SrcT* rows, size_t count, size_t srcStride) {
-        const size_t w = dst_.width, h = dst_.height;
+        const size_t w = schedule_.width();
         BINCV_ASSERT(count % 2 == 0, "half-size stream: rows arrive in pairs");
-        BINCV_ASSERT(boxed_ + count / 2 <= h, "half-size stream: more rows than the frame has");
+        BINCV_ASSERT(schedule_.rowsArrived() + count / 2 <= schedule_.height(),
+                     "half-size stream: more rows than the frame has");
         for (size_t i = 0; i + 1 < count; i += 2) {
+            const SrcT* a = rows + i * srcStride;
+            const SrcT* b = rows + (i + 1) * srcStride;
+            SrcT* halved = schedule_.inputSlot(schedule_.rowsArrived());
             if constexpr (B == HalfBin::SENSOR) {
-                impl::sensorBinRow(reinterpret_cast<const uint8_t*>(rows + i * srcStride),
-                                   reinterpret_cast<const uint8_t*>(rows + (i + 1) * srcStride),
-                                   w, reinterpret_cast<uint8_t*>(ringSlot(boxed_)),
-                                   this->binLimit_);
+                impl::sensorBinRow(reinterpret_cast<const uint8_t*>(a),
+                                   reinterpret_cast<const uint8_t*>(b), w,
+                                   reinterpret_cast<uint8_t*>(halved), this->binLimit_);
             } else {
-                impl::areaHalfRow(rows + i * srcStride, rows + (i + 1) * srcStride, w,
-                                  ringSlot(boxed_));
+                impl::areaHalfRow(a, b, w, halved);
             }
-            ++boxed_;
-            // Median rows whose lowest sample row is now boxed -- or, once the frame is
-            // complete, every one still owed. The ring still holds every row they read:
-            // the next median reaches back `ring_ - 1` rows from the newest.
-            const long long ready = boxed_ == h ? static_cast<long long>(h)
-                                                : static_cast<long long>(boxed_) - dyMax_;
-            while (static_cast<long long>(medians_) < ready) {
-                computeMedian(medians_++);
-                while (edges_ < h && (edges_ + 1 < medians_ || medians_ == h)) {
-                    computeEdge(edges_++);
-                }
-            }
+            // The ring still holds every row the next median reads: it reaches back one
+            // row fewer than the ring has slots.
+            schedule_.advance(1, [this](size_t row) { return schedule_.inputSlot(row); });
         }
     }
 
     /// @brief Edge rows of `dst` written so far, from row 0.
-    size_t rowsDone() const { return edges_; }
+    size_t rowsDone() const { return schedule_.rowsDone(); }
 
 private:
-    static constexpr size_t kMedianRows = 3;
-
-    /// The constructors' common part, once the members are set.
-    void setUp(size_t scratchCount, const MedianPattern<K>& pattern, size_t width) {
-        BINCV_ASSERT(scratchCount >= scratchElements(width, pattern),
-                     "half-size stream: scratch smaller than scratchElements()");
-        (void)scratchCount;
-        for (size_t k = 0; k < K; ++k) {
-            dyMax_ = pattern.offset[k].dy > dyMax_ ? pattern.offset[k].dy : dyMax_;
-        }
-        ring_ = inputRows(pattern);
-        slot_ = slotElements(width);
-    }
-
-    /// Every boxed row one median reads, its own row included.
-    static constexpr size_t inputRows(const MedianPattern<K>& pattern) {
-        int lo = 0, hi = 0;
-        for (size_t k = 0; k < K; ++k) {
-            lo = pattern.offset[k].dy < lo ? pattern.offset[k].dy : lo;
-            hi = pattern.offset[k].dy > hi ? pattern.offset[k].dy : hi;
-        }
-        return static_cast<size_t>(hi - lo + 1);
-    }
-
-    static constexpr size_t slotElements(size_t width) {
-        constexpr size_t kPer = sizeof(SrcT) < 4 ? 4 / sizeof(SrcT) : 1;
-        return (width + kPer - 1) / kPer * kPer;
-    }
-
-    SrcT* ringSlot(size_t row) const { return scratch_ + (row % ring_) * slot_; }
-    SrcT* medianSlot(size_t row) const {
-        return scratch_ + (ring_ + row % kMedianRows) * slot_;
-    }
-
-    void computeMedian(size_t r) {
-        const long long h = static_cast<long long>(dst_.height);
-        const SrcT* rows[K];
-        for (size_t k = 0; k < K; ++k) {
-            const long long sy = static_cast<long long>(r) + pattern_.offset[k].dy;
-            rows[k] = (sy >= 0 && sy < h) ? ringSlot(static_cast<size_t>(sy)) : nullptr;
-        }
-        impl::medianRow<K, SrcT>(rows, dst_.width, medianSlot(r), pattern_);
-    }
-
-    void computeEdge(size_t y) {
-        const size_t h = dst_.height;
-        const long long yy = static_cast<long long>(y);
-        const SrcT* up = medianSlot(impl::reflect101Edge(yy - 1, h));
-        const SrcT* dn = medianSlot(impl::reflect101Edge(yy + 1, h));
-        impl::edgeRow<C, R, S, SrcT, WordType>(up, medianSlot(y), dn, dst_.width, dst_.row(y),
-                                               threshold_);
-    }
-
-    SrcT* scratch_;
-    MedianPattern<K> pattern_;
-    BinMatView<WordType> dst_;
-    SrcT threshold_;
-    int dyMax_ = 0;
-    size_t ring_ = 0;  // halved rows held
-    size_t slot_ = 0;  // elements per held row
-    size_t boxed_ = 0, medians_ = 0, edges_ = 0;
+    Schedule schedule_;
 };
 
 /// @brief `resizeAreaHalf`, then `medianWide`, then `edgeThreshold`, two input rows at

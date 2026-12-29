@@ -65,91 +65,20 @@
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
 
-/// @brief `medianWide` then `edgeThreshold`, row by row. **API TIER 3.**
-/// @tparam K, SrcT The median's sample count and source type, as `medianWide`.
-/// @tparam WordType, C, R, S As `edgeThreshold`; the defaults are the reference's.
-template <size_t K, typename SrcT = uint8_t, typename WordType = uint32_t,
-          EdgeCombine C = EdgeCombine::Or, EdgeRelation R = EdgeRelation::Ge,
-          EdgeSpatial S = EdgeSpatial::Wide>
-class MedianEdgeStream {
+namespace impl {
+
+/// @brief When each median and edge row is made, for every stream here and in
+/// ops/areaHalfMedianEdgeStream.hpp. **INTERNAL.**
+///
+/// It owns the scratch, two rings of rows: `inputSlots` input rows, which the stream
+/// fills, then the three median rows the edge test reads, which it fills itself. The
+/// stream says how many input rows have arrived and where each one is.
+template <size_t K, typename SrcT, typename WordType, EdgeCombine C, EdgeRelation R,
+          EdgeSpatial S>
+class MedianEdgeSchedule {
 public:
-    /// @brief Scratch elements (of `SrcT`) a stream of this width and pattern needs.
-    static constexpr size_t scratchElements(size_t width, const MedianPattern<K>& pattern) {
-        return (inputRows(pattern) - 1 + kMedianRows) * slotElements(width);
-    }
-
-    /// @param scratch At least `scratchElements(width, pattern)` elements, the
-    /// caller's, untouched by anything else until the frame is done.
-    /// @param dst The binary frame the edge rows are written into, `width` x `height`.
-    MedianEdgeStream(SrcT* scratch, size_t scratchCount, const MedianPattern<K>& pattern,
-                     BinMatView<WordType> dst, SrcT threshold)
-        : scratch_(scratch), pattern_(pattern), dst_(dst), threshold_(threshold) {
-        BINCV_ASSERT(scratchCount >= scratchElements(dst.width, pattern),
-                     "MedianEdgeStream: scratch smaller than scratchElements()");
-        (void)scratchCount;
-        for (size_t k = 0; k < K; ++k) {
-            dyMax_ = pattern.offset[k].dy > dyMax_ ? pattern.offset[k].dy : dyMax_;
-        }
-        held_ = inputRows(pattern) - 1;
-        slot_ = slotElements(dst.width);
-    }
-
-    /// @brief Starts a new frame; `dst` is written again from row 0.
-    void reset() {
-        pushed_ = 0;
-        medians_ = 0;
-        edges_ = 0;
-    }
-
-    /// @brief Feeds the next `count` input rows, `srcStride` elements apart, and writes
-    /// every edge row they complete.
-    /// @note The rows are read in place and only for the duration of the call.
-    void push(const SrcT* rows, size_t count, size_t srcStride) {
-        pushPairs(rows, count, 2 * srcStride, static_cast<ptrdiff_t>(srcStride));
-    }
-
-    /// @brief Feeds the next `count` input rows laid out as line pairs: row `2j` of the
-    /// chunk at `rows + j * pairStride`, row `2j + 1` at `rows + j * pairStride +
-    /// oddOffset` (elements). For a camera whose lines interleave this stream's rows with
-    /// another's at two offsets, so a band is still one push. `push` is the case
-    /// `pairStride = 2 * srcStride`, `oddOffset = srcStride`.
-    /// @note The rows are read in place and only for the duration of the call.
-    void pushPairs(const SrcT* rows, size_t count, size_t pairStride, ptrdiff_t oddOffset) {
-        const size_t w = dst_.width, h = dst_.height;
-        BINCV_ASSERT(pushed_ + count <= h, "MedianEdgeStream: more rows than the frame has");
-        if (count == 0) return;
-        chunk_ = rows;
-        chunkPair_ = pairStride;
-        chunkOdd_ = oddOffset;
-        chunkFirst_ = pushed_;
-        pushed_ += count;
-        // Median rows whose lowest sample row has now arrived -- or, once the frame is
-        // complete, every one still owed, since the rows they would wait for are
-        // outside the frame and read as zero.
-        const long long ready = pushed_ == h ? static_cast<long long>(h)
-                                             : static_cast<long long>(pushed_) - dyMax_;
-        while (static_cast<long long>(medians_) < ready) {
-            computeMedian(medians_++);
-            // Edge row y needs median row y + 1, or y - 1 at the last row.
-            while (edges_ < h && (edges_ + 1 < medians_ || medians_ == h)) {
-                computeEdge(edges_++);
-            }
-        }
-        // The rows the next push's first median reaches back to. Any older than this
-        // push are already held.
-        const size_t keep = pushed_ > held_ ? pushed_ - held_ : 0;
-        for (size_t r = keep > chunkFirst_ ? keep : chunkFirst_; r < pushed_; ++r) {
-            std::memcpy(heldSlot(r), chunkRow(r - chunkFirst_), w * sizeof(SrcT));
-        }
-        chunk_ = nullptr;
-    }
-
-    /// @brief Edge rows of `dst` written so far, from row 0.
-    size_t rowsDone() const { return edges_; }
-
-private:
-    static constexpr size_t kMedianRows = 3;
-
+    /// Input rows one median reads across, from its highest sample to its lowest, its
+    /// own row included.
     static constexpr size_t inputRows(const MedianPattern<K>& pattern) {
         int lo = 0, hi = 0;
         for (size_t k = 0; k < K; ++k) {
@@ -159,6 +88,69 @@ private:
         return static_cast<size_t>(hi - lo + 1);
     }
 
+    static constexpr size_t scratchElements(size_t width, size_t inputSlots) {
+        return (inputSlots + kMedianRows) * slotElements(width);
+    }
+
+    MedianEdgeSchedule(SrcT* scratch, size_t scratchCount, size_t inputSlots,
+                       const MedianPattern<K>& pattern, BinMatView<WordType> dst, SrcT threshold)
+        : scratch_(scratch), pattern_(pattern), dst_(dst), threshold_(threshold),
+          inputSlots_(inputSlots), slot_(slotElements(dst.width)) {
+        BINCV_ASSERT(scratchCount >= scratchElements(dst.width, inputSlots),
+                     "sensor stage stream: scratch smaller than scratchElements()");
+        (void)scratchCount;
+        for (size_t k = 0; k < K; ++k) {
+            dyMax_ = pattern.offset[k].dy > dyMax_ ? pattern.offset[k].dy : dyMax_;
+        }
+    }
+
+    void reset() { arrived_ = medians_ = edges_ = 0; }
+
+    size_t width() const { return dst_.width; }
+    size_t height() const { return dst_.height; }
+    size_t inputSlots() const { return inputSlots_; }
+    size_t rowsArrived() const { return arrived_; }
+    size_t rowsDone() const { return edges_; }
+
+    /// The slot input row `row` is held in. With no input slots there is none, and no
+    /// median asks: every row it reads is then in the push that completes it.
+    SrcT* inputSlot(size_t row) const {
+        return scratch_ + (inputSlots_ ? row % inputSlots_ : 0) * slot_;
+    }
+
+    /// @brief Counts `count` more input rows as arrived, and makes every median and edge
+    /// row they complete.
+    /// @param inputRow `inputRow(r)` is where input row `r` of the frame is. Asked only
+    /// for rows that have arrived and that a median still owed reads.
+    template <typename InputRow>
+    void advance(size_t count, const InputRow& inputRow) {
+        const size_t h = dst_.height;
+        arrived_ += count;
+        // Median rows whose lowest sample row has now arrived -- or, once the frame is
+        // complete, every one still owed, since the rows they would wait for are
+        // outside the frame and read as zero.
+        const long long ready = arrived_ == h ? static_cast<long long>(h)
+                                              : static_cast<long long>(arrived_) - dyMax_;
+        while (static_cast<long long>(medians_) < ready) {
+            const SrcT* rows[K];
+            for (size_t k = 0; k < K; ++k) {
+                const long long y = static_cast<long long>(medians_) + pattern_.offset[k].dy;
+                rows[k] = (y >= 0 && y < static_cast<long long>(h))
+                              ? inputRow(static_cast<size_t>(y))
+                              : nullptr;
+            }
+            medianRow<K, SrcT>(rows, dst_.width, medianSlot(medians_), pattern_);
+            ++medians_;
+            // Edge row y needs median row y + 1, or y - 1 at the last row.
+            while (edges_ < h && (edges_ + 1 < medians_ || medians_ == h)) {
+                computeEdge(edges_++);
+            }
+        }
+    }
+
+private:
+    static constexpr size_t kMedianRows = 3;
+
     /// A held row's length in elements: `width` rounded up to a whole number of 4-byte
     /// words, so every slot of a 4-byte-aligned scratch starts on a boundary.
     static constexpr size_t slotElements(size_t width) {
@@ -166,40 +158,17 @@ private:
         return (width + kPer - 1) / kPer * kPer;
     }
 
-    // Never asked for when nothing is held: every row a median reads is then this push's.
-    SrcT* heldSlot(size_t row) const { return scratch_ + (held_ ? row % held_ : 0) * slot_; }
     SrcT* medianSlot(size_t row) const {
-        return scratch_ + (held_ + row % kMedianRows) * slot_;
-    }
-
-    /// Input row `row`, in the caller's chunk if this push delivered it, else held.
-    const SrcT* inputRow(size_t row) const {
-        if (row >= chunkFirst_) return chunkRow(row - chunkFirst_);
-        return heldSlot(row);
-    }
-
-    /// Row `i` of this push's chunk.
-    const SrcT* chunkRow(size_t i) const {
-        return chunk_ + (i >> 1) * chunkPair_ + ((i & 1u) ? chunkOdd_ : 0);
-    }
-
-    void computeMedian(size_t r) {
-        const long long h = static_cast<long long>(dst_.height);
-        const SrcT* rows[K];
-        for (size_t k = 0; k < K; ++k) {
-            const long long sy = static_cast<long long>(r) + pattern_.offset[k].dy;
-            rows[k] = (sy >= 0 && sy < h) ? inputRow(static_cast<size_t>(sy)) : nullptr;
-        }
-        impl::medianRow<K, SrcT>(rows, dst_.width, medianSlot(r), pattern_);
+        return scratch_ + (inputSlots_ + row % kMedianRows) * slot_;
     }
 
     void computeEdge(size_t y) {
         const size_t h = dst_.height;
         const long long yy = static_cast<long long>(y);
-        const SrcT* up = medianSlot(impl::reflect101Edge(yy - 1, h));
-        const SrcT* dn = medianSlot(impl::reflect101Edge(yy + 1, h));
-        impl::edgeRow<C, R, S, SrcT, WordType>(up, medianSlot(y), dn, dst_.width, dst_.row(y),
-                                               threshold_);
+        const SrcT* up = medianSlot(reflect101Edge(yy - 1, h));
+        const SrcT* dn = medianSlot(reflect101Edge(yy + 1, h));
+        edgeRow<C, R, S, SrcT, WordType>(up, medianSlot(y), dn, dst_.width, dst_.row(y),
+                                         threshold_);
     }
 
     SrcT* scratch_;
@@ -207,12 +176,86 @@ private:
     BinMatView<WordType> dst_;
     SrcT threshold_;
     int dyMax_ = 0;
-    size_t held_ = 0;  // input rows kept between pushes
-    size_t slot_ = 0;  // elements per held row
-    const SrcT* chunk_ = nullptr;
-    size_t chunkPair_ = 0, chunkFirst_ = 0;
-    ptrdiff_t chunkOdd_ = 0;
-    size_t pushed_ = 0, medians_ = 0, edges_ = 0;
+    size_t inputSlots_;
+    size_t slot_;  // elements per held row
+    size_t arrived_ = 0, medians_ = 0, edges_ = 0;
+};
+
+}  // namespace impl
+
+/// @brief `medianWide` then `edgeThreshold`, row by row. **API TIER 3.**
+/// @tparam K, SrcT The median's sample count and source type, as `medianWide`.
+/// @tparam WordType, C, R, S As `edgeThreshold`; the defaults are the reference's.
+template <size_t K, typename SrcT = uint8_t, typename WordType = uint32_t,
+          EdgeCombine C = EdgeCombine::Or, EdgeRelation R = EdgeRelation::Ge,
+          EdgeSpatial S = EdgeSpatial::Wide>
+class MedianEdgeStream {
+    using Schedule = impl::MedianEdgeSchedule<K, SrcT, WordType, C, R, S>;
+
+public:
+    /// @brief Scratch elements (of `SrcT`) a stream of this width and pattern needs.
+    static constexpr size_t scratchElements(size_t width, const MedianPattern<K>& pattern) {
+        return Schedule::scratchElements(width, heldRows(pattern));
+    }
+
+    /// @param scratch At least `scratchElements(width, pattern)` elements, the
+    /// caller's, untouched by anything else until the frame is done.
+    /// @param dst The binary frame the edge rows are written into, `width` x `height`.
+    MedianEdgeStream(SrcT* scratch, size_t scratchCount, const MedianPattern<K>& pattern,
+                     BinMatView<WordType> dst, SrcT threshold)
+        : schedule_(scratch, scratchCount, heldRows(pattern), pattern, dst, threshold) {}
+
+    /// @brief Starts a new frame; `dst` is written again from row 0.
+    void reset() { schedule_.reset(); }
+
+    /// @brief Feeds the next `count` input rows, `srcStride` elements apart, and writes
+    /// every edge row they complete.
+    /// @note The rows are read in place and only for the duration of the call.
+    void push(const SrcT* rows, size_t count, size_t srcStride) {
+        pushRows(count, [=](size_t i) { return rows + i * srcStride; });
+    }
+
+    /// @brief Feeds the next `count` input rows laid out as line pairs: row `2j` of the
+    /// chunk at `rows + j * pairStride`, row `2j + 1` at `rows + j * pairStride +
+    /// oddOffset` (elements). For a camera whose lines interleave this stream's rows with
+    /// another's at two offsets, so a band is still one push. `push` is the case
+    /// `pairStride = 2 * srcStride`, `oddOffset = srcStride`.
+    /// @note The rows are read in place and only for the duration of the call.
+    void pushPairs(const SrcT* rows, size_t count, size_t pairStride, ptrdiff_t oddOffset) {
+        pushRows(count, [=](size_t i) {
+            return rows + (i / 2) * pairStride + (i % 2 != 0 ? oddOffset : 0);
+        });
+    }
+
+    /// @brief Edge rows of `dst` written so far, from row 0.
+    size_t rowsDone() const { return schedule_.rowsDone(); }
+
+private:
+    /// Input rows kept between pushes: all a median reads across but the newest.
+    static constexpr size_t heldRows(const MedianPattern<K>& pattern) {
+        return Schedule::inputRows(pattern) - 1;
+    }
+
+    /// Feeds `count` rows, the chunk's row `i` at `chunkRow(i)`.
+    template <typename ChunkRow>
+    void pushRows(size_t count, const ChunkRow& chunkRow) {
+        const size_t first = schedule_.rowsArrived(), end = first + count;
+        BINCV_ASSERT(end <= schedule_.height(), "MedianEdgeStream: more rows than the frame has");
+        if (count == 0) return;
+        schedule_.advance(count, [&](size_t row) {
+            return row >= first ? chunkRow(row - first) : schedule_.inputSlot(row);
+        });
+        // The rows the next push's first median reaches back to. Any older than this
+        // push are already held.
+        const size_t held = schedule_.inputSlots();
+        const size_t keep = end > held ? end - held : 0;
+        for (size_t r = keep > first ? keep : first; r < end; ++r) {
+            std::memcpy(schedule_.inputSlot(r), chunkRow(r - first),
+                        schedule_.width() * sizeof(SrcT));
+        }
+    }
+
+    Schedule schedule_;
 };
 
 } // inline namespace BINCV_ABI_NAMESPACE

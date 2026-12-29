@@ -234,6 +234,57 @@ size_t sweepOne(size_t w, size_t h, const MedianPattern<K>& pat, T threshold, ui
     return wrong;
 }
 
+/// Where a line pair's two rows sit in a buffer: row 2j at `first + j * stride`, row
+/// 2j + 1 `odd` further on, or before it when `odd` is negative.
+struct PairLayout {
+    size_t first, stride;
+    std::ptrdiff_t odd;
+};
+
+/// `pushPairs` over one image laid out as `lay`, in every chunking and with every arm
+/// setting, against the naive oracle.
+template <size_t K>
+size_t pairsWrong(size_t w, size_t h, const MedianPattern<K>& pat, const PairLayout& lay,
+                  uint64_t seed) {
+    const uint8_t threshold = 17;
+    const std::vector<uint8_t> img = randomImage<uint8_t>(w, h, seed, 40);
+    const std::vector<uint8_t> want = naiveEdge<EdgeCombine::Or, EdgeRelation::Ge,
+                                                EdgeSpatial::Wide, uint8_t>(
+        naiveMedian<K, uint8_t>(img, w, h, pat), w, h, threshold);
+    const size_t stride = (w + 31) / 32;
+    size_t wrong = 0;
+    for (int arms = kArmSettings - 1; arms >= 0; --arms) {
+        setVectorArms(arms != 0);
+        setAlignedArms(arms == kArmSettings - 1);
+        for (size_t mode : {size_t{1}, size_t{2}, size_t{3}, size_t{5}, size_t{0}, size_t{99}}) {
+            using Stream = MedianEdgeStream<K, uint8_t, W>;
+            std::vector<uint8_t> scratch(Stream::scratchElements(w, pat));
+            std::vector<W> bits(stride * h, ~W{0});
+            Stream st(scratch.data(), scratch.size(), pat,
+                      BinMatView<W>(bits.data(), w, h, stride), threshold);
+            std::vector<uint8_t> lines(lay.first + lay.stride * (h / 2 + 1), 0x5A);
+            size_t row = 0;
+            for (size_t n : chunks(h, mode)) {
+                for (size_t r = 0; r < n; ++r) {
+                    const std::ptrdiff_t at =
+                        static_cast<std::ptrdiff_t>(lay.first + (r / 2) * lay.stride) +
+                        (r % 2 != 0 ? lay.odd : 0);
+                    std::copy_n(img.begin() + static_cast<std::ptrdiff_t>((row + r) * w), w,
+                                lines.begin() + at);
+                }
+                st.pushPairs(lines.data() + lay.first, n, lay.stride, lay.odd);
+                std::fill(lines.begin(), lines.end(), uint8_t{0x5A});
+                row += n;
+            }
+            if (st.rowsDone() != h) ++wrong;
+            wrong += bitsWrong(bits, stride, w, h, want);
+        }
+    }
+    setVectorArms(true);
+    setAlignedArms(true);
+    return wrong;
+}
+
 } // namespace
 
 BINCV_TEST(MedianEdgeStream, ReferenceShapeEveryWidthAndHeight) {
@@ -258,6 +309,33 @@ BINCV_TEST(MedianEdgeStream, ReferenceShapeEveryWidthAndHeight) {
     }
     std::printf(" reference L, 8-bit: %zu sizes x thresholds, all paths agree with the oracle\n",
                 cases);
+}
+
+BINCV_TEST(MedianEdgeStream, LinePairsAtEitherOffset) {
+    // Each pair's odd row after its even row and before it (a negative oddOffset), with
+    // both on 4-byte boundaries, where the aligned DSP median serves both, and with the
+    // odd one off them, where it serves neither row beside the other.
+    size_t cases = 0;
+    for (size_t w : {size_t{4}, size_t{36}, size_t{92}, size_t{128}, size_t{752}}) {
+        const std::ptrdiff_t aligned = static_cast<std::ptrdiff_t>(w + 8);
+        const PairLayout layouts[] = {{0, 2 * w + 12, aligned},
+                                      {w + 8, 2 * w + 12, -aligned},
+                                      {0, 2 * w + 12, aligned + 1},
+                                      {w + 8, 2 * w + 12, 1 - aligned}};
+        for (const PairLayout& lay : layouts) {
+            for (size_t h : {size_t{1}, size_t{2}, size_t{5}, size_t{16}}) {
+                const size_t bad = pairsWrong<3>(w, h, kMedianReferenceL, lay, 51 + w + h) +
+                                   pairsWrong<5>(w, h, kMedianReferencePlus, lay, 53 + w + h);
+                BINCV_CHECK(bad == 0);
+                if (bad) {
+                    std::printf("  %zux%zu, odd rows at %td: %zu bits wrong\n", w, h, lay.odd,
+                                bad);
+                }
+                ++cases;
+            }
+        }
+    }
+    std::printf(" %zu shapes and layouts\n", cases);
 }
 
 BINCV_TEST(MedianEdgeStream, EdgeTailAtTheLibrarysMinimum) {
