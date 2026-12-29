@@ -63,8 +63,9 @@ jobs:
       - name: What the compiler targets by default
         # Whether this image's compiler emits fused multiply-adds unasked is a
         # property of the image, not of the repository, and it decides whether a
-        # floating-point kernel and its oracle can round differently here. Printed so
-        # the answer is in every log rather than inferred from a failure.
+        # floating-point kernel and its oracle can round differently in a build that
+        # does not say. verify.sh says: each configuration names its -march. Printed so
+        # a difference between two runners is in the log.
         run: |
           c++ --version | sed -n 1p
           c++ -Q --help=target | grep -E '^ +-(march|mtune|mfma|mavx2)[ =]' || true

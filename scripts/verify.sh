@@ -56,6 +56,10 @@
 # so contraction is gated on x86 as well. On aarch64 every configuration already
 # is that build, and `fma` is not defined there.
 #
+# Every configuration names its architecture (config_flags) instead of taking the
+# compiler's default, which differs between distributions: one CI runner's GCC targets
+# x86-64-v3 unasked, and there all five configurations were the `fma` build.
+#
 # ---------------------------------------------------------------------------
 # Why warnings are fatal here and not by default
 #
@@ -200,9 +204,24 @@ config_args() {
     case "$1" in
         opencv)   echo "-DCMAKE_BUILD_TYPE=Release -DBINCV_BUILD_TESTS=ON" ;;
         core)     echo "-DCMAKE_BUILD_TYPE=Release -DBINCV_BUILD_TESTS=ON -DBINCV_USE_OPENCV=OFF" ;;
-        noexcept) echo "-DCMAKE_BUILD_TYPE=Release -DBINCV_BUILD_TESTS=ON -DBINCV_USE_OPENCV=OFF -DCMAKE_CXX_FLAGS=-fno-exceptions" ;;
+        noexcept) echo "-DCMAKE_BUILD_TYPE=Release -DBINCV_BUILD_TESTS=ON -DBINCV_USE_OPENCV=OFF" ;;
         debug)    echo "-DCMAKE_BUILD_TYPE=Debug -DBINCV_BUILD_TESTS=ON -DBINCV_USE_OPENCV=OFF" ;;
-        fma)      echo "-DCMAKE_BUILD_TYPE=Release -DBINCV_BUILD_TESTS=ON -DBINCV_USE_OPENCV=OFF -DCMAKE_CXX_FLAGS=-march=x86-64-v3" ;;
+        fma)      echo "-DCMAKE_BUILD_TYPE=Release -DBINCV_BUILD_TESTS=ON -DBINCV_USE_OPENCV=OFF" ;;
+    esac
+}
+
+# The compiler flags a configuration adds to the caller's CXXFLAGS. The architecture comes
+# last, so it is the one built.
+config_flags() {
+    local march=""
+    case "${HOST_ARCH}" in
+        x86_64)  march="-march=x86-64" ;;
+        aarch64) march="-march=armv8-a" ;;
+    esac
+    case "$1" in
+        noexcept) echo "-fno-exceptions ${march}" ;;
+        fma)      echo "-march=x86-64-v3" ;;
+        *)        echo "${march}" ;;
     esac
 }
 
@@ -563,6 +582,7 @@ for name in "${CONFIG_NAMES[@]}"; do
     if [[ "${status}" == "PASS" ]]; then
         # shellcheck disable=SC2046  # config_args is a deliberate word-split list
         if cmake -S "${SRC_DIR}" -B "${build_dir}" $(config_args "${name}") \
+                 -DCMAKE_CXX_FLAGS="${CXXFLAGS:-} $(config_flags "${name}")" \
                  -DBINCV_WERROR=ON > "${cfg_log}" 2>&1; then
             backend="$( { grep -oE 'Tests: +.*' "${cfg_log}" || true; } | head -1 | sed 's/Tests: *//')"
             if [[ -z "${backend}" ]]; then backend="?"; fi
