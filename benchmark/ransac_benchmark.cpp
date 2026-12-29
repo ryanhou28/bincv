@@ -239,11 +239,11 @@ void runSize(size_t count, int outlierPct) {
         std::printf(" %-24s %12.2f %7.1f%% %10.2fx\n", benches[i].name.c_str(),
                     t[i].medianNs / 1000.0, t[i].spreadPct(), t[1].medianNs / t[i].medianNs);
     }
-    std::printf(" READ THE LAST TWO ROWS BEFORE QUOTING THE FIRST TWO. Both sides refit, so\n"
-                " this is like for like -- but the two SEARCH loops are close, and nearly all\n"
-                " of the difference is the refit: OpenCV iterates Levenberg-Marquardt where\n"
-                " binCV solves the same least squares in closed form, the model being linear\n"
-                " in its parameters. \"binCV's RANSAC is faster\" is not what this shows.\n"
+    std::printf(" READ THE LAST TWO ROWS BEFORE QUOTING THE FIRST TWO. binCV's lead is the REFIT,\n"
+                " most of OpenCV's time: OpenCV iterates Levenberg-Marquardt where binCV solves\n"
+                " the same least squares in closed form, the model being linear in its parameters.\n"
+                " The SEARCH alone is slower but at the smallest size: in the committed log it takes\n"
+                " 0.8x OpenCV's time at 200 correspondences, 1.9x at 1000 and 2.8x at 2000.\n"
                 " Accuracy against a planted transform is asserted in tests/test_ransac.cpp.\n");
 }
 

@@ -289,12 +289,8 @@ inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, s
         double subY = 0.0;
         long long bestCost0 = 0;
         long long windowPixels0 = 0;
-        bool lost = false;
+        bool lost = !impl::pointUsable(prevPts[p]);
 
-        if (!impl::pointUsable(prevPts[p])) {
-            status[p] = 0;
-            continue;
-        }
         // The guess, as whole pixels of the coarsest level: the search's first center.
         if (params.useInitialFlow) {
             const float gx = nextPts[p].x - prevPts[p].x;
@@ -308,7 +304,7 @@ inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, s
             estY = impl::roundHalfAwayToLL(gy * coarse);
         }
 
-        for (size_t li = usableLevels; li-- > 0;) {
+        for (size_t li = lost ? 0 : usableLevels; li-- > 0;) {
             const BlockMatchLevel<WordType>& lv = levels[li];
             BINCV_ASSERT(lv.prev.width == lv.next.width && lv.prev.height == lv.next.height,
                          "blockMatch: a level's two planes must share its dimensions");

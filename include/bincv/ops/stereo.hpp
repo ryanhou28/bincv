@@ -523,12 +523,11 @@ inline void stereoRefineDisparity(const BinMatConstView<WordType>& left,
     const long long maxD = static_cast<long long>(params.maxDisparity);
 
     for (size_t i = 0; i < count; ++i) {
-        if (!inout[i].valid) continue;
         if (!impl::pointUsable(Point2f{leftXY[2 * i], leftXY[2 * i + 1]}) ||
             !impl::coordinateUsable(inout[i].disparity)) {
             inout[i].valid = 0;
-            continue;
         }
+        if (!inout[i].valid) continue;
         const long long anchorX = impl::floorToLL(leftXY[2 * i] - halfWinX);
         const long long anchorY = impl::floorToLL(leftXY[2 * i + 1] - halfWinY);
         const Rect window(static_cast<int>(anchorX), static_cast<int>(anchorY), winW, winH);
