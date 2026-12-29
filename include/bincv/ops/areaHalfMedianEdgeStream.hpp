@@ -159,9 +159,7 @@ public:
             } else {
                 impl::areaHalfRow(a, b, w, halved);
             }
-            // The ring still holds every row the next median reads: it reaches back one
-            // row fewer than the ring has slots.
-            schedule_.advance(1, [this](size_t row) { return schedule_.inputSlot(row); });
+            schedule_.advance(1, [halved](size_t) { return halved; });
         }
     }
 

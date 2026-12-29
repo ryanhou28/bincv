@@ -118,13 +118,14 @@ public:
         return scratch_ + (inputSlots_ ? row % inputSlots_ : 0) * slot_;
     }
 
-    /// @brief Counts `count` more input rows as arrived, and makes every median and edge
-    /// row they complete.
-    /// @param inputRow `inputRow(r)` is where input row `r` of the frame is. Asked only
-    /// for rows that have arrived and that a median still owed reads.
-    template <typename InputRow>
-    void advance(size_t count, const InputRow& inputRow) {
+    /// @brief Takes the next `count` input rows and makes every median and edge row they
+    /// complete.
+    /// @param newRow `newRow(i)` is where row `i` of these is. Every earlier row a median
+    /// still reads is in its slot.
+    template <typename NewRow>
+    void advance(size_t count, const NewRow& newRow) {
         const size_t h = dst_.height;
+        const size_t first = arrived_;
         arrived_ += count;
         // Median rows whose lowest sample row has now arrived -- or, once the frame is
         // complete, every one still owed, since the rows they would wait for are
@@ -132,15 +133,7 @@ public:
         const long long ready = arrived_ == h ? static_cast<long long>(h)
                                               : static_cast<long long>(arrived_) - dyMax_;
         while (static_cast<long long>(medians_) < ready) {
-            const SrcT* rows[K];
-            for (size_t k = 0; k < K; ++k) {
-                const long long y = static_cast<long long>(medians_) + pattern_.offset[k].dy;
-                rows[k] = (y >= 0 && y < static_cast<long long>(h))
-                              ? inputRow(static_cast<size_t>(y))
-                              : nullptr;
-            }
-            medianRow<K, SrcT>(rows, dst_.width, medianSlot(medians_), pattern_);
-            ++medians_;
+            computeMedian(medians_++, first, newRow);
             // Edge row y needs median row y + 1, or y - 1 at the last row.
             while (edges_ < h && (edges_ + 1 < medians_ || medians_ == h)) {
                 computeEdge(edges_++);
@@ -160,6 +153,21 @@ private:
 
     SrcT* medianSlot(size_t row) const {
         return scratch_ + (inputSlots_ + row % kMedianRows) * slot_;
+    }
+
+    /// Median row `r`, the input rows from `first` on being at `newRow(0)`, `newRow(1)`, ...
+    template <typename NewRow>
+    void computeMedian(size_t r, size_t first, const NewRow& newRow) {
+        const long long h = static_cast<long long>(dst_.height);
+        const SrcT* rows[K];
+        for (size_t k = 0; k < K; ++k) {
+            const long long y = static_cast<long long>(r) + pattern_.offset[k].dy;
+            const size_t row = static_cast<size_t>(y);
+            rows[k] = y < 0 || y >= h ? nullptr
+                      : row >= first  ? newRow(row - first)
+                                      : inputSlot(row);
+        }
+        medianRow<K, SrcT>(rows, dst_.width, medianSlot(r), pattern_);
     }
 
     void computeEdge(size_t y) {
@@ -242,9 +250,7 @@ private:
         const size_t first = schedule_.rowsArrived(), end = first + count;
         BINCV_ASSERT(end <= schedule_.height(), "MedianEdgeStream: more rows than the frame has");
         if (count == 0) return;
-        schedule_.advance(count, [&](size_t row) {
-            return row >= first ? chunkRow(row - first) : schedule_.inputSlot(row);
-        });
+        schedule_.advance(count, chunkRow);
         // The rows the next push's first median reaches back to. Any older than this
         // push are already held.
         const size_t held = schedule_.inputSlots();
