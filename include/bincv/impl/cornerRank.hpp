@@ -27,14 +27,14 @@ namespace impl {
 /// "Ensure a fully deterministic result of the sort". On a contiguous
 /// `CV_32F` map a larger address IS a later raster position, so equal
 /// responses come out LATER-POSITION-FIRST there. This comparator is that
-/// rule spelled on coordinates instead of addresses. See "TIES ARE THE
-/// REFERENCE'S" at the top of the file.
+/// rule spelled on coordinates instead of addresses. docs/ARCHITECTURE.md
+/// section 12 has the case where the direction decides the answer.
 /// @note A TOTAL order over distinct positions, as `greaterThanPtr` is over
 /// distinct addresses -- so `std::sort` needs no stability from either.
 struct CornerStronger {
     /// @note **The response is compared as its BIT PATTERN, which is the same
-    /// order.** A response is never negative and never NaN (PRECISION, at
-    /// the top of this file), so `bits(a) > bits(b)` holds exactly when
+    /// order.** A response is never negative and never NaN
+    /// (docs/ARCHITECTURE.md section 12), so `bits(a) > bits(b)` holds exactly when
     /// `a > b` does and `bits(a) == bits(b)` exactly when they are equal --
     /// the two cases a float comparison needs an unordered test to
     /// separate. The CUDA backend's ordering key rests on the same fact

@@ -90,7 +90,7 @@ struct ConstResponseMap {
 struct Corner {
     int x = 0;              ///< column
     int y = 0;              ///< row
-    float response = 0.0f;  ///< minimum eigenvalue at (x, y); see PRECISION above
+    float response = 0.0f;  ///< minimum eigenvalue at (x, y); never negative, never NaN
 };
 
 /// @brief The four parameters `goodFeaturesToTrack` takes, defaulted to the values

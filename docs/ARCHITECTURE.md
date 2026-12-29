@@ -628,3 +628,182 @@ divides the eigenvalue *sum* by `2*w*h`, which is this eigenvalue divided by `w*
 `tests/test_opticalflow.cpp` measures against synthetic warps whose displacement is known exactly,
 with a tolerance derived before any error is measured. Tracking across real image sequences is a
 separate question; [the feature-tracking report](reports/feature-tracking.md) answers it.
+
+## 12. Corner detection
+
+`goodFeaturesToTrack` and `goodFeaturesToTrackStreaming` (`ops/corner.hpp`) evaluate the smaller
+eigenvalue of the 2×2 gradient matrix at every pixel and perform `cv::goodFeaturesToTrack`'s
+selection on it: a quality threshold, a 3×3 non-maximum suppression and a minimum distance.
+
+### Why it is Tier 2
+
+Two reasons, either one enough. The derivatives are binarized: `[-1, 0, 1]` taps over a one-bit
+image, so every gradient is in {-1, 0, +1}, where `cv::cornerMinEigenVal` runs a 3×3 Sobel over
+bytes. That is the reference pipeline's own choice, whose corner stage differentiates the binarized
+frame. And OpenCV's response is a float box filter over float products, where binCV's three sums are
+exact integers, so an exact comparison is not available even in principle. The tests compare
+against a per-pixel reference of their own (`tests/test_corner.cpp`).
+
+Against the same pipeline written out in stock OpenCV over the binarized frame, the two agree more
+closely than Tier 2 owes. Over four synthetic frames, 723 corners of 723 are at identical positions;
+on the repository's real frame the response map is bit-identical over 360,960 pixels and all 163
+corners match (`OpenCVInterop.RealFrameCorners`).
+
+### The response
+
+The reference runs OpenCV's selection with 200 corners, quality level 0.01, minimum distance
+33.33333333333 and block size 3, on the minimum eigenvalue rather than Harris. Those are
+`GoodFeaturesParams`' defaults. `cornerEigenValsVecs` forms `dx*dx`, `dx*dy` and `dy*dy`, sums each
+over the block (`normalize = false`), and `calcMinEigenVal` computes
+
+```
+(sumXX + sumYY)/2 - sqrt(((sumXX - sumYY)/2)^2 + sumXY^2)
+```
+
+Those sums are `ops/covariance.hpp`'s `GradientCovariance` over a `blockSize × blockSize` window, so
+binCV forms no products and runs no box filter.
+
+**The reference's scale factor is dropped, and that changes no answer.** It scales both derivatives
+by `1/(block_size * 255)` to keep a byte image's products inside float range. The eigenvalue is
+homogeneous of degree one, so every response is multiplied by one positive constant, and the
+threshold is relative to the map's own maximum. What a caller must not do is compare a binCV response
+with an absolute threshold taken from the reference.
+
+**No comparison needs a tolerance.** The response is evaluated as `(S - sqrt(D)) / 2` with
+`S = xx + yy` and `D = (xx - yy)^2 + 4*xy^2`, so both operands are integers and nothing is rounded
+before the root. `D <= 5 * blockSize^4` is exact in `double`, and IEEE-754 requires `std::sqrt` to be
+correctly rounded, so the result is bit-identical on every IEEE platform and word type. (`float`
+would round `D` itself once `blockSize` passes 16.) Two consequences the selection rests on:
+
+- The response is exactly 0 if and only if the matrix is singular (`det = xx*yy - xy^2 == 0`, which
+  includes a straight edge and an empty window). `S^2 - D = 4*det`, so `det == 0` makes `D` a perfect
+  square and the difference exact.
+- Otherwise it is at least `1/(2 * blockSize^2)`, because `S - sqrt(D) = 4*det/(S + sqrt(D)) >= 2/S`.
+  It never rounds to zero, is never negative and is never NaN. That is also what lets responses be
+  compared, reduced and sorted by their bit patterns.
+
+**The map is `float`**, the reference's own type: 614 kB less than `double` at 640×480, four times the
+four derivative planes the operation reads. The margin is wide at `blockSize` 3 and narrows with the
+block. Two distinct responses differ by at least about `1/(2 * sqrt(5) * blockSize^2)`, and a `float`
+ulp at the top of the range is about `2 * blockSize^2 * 2^-23`: a headroom of about 13,000 at 3 and 2
+at 31. At large blocks `float` storage can therefore merge two responses that differ in `double` and
+make a 3×3 tie; `tests/test_corner.cpp` counts how often, at 3, 7, 15 and 31.
+
+### The two ways to sum a window, and the crossover between them
+
+At `blockSize` 3 every form uses the bit-sliced row (`impl/cornerSliced.hpp`), which beats both of
+the ways below. At any other size there are two, because the traversals differ:
+
+- **The map slides.** `cornerMinEigenVal` walks a column at a time with two `SlidingWindowCount`s, so
+  `sumXX` and `sumYY` cost two row counts per position whatever the block size. `sumXY` needs
+  `magX & magY` split by `signX ^ signY`, which nothing slides; sliding it would cost two more
+  frame-sized planes per level, so it is recomputed. The sweep is by column because the accumulator
+  slides downward only; by row it would need one per column, which is scratch the caller would have to
+  supply.
+- **The row recomputes.** `cornerMinEigenValRow` does one `countCovariance` per pixel, because a caller
+  who holds three rows has no column to slide down.
+
+Neither is always the faster, which is why both exist. On a Raspberry Pi 4 at 640×480
+(`benchmark/corner_benchmark.cpp`, within-run spreads 0.04 to 3.4%):
+
+| `blockSize` | sliding, ns/px | recompute, ns/px | net | incremental state alone | traversal alone |
+|---|---|---|---|---|---|
+| 3 | 101.25 | 84.83 | 0.84× | 0.94× | 1.12× |
+| 7 | 142.84 | 138.55 | 0.97× | 1.04× | 1.07× |
+| 15 | 252.89 | 278.78 | 1.10× | 1.14× | 1.03× |
+| 31 | 581.44 | 704.39 | 1.21× | 1.22× | 1.01× |
+
+The last two columns come from a third variant that recomputes by column. The incremental state starts
+to pay between 3 and 7, but the column traversal it forces still costs 7% there, so the net crosses
+over between 7 and 15. Over four runs of the same binary the net ratio moved by 0.18 to 0.34% at 3, 7
+and 15 and by 3.3% at 31, and the ranking held in every run at every size. `ops/reduce.hpp`'s 15.9×
+for a sliding sweep is a single plane's count, and does not carry over to this caller.
+
+`cornerMinEigenVal` does not choose between the two on `blockSize`: one device and one frame size
+cannot place that threshold, and an x86-64 run had the opposite sign at 3 (1.19× in the sliding form's
+favor) with spreads past 50%.
+
+### The selection's order is its specification
+
+The reference's four steps, from `gftt.cpp`:
+
+1. `maxVal` is the maximum over the whole map, border included.
+2. Responses strictly above `maxVal * qualityLevel` survive.
+3. A survivor must equal the maximum of its 3×3 neighborhood. The outermost row and column are never
+   candidates.
+4. Survivors are sorted strongest first, and accepted greedily at the minimum distance until
+   `maxCorners`.
+
+**Suppression comes before spacing, and swapping them changes the answer.** Suppression removes a
+point beside a higher one whether or not that one is ever accepted; spacing removes only a point close
+to an accepted one. Take A = (10, 10) with response 100, B = (13, 10) with 99 and C = (14, 10) with
+98, at `minDistance` 3.5. Suppression first deletes C, then A rejects B: the result is {A}. Spacing
+first would accept A, reject B, and accept C, four pixels from A: a corner one pixel from a stronger
+response that was itself thrown away. `Corner.SelectionOrder_PinsNmsBeforeDistance` asserts both.
+
+**Ties are broken by later raster position, which is the reference's rule.** Equal responses are common
+here: a checkerboard ties everywhere, and counts over a 3×3 window take few values. `gftt.cpp` sorts
+pointers into the map with `greaterThanPtr`, whose last arm compares addresses ("Ensure a fully
+deterministic result of the sort"), so on a contiguous map the later position comes first.
+`impl::CornerStronger` is that rule on coordinates. The direction decides real output: with
+`minDistance` 3 and equal responses at (1, 1) and (3, 1), the reference keeps (3, 1).
+
+**No grid is needed.** The reference searches a grid of `cvRound(minDistance)` cells, which is exact, so
+comparing against every accepted corner gives the same set. At 200 corners that is cheap and needs no
+allocation; `impl::spacingFilter` narrows it to the rows that can conflict.
+
+### The border
+
+BORDER_REFLECT_101 was chosen for the derivative partly because a zero fill would put an edge around the
+whole frame for this operation to find. `Corner.BorderRing_*` checks it: a blank frame and an all-ones
+frame give zero corners at every word type and block size, and the same frames through a
+BORDER_CONSTANT derivative do give the ring, so the check can fail.
+
+The response's own border differs from the reference's by design. binCV clips a window at the frame
+edge where `cv::boxFilter` replicates, so the response is smaller in the outermost `blockSize/2` rows
+and columns. At `blockSize` 3 those are never candidates, so all it can move is `maxVal`, and only
+downward. At larger blocks it reaches inside and is a real difference.
+
+### Why three rows are enough
+
+The frame's response map is 4 bytes per pixel where every image plane is one or two bits: 1,228,800 B at
+640×480, 71.4% of the whole frontend's peak. The streaming form keeps only the three rows the 3×3
+suppression reads. Two properties of the selection are global, and both survive in one pass:
+
+1. **The threshold is a filter that can be applied last.** A neighbor below the threshold can never
+   beat a center above it, so the candidates are the raw 3×3 maxima `A` filtered by the threshold.
+2. **The strongest K raw maxima, filtered afterwards, are the set the map form ranks.** Let `S` be the
+   maxima above the threshold. The order compares the response first, so anything stronger than a member
+   of `S` is in `S`, and therefore `topK(A) ∩ S = topK(S)`. K is the caller's `capacity`, the buffer
+   the map form already uses.
+3. **`candidatesTruncated` needs one `float`.** It means `|S| > capacity`, which holds exactly when the
+   strongest discarded maximum is above the threshold.
+4. **A running threshold prunes without changing the answer.** On a flat plateau every pixel is a 3×3
+   maximum, so keeping every raw one would be a heap operation per pixel. The running maximum only
+   rises, so the running threshold never exceeds the final one, and what it rejects is not in `S`.
+
+The carry beside the caller's candidate array is 16 B. `Corner.Streaming_*` compares the two forms element for
+element: count, positions, order and flags.
+
+Each form's cost on a Raspberry Pi 4 at 640×480, `uint32_t`, `blockSize` 3, ten launches:
+
+| Form | Detector, ns/px | Corner peak | Pipeline peak |
+|---|---|---|---|
+| frame map | 25.36 | 1,333,848 B | 1,721,568 B |
+| streaming | 24.10 | 112,744 B | 500,464 B |
+
+The streaming form is the faster too (1.05× here, 1.18× on x86-64), and loses its lead at large blocks
+where the sliding accumulator pays. This sweep of its time over the map form's was taken before the
+selection stages were optimized, so its first column is out of date:
+
+| `blockSize` | 3 | 7 | 15 | 31 |
+|---|---|---|---|---|
+| `uint32_t` | 0.77 | 0.92 | 1.00 | 1.08 |
+| `uint64_t` | 0.77 | 0.93 | 1.03 | 1.13 |
+
+A caller at a block past the crossover should take the map form, and will usually want the map anyway. A
+two-pass streaming form, once for the maximum and once to select, measured 1.71× the one-pass form's
+time for the same peak, and does not ship.
+
+The comparison with OpenCV, its two denominators and the working sets are in
+[the features report](reports/features.md).

@@ -25,7 +25,7 @@ namespace impl {
 /// not bound. These two agree exactly whenever the halved form is exact, and
 /// this one is exact strictly more often.
 /// @note Exactly 0.0f iff `xx*yy - xy*xy == 0`; otherwise at least
-/// `1/(2*blockSize^2)`. See PRECISION at the top of the file -- the `!= 0`
+/// `1/(2*blockSize^2)`. See docs/ARCHITECTURE.md section 12 -- the `!= 0`
 /// test in the selection depends on it and needs no epsilon.
 /// @note BINCV_HOST_DEVICE. Three integers in, one float out. The claim this
 /// carries is not "it compiles on the device" but "it gives the same float":

@@ -523,7 +523,7 @@ BINCV_TEST(CudaSharedHelpers, MinEigenValueIsBitIdenticalToHost) {
     std::vector<EigCase> cases;
     uint64_t seed = 0xE16E0001u;
     // The degenerate corner first: xx*yy == xy*xy must give exactly 0.0f, which is
-    // what the selection's `!= 0` test depends on (ops/corner.hpp, PRECISION).
+    // what the selection's `!= 0` test depends on (docs/ARCHITECTURE.md section 12).
     cases.push_back(EigCase{0, 0, 0});
     cases.push_back(EigCase{4, 4, 4});
     cases.push_back(EigCase{9, 1, 3});

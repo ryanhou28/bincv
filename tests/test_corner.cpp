@@ -62,7 +62,7 @@
 // uint16_t, uint32_t and uint64_t must give BIT-IDENTICAL float maps; the
 // popcount arithmetic is exact and the only rounding is a correctly-rounded
 // square root, so anything else would be a word-boundary bug.
-// * THE `float` STORAGE MARGIN IS MEASURED, NOT ASSERTED. ops/corner.hpp says
+// * THE `float` STORAGE MARGIN IS MEASURED, NOT ASSERTED. ARCHITECTURE.md says
 // the map is stored as float, that the headroom over `double` is ~1.3e4 at
 // blockSize 3 and falls to ~2 by blockSize 31. `Corner.FloatMargin_*` counts
 // the positions where the float map merges two responses the double oracle
@@ -718,7 +718,7 @@ BINCV_TEST(Corner, WordTypeInvariance) {
 // ---------------------------------------------------------------------------
 // 3. THE `float` STORAGE MARGIN, MEASURED
 //
-// ops/corner.hpp says the map is stored as float, that the response is computed in
+// docs/ARCHITECTURE.md section 12 says the map is stored as float, that the response is computed in
 // double, and that the headroom shrinks with blockSize -- ~1.3e4 at 3, ~2 by 31.
 // A claim shaped like that has to be a measurement. This counts the two things
 // that would go wrong if the margin ran out: 3x3 neighbour pairs the float map
@@ -795,7 +795,7 @@ BINCV_TEST(Corner, FloatMargin) {
         BINCV_CHECK(positions > 0);
         if (blockSize == 3) {
             // The reference pipeline's block size. The headroom there is ~1.3e4,
-            // so a merge would mean the analysis in ops/corner.hpp is wrong.
+            // so a merge would mean the analysis in ARCHITECTURE.md is wrong.
             BINCV_CHECK_EQ(merged, static_cast<size_t>(0));
             BINCV_CHECK_EQ(survivorDiff, static_cast<size_t>(0));
         }

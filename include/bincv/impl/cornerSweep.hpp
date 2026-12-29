@@ -22,21 +22,6 @@
 #include "cornerGroups.hpp"
 #include "cornerSliced.hpp"
 
-// The non-maximum suppression prefilter's vector path IS ATTACHED TO THE STREAMING FORM
-// ONLY. That is the recommended path at the reference pipeline's blockSize 3, the one
-// with the smaller working set (12.56 B/pixel against the frame map's 16.54) and the one
-// the reports publish. The frame-map form keeps the scalar scan: it is a different caller's
-// path, and an arm nobody has measured there would be an arm nobody has priced.
-//
-// AVX2 ONLY, AND THAT IS A MEASUREMENT RATHER THAN AN OVERSIGHT. A NEON arm was
-// written, compiled and run on the reference device, and it LOST: 43.936 ns per
-// pixel against the scalar path's 43.395, at 0.13% and 0.30% spread, so the
-// regression is several times the noise. AVX2 tests eight pixels per step where
-// NEON tests four, and the prefilter issues nine unconditional maxima where the
-// scalar path short-circuits on a cheap threshold compare that rejects ~97% of
-// pixels. At four lanes that trade does not pay. The arm is gated to the ISA it
-// was measured to help on, not to every ISA that could host it.
-
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
 namespace impl {
@@ -52,17 +37,16 @@ namespace impl {
 // count on the 752x480 real frame, that scalar pass was 6.8% of a whole
 // detection -- more than the AVX2 suppression prefilter costs.
 //
-// A response is never negative and never NaN (PRECISION, at the top of this
-// file), so its IEEE bit pattern orders exactly as the float does and the
-// maximum of the patterns IS the maximum of the values. An UNSIGNED integer
-// max-reduce is reassociable, so the same loop over the same bytes vectorizes.
+// A response is never negative and never NaN (docs/ARCHITECTURE.md section 12),
+// so its IEEE bit pattern orders exactly as the float does and the maximum of the
+// patterns IS the maximum of the values. An UNSIGNED integer max-reduce is
+// reassociable, so the same loop over the same bytes vectorizes.
 // ---------------------------------------------------------------------------
 
 /// @brief The largest of `n` NON-NEGATIVE responses, by bit pattern. **INTERNAL.**
-/// @note The precondition is the file's own PRECISION guarantee, not a hope: a
-/// response is `0.5 * (s - sqrt(disc))` with `s*s >= disc` by Cauchy-Schwarz
-/// on exact integers, so it is `+0.0f` or positive and never NaN. Feed this a
-/// map from anywhere else and a negative value reads as very large.
+/// @note The precondition holds for every response: it is `0.5 * (s - sqrt(disc))` with
+/// `s*s >= disc` by Cauchy-Schwarz on exact integers, so it is `+0.0f` or positive and
+/// never NaN. Feed this a map from anywhere else and a negative value reads as very large.
 /// @note Seeded at 0 rather than at `row[0]`, which is the same answer for a
 /// non-negative row and one fewer special case.
 inline float rowMaxNonNegative(const float* row, size_t n) {
@@ -98,6 +82,21 @@ inline float rowMaxNonNegative(const float* row, size_t n) {
 // maximum over all nine, so `mid[x] >= m` holds exactly when no neighbour is
 // strictly greater, which is what the scalar loop's `isMax` computes. Ties do
 // not suppress, there as here.
+//
+// ONLY THE STREAMING FORM HAS THE VECTOR PATH. That is the recommended path at the
+// reference pipeline's blockSize 3, the one with the smaller working set (12.56 B/pixel
+// against the frame map's 16.54) and the one the reports publish. The frame-map form
+// keeps the scalar scan: it is a different caller's path, and an arm nobody has measured
+// there would be an arm nobody has priced.
+//
+// AVX2 ONLY, AND THAT IS A MEASUREMENT RATHER THAN AN OVERSIGHT. A NEON arm was
+// written, compiled and run on the reference device, and it LOST: 43.936 ns per
+// pixel against the scalar path's 43.395, at 0.13% and 0.30% spread, so the
+// regression is several times the noise. AVX2 tests eight pixels per step where
+// NEON tests four, and the prefilter issues nine unconditional maxima where the
+// scalar path short-circuits on a cheap threshold compare that rejects ~97% of
+// pixels. At four lanes that trade does not pay. The arm is gated to the ISA it
+// was measured to help on, not to every ISA that could host it.
 // ---------------------------------------------------------------------------
 
 /// @brief Both of this file's vector arms, the suppression prefilter and the running
@@ -258,9 +257,9 @@ inline float sweepCornerResponses(size_t frameWidth, size_t frameHeight,
     // detection on the reference device.
     //
     // The masked seed starts BELOW every response (-1: a response is never
-    // negative, see PRECISION above). Until the first admitted pixel arrives the
+    // negative, see impl/cornerEigen.hpp). Until the first admitted pixel arrives the
     // running threshold is then negative, which only UNDER-prunes -- and the
-    // top-K argument in the section comment already tolerates any running
+    // top-K argument (docs/ARCHITECTURE.md section 12) tolerates any running
     // threshold at or below the final one, so the answer is unchanged.
 #if BINCV_CORNER_GROUP_SKIP
     // The response rows' group flags, one bitmap a ring row, where a row hands them
@@ -398,7 +397,7 @@ inline float sweepCornerResponses(size_t frameWidth, size_t frameHeight,
         }
 #endif
         // The scalar arm compares BIT PATTERNS. A response is never negative and
-        // never -0 (PRECISION above), and non-negative floats order exactly as their
+        // never -0, and non-negative floats order exactly as their
         // bit patterns do as unsigned integers, so every comparison here is the one
         // the floats would make. On a core whose float compare has to move its flags
         // across to the integer side before it can branch -- Cortex-M's `vcmp`,
@@ -451,8 +450,8 @@ inline float sweepCornerResponses(size_t frameWidth, size_t frameHeight,
     // A mask that admitted NOTHING leaves the seed untouched. The frame-map form
     // returns the empty result before it forms a threshold, so this form must
     // too -- a threshold formed from the -1 sentinel goes negative, and at
-    // qualityLevel > 1 the `maxDiscarded > threshold` reconstruction below would
-    // then report a truncation the frame-map form does not.
+    // qualityLevel > 1 the caller's `maxDiscarded > threshold` test would then
+    // report a truncation the frame-map form does not.
     return runningMax;
 }
 

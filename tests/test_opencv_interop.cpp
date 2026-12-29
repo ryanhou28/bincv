@@ -239,7 +239,7 @@ void testSampleImage() {
 // TWO DELIBERATE ALIGNMENTS, so that a disagreement means something:
 // * the box filter uses BORDER_CONSTANT, because a SUM with a zero fill is
 // exactly binCV's clipped window. The reference's BORDER_REPLICATE is a
-// separate, documented deviation (ops/corner.hpp, "THE BORDER").
+// separate, documented deviation (docs/ARCHITECTURE.md section 12, The border).
 // * the derivative uses BORDER_REFLECT_101, which is binCV's choice and
 // filter2D's default.
 // Everything else is the reference's own arithmetic in the reference's own order.

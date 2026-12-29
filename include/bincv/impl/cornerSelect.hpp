@@ -55,7 +55,7 @@ inline CornerResult selectGoodFeaturesWith(ConstResponseMap response, const Admi
     // streaming form is then 29% of a whole detection on the reference device.
     // `Admit` is a compile-time type, so the no-mask specialization resolves at
     // instantiation, not per pixel. Splitting the loop was NOT enough on its
-    // own -- see THE RUNNING MAXIMUM on why `rowMax` reduces bit patterns
+    // own -- see impl/cornerSweep.hpp on why `rowMax` reduces bit patterns
     // rather than floats.
     float maxVal = 0.0f;
     bool admittedAny = false;
@@ -100,7 +100,7 @@ inline CornerResult selectGoodFeaturesWith(ConstResponseMap response, const Admi
     size_t ranked = 0;
     // The pool is appended in raster order and stays that way until the buffer
     // fills and the heap starts evicting. The rank below is cheaper when it
-    // holds -- see THE RANK above -- so it is tracked rather than assumed.
+    // holds -- see impl/cornerRank.hpp -- so it is tracked rather than assumed.
     bool rasterOrdered = true;
     for (int y = 1; y + 1 < height; ++y) {
         const float* prev = response.row(static_cast<size_t>(y - 1));
@@ -175,8 +175,8 @@ inline CornerResult selectGoodFeaturesWith(ConstResponseMap response, const Admi
 
     // 4b. The greedy spacing filter, compacting accepted corners to the front. The
     // write index never passes the read index, so the compaction is safe in
-    // place. Exhaustive rather than gridded: see "The grid is not needed for
-    // the answer" at the top of the file.
+    // place. Exhaustive rather than gridded: a grid would find
+    // the same set.
     const size_t limit = (params.maxCorners > 0)
                              ? std::min(capacity, static_cast<size_t>(params.maxCorners))
                              : capacity;

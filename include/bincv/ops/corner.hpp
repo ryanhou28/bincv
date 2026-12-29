@@ -1,370 +1,59 @@
 #pragma once
 
 /// @file corner.hpp
-/// @brief The minimum-eigenvalue corner response and the good-features selection
-/// it feeds. **API TIER 2** -- see the tier note below.
+/// @brief Corner detection: `cv::goodFeaturesToTrack`'s selection over the
+/// minimum-eigenvalue response of a binarized derivative. **API TIER 2** -- its role and
+/// call shape with deliberately different numerics. NOT bit-exact against OpenCV.
 ///
-/// This is the operation the whole covariance machinery was built for.
-/// ops/covariance.hpp gives the 2x2 Lucas-Kanade matrix
-/// `[sumXX, sumXY; sumXY, sumYY]` over ONE window;
-/// this file evaluates its smaller eigenvalue at EVERY pixel of a frame and then
-/// performs the selection `cv::goodFeaturesToTrack` performs -- a quality
-/// threshold, a 3x3 non-maximum suppression, and a minimum-distance spacing
-/// filter.
+/// A corner is a pixel whose surrounding window has gradient in both directions. The
+/// response is the smaller eigenvalue of that window's 2x2 gradient matrix, whose three
+/// sums are exact integers from population counts. The selection then keeps the
+/// responses above a fraction of the frame's strongest, suppresses all but 3x3 maxima,
+/// ranks what is left, and accepts strongest first at a minimum distance.
 ///
-/// ---------------------------------------------------------------------------
-/// THE TIER, STATED FIRST BECAUSE IT IS THE THING A CALLER MUST NOT GET WRONG
+/// **Which form to call.** All return the same corners in the same order.
 ///
-/// **API TIER 2**: the same call shape and the same ROLE as
-/// `cv::goodFeaturesToTrack` / `cv::cornerMinEigenVal`, with deliberately
-/// different numerics. It is **NOT** bit-exact against OpenCV and no test here
-/// claims it is. Two independent reasons, and either one alone would be enough:
+/// - `goodFeaturesToTrackStreaming` with a ring keeps three response rows. It is the one
+///   to use at `blockSize` 3, where it is the faster and by far the smaller.
+/// - ...with a ring and a pool also bounds the candidate memory, and sweeps again when
+///   the pool runs out.
+/// - ...from a `GradientSource` derives the gradient as it goes, so the derivative planes
+///   are never stored.
+/// - `goodFeaturesToTrack` with a scratch map keeps the frame's whole response, for a
+///   caller who wants the map or runs a block of about 15 or more.
+/// - `goodFeaturesToTrack` with no scratch allocates its ring, for porting from OpenCV.
 ///
-/// * **The derivatives are binarized, not Sobel.** binCV's `Ix` and `Iy` are
-/// `[-1, 0, 1]` taps over a ONE-BIT image, so every gradient is in
-/// {-1, 0, +1}. `cv::cornerMinEigenVal` runs a 3x3 Sobel over a byte image.
-/// Those are different numbers before any window is summed. That is the
-/// reference pipeline's own choice (the visual-inertial odometry system, not in
-/// this repository, that binCV was built to serve stage by stage; see
-/// docs/ARCHITECTURE.md): its corner stage differentiates the binarized frame,
-/// and this file reproduces THAT, not OpenCV's default path.
-/// * **`cv::cornerMinEigenVal` works in float and cannot be compared exactly.**
-/// Its `eig` map is `CV_32F` produced by a float box filter over float
-/// products of float Sobel outputs. binCV's three sums are EXACT INTEGERS from
-/// population counts, so the only rounding on this side is the square root.
-/// An exact integer comparison against `cv::cornerMinEigenVal` is therefore
-/// not available even in principle, and the validation here is against a
-/// per-pixel reference of this file's own (tests/test_corner.cpp) plus the
-/// reference pipeline's documented behavior.
+/// **Where the rest is**, in the order a reader wants it:
 ///
-/// Nothing in this file is Tier 1 and nothing in it promises OpenCV bit-exactness.
+/// | File | Holds |
+/// |---|---|
+/// | ops/cornerTypes.hpp | `Corner`, `GoodFeaturesParams`, `CornerResult`, `ResponseMap` |
+/// | ops/cornerResponse.hpp | the response as a map or a row, at any block size |
+/// | impl/cornerSliced.hpp | the response row at `blockSize` 3, a word of pixels at a time |
+/// | impl/cornerEigen.hpp | one window's response, and its 3x3 tables |
+/// | impl/cornerSweep.hpp | the running maximum, the 3x3 suppression, masks, the three-row sweep |
+/// | impl/cornerRank.hpp | the order of corners, the ranking, the spacing filter |
+/// | impl/cornerSelect.hpp | the selections over a map and over a bounded pool |
+/// | impl/cornerGroups.hpp, impl/cornerConfig.hpp | the zero-group bitmap, the compile-time choices |
 ///
-/// ---------------------------------------------------------------------------
-/// THE OPERATION, READ OUT OF THE REFERENCE RATHER THAN INFERRED
+/// docs/ARCHITECTURE.md section 12 has the reasons and the measurements: what is taken
+/// from the reference and where this departs from it, why no comparison needs a
+/// tolerance, why three rows are enough, and what each form costs.
 ///
-/// The reference pipeline's detector runs OpenCV's good-features selection with
-/// these values: 200 corners, quality level 0.01, minimum distance
-/// 33.33333333333, block size 3, and the MINIMUM EIGENVALUE rather than Harris.
-/// GoodFeaturesParams' defaults are those four values and say so.
+/// **PROMISES**
 ///
-/// `cornerEigenValsVecs` forms, per pixel, `dx*dx`, `dx*dy`, `dy*dy`; box-filters
-/// the three planes with `normalize = false` (so a SUM over the block, not a mean);
-/// and calls `calcMinEigenVal`:
-///
-/// float a = cov[j*3]*0.5f; // sumXX / 2
-/// float b = cov[j*3+1]; // sumXY
-/// float c = cov[j*3+2]*0.5f; // sumYY / 2
-/// dst[j] = (a + c) - std::sqrt((a - c)*(a - c) + b*b);
-///
-/// which is `(sumXX + sumYY)/2 - sqrt(((sumXX - sumYY)/2)^2 + sumXY^2)`, the
-/// smaller eigenvalue of `[[xx, xy], [xy, yy]]`. Those three sums are exactly
-/// ops/covariance.hpp's `GradientCovariance` over a `blockSize x blockSize` window, so this file
-/// computes no products and no box filter: it asks ops/covariance.hpp's popcounts
-/// for the same three integers.
-///
-/// **The reference's scale factor is dropped, deliberately and without effect.**
-/// `cornerEigenValsVecs` scales both derivatives by `1/(block_size * 255)` for a
-/// `CV_8U` source, so its `eig` is this file's response times a single positive
-/// constant `s^2`. The min-eigenvalue is homogeneous of degree one in the matrix,
-/// so every response scales by the same `s^2` -- which changes no ordering, no
-/// 3x3 maximum, and no `qualityLevel * maxVal` decision, because that threshold is
-/// RELATIVE to the map's own maximum. The scale exists in the reference to keep a
-/// byte image's products inside float range; binCV's pixels are already {0, 1}.
-/// What a caller must not do is compare a response from this file against an
-/// absolute threshold taken from the reference.
-///
-/// ---------------------------------------------------------------------------
-/// THE SLIDING FORM IS WHY THE INCREMENTAL REDUCTIONS EXIST, AND IT IS USED HERE
-///
-/// A response map sweeps a window over EVERY pixel. That is the "DENSE" access
-/// pattern verbatim -- the one ops/reduce.hpp's table and ops/covariance.hpp's
-/// docstring both point at this operation for -- so `impl::cornerResponseColumn`
-/// sweeps a COLUMN at a time with two `SlidingWindowCount`s alive:
-///
-/// SlidingWindowCount<WordType> xx(magX, firstWindow); // ΣIx², slid
-/// SlidingWindowCount<WordType> yy(magY, firstWindow); // ΣIy², slid
-/// for (y...) {
-/// const SplitCount xy = countAndSplit(magX, magY, signX, signY, window);
-/// response = minEigenValue(xx.count, yy.count, xy.crossTerm);
-/// xx.slideDown; yy.slideDown;
-/// }
-///
-/// **TWO OF THE THREE NUMBERS SLIDE AND THE THIRD DOES NOT, and that is not an
-/// oversight here -- it is the property ops/covariance.hpp's docstring says this
-/// operation has to know.**
-/// `SlidingWindowCount` slides ONE plane's popcount, so `sumXX` and `sumYY` each
-/// get one accumulator and cost two row counts per position whatever `blockSize`
-/// is. `sumXY` needs `magX & magY` split by `signX ^ signY`, nothing in
-/// ops/reduce.hpp slides a split, and making it slide would cost TWO frame-sized
-/// planes per pyramid level -- more than the one selector plane
-/// ops/covariance.hpp already declined on memory grounds. So the cross term is recomputed per position
-/// through the four-argument `countAndSplit`, which is the widest form that needs
-/// no scratch.
-///
-/// **The sweep is column-major because the accumulator only slides DOWNWARD.**
-/// A row-major sweep would need one accumulator per column -- a `width`-long
-/// scratch array the caller would have to own, which is a second shape and a
-/// second decision -- and exactly that was declined for the box accumulator. Two live
-/// accumulators and zero scratch is what this costs instead. That traversal order
-/// is not free, and the measurement below prices it.
-///
-/// ---------------------------------------------------------------------------
-/// AND IT IS NOT A WIN AT THE REFERENCE PIPELINE'S OWN BLOCK SIZE. READ THIS
-/// BEFORE QUOTING 15.9x AT THIS OPERATION.
-///
-/// The 15.9x is a single-plane `countNonZero` dense sweep. It applies to the
-/// two numbers that slide and to nothing else, and when the shape is embedded in
-/// THIS caller the advantage does not merely shrink -- below `blockSize` 15 it
-/// reverses. Measured on the reference device (a Raspberry Pi 4, aarch64) at
-/// 640x480 with `benchmark/corner_benchmark.cpp`, within-run spreads 0.04-3.4%:
-///
-/// blockSize sliding recompute net incremental traversal
-/// ns/pixel ns/pixel ratio alone alone
-/// 3 101.25 84.83 0.84x 0.94x 1.12x
-/// 7 142.84 138.55 0.97x 1.04x 1.07x
-/// 15 252.89 278.78 1.10x 1.14x 1.03x
-/// 31 581.44 704.39 1.21x 1.22x 1.01x
-///
-/// The last two columns separate the two things this shape changes at once, using
-/// a third variant that recomputes COLUMN-MAJOR: the incremental state alone is
-/// worth 0.93x at `blockSize` 3 (a LOSS), 1.04x at 7 and 1.24x at 31, while the
-/// column-major traversal the accumulator forces costs 12% at 3, 7% at 7 and 1% at
-/// 31. **The two effects cross over at DIFFERENT sizes** -- the incremental one
-/// between 3 and 7, the net between 7 and 15 -- because the traversal penalty is
-/// still 7% where the incremental win is only 4%. Their sum is **1.20x SLOWER than
-/// the obvious row-major recomputation at `blockSize = 3`, which is exactly what
-/// the reference pipeline runs.**
-///
-/// The spreads above are WITHIN-run. Run-to-run scatter over four device runs of
-/// the same binary is 0.18-0.34% on the net ratio at `blockSize` 3, 7 and 15, and
-/// 3.3% at 31. **The ranking holds in every run at every block size** -- the net
-/// ratio never reaches 1.00 at 3 or 7 and never falls to 1.00 at 15 or 31 -- so
-/// the crossover is a measured boundary and not an artefact of one run.
-///
-/// ops/reduce.hpp's "WHICH SHAPE TO REACH FOR" table and ops/covariance.hpp's
-/// docstring both send a dense sweep to the incremental form; the qualification
-/// this table adds is the window size. What ships: at `blockSize` 3 the
-/// bit-sliced row form below is faster than either arm above, and
-/// `cornerMinEigenVal` takes the sliding form at every other size. It does not
-/// select between sliding and recomputing on `blockSize`, because this table
-/// alone cannot place that threshold -- one device and one frame size is not
-/// enough, and an x86-64 run has the opposite sign at `blockSize` 3 (1.19x in
-/// the sliding form's favor) with spreads past 50%.
-///
-/// ---------------------------------------------------------------------------
-/// AND AGAINST OPENCV, WHICH IS THE TIER 2 DENOMINATOR AND IS NOT THE TABLE ABOVE
-///
-/// The table above is binCV against binCV. The published comparison is against
-/// OpenCV doing the SAME semantic operation on the SAME binary content stored as
-/// `CV_8U`, with peak working set beside speed
-/// (`benchmark/corner_opencv_benchmark.cpp`; docs/reports/features.md carries the
-/// figures). Two denominators are timed: the reference pipeline written out in
-/// stock OpenCV -- two `filter2D` taps, three product planes, a `boxFilter` SUM,
-/// the min eigenvalue, then gftt.cpp's selection -- which is the correctness
-/// reference, and STOCK `cv::goodFeaturesToTrack`, which is the arm a caller
-/// would otherwise run and therefore the one the ratio leads with. Reference
-/// device (a Raspberry Pi 4, aarch64), 640x480, ten launches, taken at `6d74d57`
-/// (on `main` as `8729e05`):
-///
-/// variant ns/pixel vs stock B/pixel
-/// binCV, streaming ring (shipped) 24.10 2.42x 12.56 (5.14 sized)
-/// binCV, frame map 25.36 2.30x 16.54
-/// OpenCV Sobel (stock cv::goodFeaturesToTrack) 58.34 1.00x 29.00
-/// OpenCV binarized (the correctness reference) 75.53 0.772x 36.94 (29.35 sized)
-///
-/// **binCV is 2.31x smaller than stock and 2.42x faster; against the binarized
-/// pipeline it is 3.13x faster and 5.71x smaller once both candidate buffers are
-/// sized to the measured survivor count** ("sized" in the table). The OpenCV side
-/// spends SEVEN frame-sized `float` planes where this file spends THREE ROWS --
-/// which is the trade, stated with both numbers because neither settles it alone.
-///
-/// **And the two agree exactly on which corners those are.** Over four synthetic
-/// frames, 723 corners of 723 at identical positions, worst displacement 0.00 px;
-/// on the repository's real frame the response map is BIT-IDENTICAL over 360960
-/// pixels and all 163 corners match
-/// (`tests/test_opencv_interop.cpp`, `OpenCVInterop.RealFrameCorners`). That is
-/// stronger than tier 2 owes and it is measured, not promised: the tier 2 caveat
-/// is about `cv::cornerMinEigenVal`'s SOBEL path, which computes different numbers.
-///
-/// ---------------------------------------------------------------------------
-/// PRECISION: EXACT INTEGERS IN, ONE SQUARE ROOT, `float` OUT
-///
-/// `sumXX`, `sumYY` and `sumXY` are exact integers bounded by `blockSize^2`. The
-/// response is evaluated as
-///
-/// (S - sqrt(D)) / 2 with S = xx + yy, D = (xx - yy)^2 + 4*xy^2
-///
-/// rather than as the halved form above, so that **both operands of the square
-/// root are integers and no rounding happens before it**. `S` and `D` are exact in
-/// `double` for any window this library can express (`D <= 5*blockSize^4`, and
-/// `double` is exact to 2^53). `std::sqrt` is required by IEEE-754 to be CORRECTLY
-/// ROUNDED, so the `double` result carries one rounding from the root and at most
-/// one from the subtraction -- and it is bit-identical on every IEEE-754 platform
-/// and for every `WordType`, which tests/test_corner.cpp checks rather than
-/// assumes. `double` and not `float` for the arithmetic: `float` would round `D`
-/// itself once `blockSize` passes 16, which is a rounding BEFORE the root and
-/// therefore not bounded by it.
-///
-/// **Two consequences worth stating, because the selection below compares
-/// responses with `==`:**
-///
-/// * **The response is exactly 0.0 if and only if the window's matrix is
-/// singular** (`det = xx*yy - xy^2 == 0`, which includes every empty and every
-/// rank-one window -- a straight edge, or no gradient at all). `S^2 - D =
-/// 4*det`, so `det == 0` makes `D` the perfect square `S^2`, the root exact,
-/// and the difference exactly zero. No clamping, no epsilon.
-/// * **Otherwise the response is at least `1/(2*blockSize^2)`**: with `det >= 1`,
-/// `S - sqrt(D) = 4*det/(S + sqrt(D)) >= 2/S >= 1/blockSize^2`. So a positive
-/// response can never round to zero, in `double` or in `float`, and the
-/// `val > threshold` test needs no tolerance.
-///
-/// **The map is stored as `float`, which is the reference's own `eig` type and
-/// half the footprint of `double` (2 B/pixel saved -- 614 kB at 640x480, which is
-/// FOUR TIMES the whole four-plane derivative working set the operation reads).
-/// Its margin is wide at the reference's `blockSize = 3` and it NARROWS AS
-/// `blockSize` GROWS, which is measured, not waved at.** Two distinct responses
-/// differ by at least about `1/(2*sqrt(5)*blockSize^2)` while a `float` ulp at the
-/// top of the range is about `2*blockSize^2 * 2^-23`; the headroom is ~1.3e4 at
-/// `blockSize = 3` and falls to ~2 by `blockSize = 31`, so at large block sizes
-/// `float` storage CAN merge two responses that differ in `double` and manufacture
-/// a 3x3 tie. tests/test_corner.cpp counts exactly that -- positions where the
-/// `float` map merges neighbours the `double` oracle separates, and NMS survivors
-/// that differ between the two maps -- at `blockSize` 3, 7, 15 and 31, and prints
-/// the counts. A caller running a large block and needing `double`'s separation
-/// should take the response map from `cornerMinEigenVal` and select on its own.
-///
-/// ---------------------------------------------------------------------------
-/// THE SELECTION, AND WHY ITS ORDER IS THE WHOLE SPECIFICATION
-///
-/// `goodFeaturesToTrack` performs FOUR steps and their order decides which corners
-/// survive. The reference's order, read out of gftt.cpp:
-///
-/// 1. `maxVal = minMaxLoc(eig)` over the WHOLE map, border included.
-/// 2. `threshold(eig, eig, maxVal*qualityLevel, 0, THRESH_TOZERO)` -- strictly
-/// greater than the threshold survives.
-/// 3. `dilate(eig, tmp, Mat)` and keep `x` where `val != 0 && val == tmp[x]`,
-/// scanning `y` in `[1, height-1)` and `x` in `[1, width-1)`. That is a 3x3
-/// NON-MAXIMUM SUPPRESSION, and it EXCLUDES the outermost row and column from
-/// ever being a corner.
-/// 4. `std::sort` descending by response, then the greedy MINIMUM-DISTANCE
-/// spacing filter, accepting until `maxCorners`.
-///
-/// **NMS comes BEFORE the sort and the spacing filter, and swapping those two
-/// stages changes the answer.** NMS's kills are not a subset of the spacing
-/// filter's: the spacing filter only removes a point that is close to an ACCEPTED
-/// one, while NMS removes a point that is beside a HIGHER one whether or not that
-/// higher one is ever accepted. The case that pins it, and which
-/// `Corner.SelectionOrder_PinsNmsBeforeDistance` builds as a response map directly:
-///
-/// A = (10, 10) response 100 B = (13, 10) response 99
-/// C = (14, 10) response 98 minDistance = 3.5
-///
-/// * **NMS first (this file, and the reference).** C is beside B, which is
-/// higher, so NMS deletes C. Candidates are `{A, B}`; A is accepted; B is 3
-/// from A and `9 < 12.25` rejects it. Result: **{A}**.
-/// * **Spacing first.** All three are ranked: A accepted; B rejected (9 < 12.25);
-/// C is 4 from A and `16 >= 12.25`, so C is ACCEPTED. Result: **{A, C}** -- a
-/// corner one pixel from a stronger response that was itself discarded.
-///
-/// This file matches the first. The test asserts `{A}` and asserts that the second
-/// order would have produced `{A, C}`, so the case has teeth rather than merely
-/// agreeing with whatever the code does.
-///
-/// **The grid is not needed for the answer, only for the reference's speed.** The
-/// reference partitions the image into `cvRound(minDistance)` cells and searches
-/// the 3x3 cell neighbourhood; with `cell >= minDistance - 0.5`, two points in
-/// cells two apart are more than `minDistance` apart, so that search is exact and
-/// an exhaustive check over the accepted points gives the IDENTICAL set. This file
-/// does the exhaustive check: `maxCorners` is 200 in the reference configuration,
-/// so it is at most 200*200 integer comparisons per frame, and it needs no grid --
-/// which is the same as saying it needs no allocation.
-///
-/// **TIES ARE THE REFERENCE'S ORDER, AND THE REFERENCE DOES SPECIFY ONE.** Equal
-/// responses are COMMON in this operation -- a checkerboard makes the whole
-/// interior equal, and integer popcounts over a 3x3 window take few distinct
-/// values -- so the tie rule decides real output. gftt.cpp sorts
-/// `std::vector<const float*>`, pointers INTO the `eig` map collected in ascending
-/// raster order, with
-///
-/// struct greaterThanPtr { // opencv_internal/include/gftt.hpp
-/// bool operator()(const float* a, const float* b) const
-/// // Ensure a fully deterministic result of the sort
-/// { return (*a > *b) ? true : (*a < *b) ? false : (a > b); }
-/// };
-///
-/// The comment is the reference's own. That third arm is a strict total order over
-/// distinct addresses, and on a contiguous `CV_32F` map a larger address is a LATER
-/// raster position -- so equal responses come out **later-position-first**, and the
-/// reference's sort is fully determined rather than unspecified.
-///
-/// `impl::CornerStronger` is that rule spelled on coordinates: response
-/// descending, then `y` DESCENDING, then `x` descending. It is not a refinement or
-/// a deviation, it is the same order, which is what a tier 2 operation validated
-/// against the reference's behavior owes it. The direction matters: with
-/// `minDistance` 3 and equal responses at `(1, 1)` and `(3, 1)` the greedy spacing
-/// filter keeps whichever comes first, so an ascending tiebreak returns `(1, 1)`
-/// and the reference returns `(3, 1)`. On a checkerboard, where the whole interior
-/// ties, that moves every selected position.
-///
-/// ---------------------------------------------------------------------------
-/// THE BORDER, AND THE RING OF SPURIOUS CORNERS THAT IS NOT THERE
-///
-/// BORDER_REFLECT_101 was chosen for the derivative partly BECAUSE a zero fill
-/// would manufacture an edge around the whole frame for this operation to detect.
-/// That reasoning is checked rather than repeated: `Corner.BorderRing_*` runs the
-/// detector on a blank frame and on an all-ones frame, at every word type and
-/// every block size, and requires ZERO corners -- and then runs the same frames
-/// through a BORDER_CONSTANT derivative and requires the ring to APPEAR, so the
-/// check can fail. With reflect-101, `src(x+1) == src(x-1)` at every edge, the
-/// derivative is exactly zero there, a uniform frame has an all-zero response map,
-/// `maxVal` is 0, and THRESH_TOZERO admits nothing.
-///
-/// **The response map's own border differs from the reference's by design.**
-/// This file CLIPS a window at the frame edge (promise 2 below) where `cv::boxFilter` in the
-/// reference replicates it under BORDER_REPLICATE, so this file's response is
-/// smaller than the reference's in the outermost `blockSize/2` rows and columns.
-/// At the reference's `blockSize = 3` that is the outermost row and column alone,
-/// which step 3 above excludes from candidacy in both implementations -- so it can
-/// move nothing except `maxVal`, and only downward, since a clipped sum is never
-/// larger. At larger block sizes the deviation reaches inside the border and is a
-/// real difference; it is recorded here rather than hidden.
-///
-/// ---------------------------------------------------------------------------
-/// WHAT THIS OPERATION PROMISES
-///
-/// 1. **Views, never containers, in the kernel**. The response map is a
-/// caller-owned `float` buffer described by ResponseMap, in the same
-/// pointer/extent/stride shape the bit views use.
-/// 2. **NO HEAP, ANYWHERE.** No allocation in the response map, in the NMS scan,
-/// in the ranking or in the spacing filter. The candidate list IS the caller's
-/// output array (see the capacity contract on selectGoodFeatures); the
-/// ranking's counting passes scatter into that array's own slack and its
-/// fallback is an in-place `std::sort`, the top-K bound is a
-/// `std::make_heap`/`pop_heap`/`push_heap` over the same array, and the
-/// spacing filter compacts in place. tests/test_corner.cpp counts
-/// `operator new` -- plain and C++17 over-aligned -- across every entry point
-/// and requires zero.
-/// 3. **Never throws.** Mismatched dimensions, a non-positive
-/// `blockSize`, a stride too short for a row and a null map are programming
-/// errors reported by BINCV_ASSERT in debug builds and undefined in release.
-/// There is no error return.
-/// 4. **Ternary planes only, i.e. pyramid level 0.** The container spelling takes
-/// `TernaryMat` and rejects `SignedQuantMat<N>` for `N > 1` at compile time;
-/// the view spelling cannot and does not.
-/// **This limit is this file's own, not ops/covariance.hpp's.** That file has
-/// an N-bit kernel, but the corner response reads `countAndSplit` and
-/// `SlidingWindowCount` directly rather than going through
-/// `gradientCovariance`, so it is ternary-only until it is widened itself.
-/// 5. **Padding is never counted**, inherited from the reductions.
-/// 6. **There are TWO shapes, and they return the SAME corners.**
-/// `goodFeaturesToTrack` takes a frame-sized `float` map;
-/// `goodFeaturesToTrackStreaming` takes a THREE-ROW ring --
-/// 1228800 B against 7680 B at 640x480 -- and returns identical corners,
-/// identical order, identical `CornerResult`. That is a contract proven
-/// element for element by `Corner.Streaming_*`, not a resemblance. The
-/// streaming form is the RECOMMENDED path at the reference pipeline's
-/// `blockSize` 3; the frame-map form stays for callers who need the
-/// map itself, and is faster at large blocks. See "STAGE 4" below.
+/// 1. **Ternary planes only, i.e. pyramid level 0.** The container spellings reject
+///    `SignedQuantMat<N>` for `N > 1` at compile time; the view spellings cannot.
+/// 2. **Windows clip at the frame edge**, where the reference's box filter replicates.
+/// 3. **Views, never containers, in the kernels.** The response map is a caller-owned
+///    `float` buffer described by `ResponseMap`.
+/// 4. **No heap**, except in the one overload that says so. The candidate list is the
+///    caller's output array (the capacity contract on `selectGoodFeatures`), and
+///    ranking and spacing work inside it.
+/// 5. **Never throws.** Mismatched dimensions, a non-positive `blockSize`, a stride too
+///    short for a row and a null map are programming errors, reported by BINCV_ASSERT in
+///    debug builds and undefined in release.
+/// 6. **Padding is never counted.**
 
 #include <algorithm>
 #include <cstddef>
@@ -417,15 +106,15 @@ inline namespace BINCV_ABI_NAMESPACE {
 /// caller's buffer instead, because a kernel does not allocate.
 /// @note **The order of the four steps IS the specification.** Threshold, then
 /// NMS, then rank, then spacing -- gftt.cpp's order. Swapping NMS and the
-/// spacing filter changes which corners survive; the case that pins it is at
-/// the top of this file and in `Corner.SelectionOrder_PinsNmsBeforeDistance`.
+/// spacing filter changes which corners survive; the case that pins it is
+/// `Corner.SelectionOrder_PinsNmsBeforeDistance`.
 /// @note **The outermost row and column can never be corners.** The reference's
 /// candidate scan runs `[1, height-1) x [1, width-1)` -- so does this one,
 /// which is also why the map's border deviation from the reference cannot
 /// reach the output.
 /// @note Ties in response are broken by DESCENDING raster position, which is what
 /// gftt.cpp's `greaterThanPtr` does on pointers into a contiguous map. See
-/// "TIES ARE THE REFERENCE'S ORDER" at the top of this file.
+/// `impl::CornerStronger`.
 /// @note No allocation: an in-place bounded heap, an in-place `std::sort`, and an
 /// in-place compaction. Never throws.
 inline CornerResult selectGoodFeatures(ConstResponseMap response,
@@ -497,7 +186,7 @@ inline CornerResult selectGoodFeatures(ConstResponseMap response, BinMatConstVie
 /// @return `{count, candidatesRanked, candidatesTruncated}`.
 ///
 /// @note **Ternary only** -- `TernaryMat<W>` is `SignedQuantMat<1, W>`, so an
-/// N-bit pyramid level does not match this overload (the promise 1).
+/// N-bit pyramid level does not match this overload (promise 1).
 /// @param mask Optional, one bit per pixel, the derivatives' dimensions; a SET bit
 /// admits its pixel. **Empty admits everything**, which is what a defaulted
 /// `cv::noArray()` does. It gates candidates and the quality threshold but
@@ -524,122 +213,6 @@ inline CornerResult goodFeaturesToTrack(const TernaryMat<WordType>& dx,
                                         capacity);
 }
 
-// ---------------------------------------------------------------------------
-// STAGE 4 -- THE STREAMING SHAPE 
-//
-// WHY A SECOND SHAPE EXISTS AT ALL, AND WHAT IT IS NOT
-//
-// The whole VIO frontend's peak working set at 640x480 measured
-// 1721568 B, of which the `float` response map above is 1228800 B -- 71.4%,
-// more than every other stage combined, at 4 BYTES per pixel where every image
-// plane in the pipeline is one or two BITS. The streaming form keeps only the
-// three rows the 3x3 NMS reads and never materializes the frame-sized map.
-//
-// It is NOT a replacement. `cornerMinEigenVal` + `selectGoodFeatures` stay,
-// because a caller who wants to select twice over one map, or to hand the map
-// to something else, still needs the map. That pair makes the map caller-provided rather than deciding for the
-// caller; the fused entry point below adds the other shape beside it.
-//
-// THE HARD PART: THE SELECTION IS NOT LOCAL, AND A THREE-ROW RING GIVES NONE OF
-// THAT FOR FREE
-//
-// Two properties of `goodFeaturesToTrack` are GLOBAL, and both are load-bearing:
-//
-// * the quality threshold is `qualityLevel * the maximum over the WHOLE map`,
-// border included -- which is not known until the last row is evaluated;
-// * the greedy spacing filter needs the survivors ordered across the whole
-// frame, under CornerStronger's exact tie rule.
-//
-// The obvious repair is a second pass -- evaluate every response once to find the
-// maximum, then again to threshold and suppress. THAT IS NOT WHAT THIS DOES, and
-// the reason is an exact argument rather than an approximation:
-//
-// 1. **The threshold is a pure POST-FILTER over the raw 3x3 maxima.** The
-// selection above already rests on this -- it fuses the threshold into the
-// NMS scan precisely because a thresholded neighbour can never beat an
-// above-threshold center. So the candidate set is
-// `{raw 3x3 maxima} filtered by response > threshold`, and the filter can be
-// applied last instead of first.
-// 2. **The set the caller's buffer must hold is a TOP-K, and the threshold only
-// removes the WEAK end.** Let `A` be the raw 3x3 maxima and
-// `S = {a in A : a.response > threshold}`. `CornerStronger` orders on
-// response first, so `S` is UPWARD CLOSED in `A`: anything stronger than a
-// member of `S` is itself in `S`. For an up-set,
-// `topK(A) intersect S == topK(S)` when `|S| > K`, and `== S` when
-// `|S| <= K`. **So keeping the K strongest RAW maxima and thresholding
-// afterwards yields exactly the candidate set the frame-map form ranks** --
-// not a similar one. `K` is the caller's `capacity`, the same buffer the
-// frame-map form already uses, so the carry for the global sort is ZERO
-// EXTRA BYTES.
-// 3. **`candidatesTruncated` survives the same way, from ONE float.** The flag
-// means `|S| > capacity`. Let `D = A \ topK(A)` be the discarded maxima. If
-// some `d` in `D` is above the threshold then every retained candidate is at
-// least as strong, hence also above it, so `|S| >= capacity + 1`; and if
-// none is, then `S` is contained in the retained set, so `|S| <= capacity`.
-// Therefore `truncated == (max response over D > threshold)` -- exactly, and
-// it costs one running `float`.
-// 4. **The plateau problem is handled by a RUNNING threshold, and the prune is
-// provably answer-preserving.** Un-thresholded, every pixel of a flat plateau
-// is a 3x3 maximum, and a zero plateau is most of an edge map -- so feeding
-// the heap every raw maximum would be `(w-2)*(h-2)` heap operations. The
-// running maximum is monotone non-decreasing, `x -> float(double(x)*q)` is
-// monotone for `q > 0`, so the running threshold NEVER EXCEEDS the final one
-// and anything it rejects is permanently below the final threshold, i.e. not
-// in `S`. Removing non-members of `S` from `A` changes neither
-// `topK(A) intersect S` nor the discarded-maximum test in item 3, because
-// both arguments only ever used `S`'s up-set property inside whatever `A`
-// is. **So the prune is a speed device with no effect on the answer**, which
-// is why it can be as aggressive as the running maximum allows.
-//
-// The result is ONE evaluation per pixel, one pass, a three-row ring, and 16 B of
-// scalar carry on top of the candidate array the frame-map form already owns --
-// a running maximum, a running retained count and the strongest discarded
-// response. Only the last of those three has no counterpart in the frame-map
-// form; all three are counted in the footprint table anyway, because
-// every byte of carry comes off the saving. `Corner.Streaming_*` proves the
-// equality element for element rather than asserting this argument.
-//
-// WHAT IT COSTS AND WHAT IT SAVES -- MEASURED, ON THE REFERENCE DEVICE
-//
-// Reference device (a Raspberry Pi 4, aarch64), 640x480, `uint32_t`, `blockSize`
-// 3 (the reference pipeline's own value), ten launches, taken at `6d74d57` (on
-// `main` as `8729e05`):
-//
-// form whole detector corner peak pipeline peak
-// frame map 25.36 ns/px 1333848 B 1721568 B
-// streaming 24.10 ns/px 112744 B 500464 B
-// 1.05x 11.8x 3.44x
-//
-// The streaming form is the faster AND much smaller of the two at the reference
-// pipeline's block size (1.18x on the time ratio on x86-64). The peaks are the
-// ones the selection stages leave unchanged: the rank uses the caller's own
-// slack, the spacing filter and the prefilter add no buffer. The reason a
-// one-pass form over a ring is not slower than the frame map is the traversal:
-// a ring FORCES a row-major sweep, and the column-major sliding sweep is itself
-// slower than row-major recomputation at `blockSize` 3 (the table at the top
-// of this file), so the streaming form collects that discount before paying
-// for anything.
-//
-// It costs where the sliding accumulator earns its keep, which is LARGE blocks
-// -- and NOT at the same block size in the two benchmarked word types. This
-// sweep was taken before the selection stages were optimized, so its
-// `blockSize` 3 column is stale (1.05x today, above) and the crossover has not
-// been re-taken; T is the streaming form's time over the frame map's:
-//
-// blockSize 3 7 15 31 crossover
-// T, uint32_t 0.77 0.92 1.00 1.08 between 15 and 31
-// T, uint64_t 0.77 0.93 1.03 1.13 between 7 and 15
-//
-// A `uint32_t` caller running blockSize 31 and wanting the last 8%, or a
-// `uint64_t` caller at 15 or above wanting the last 3-13%, should take the
-// frame-map form -- and will usually want the map anyway.
-//
-// A two-pass shape -- evaluate every response once for the maximum, then again
-// to threshold and suppress, over the same three-row ring -- measured 1.71x the
-// one-pass form's time for the same peak. Nothing ships two implementations of
-// one answer, and the second pass buys nothing.
-// ---------------------------------------------------------------------------
-
 /// @brief `goodFeaturesToTrack` over a THREE-ROW ring instead of a frame-sized
 /// response map. **API TIER 2**, and **bit-for-bit the same corners** as
 /// the frame-map spelling above.
@@ -664,14 +237,13 @@ inline CornerResult goodFeaturesToTrack(const TernaryMat<WordType>& dx,
 /// @note **EQUALITY IS THE CONTRACT, NOT A RESEMBLANCE.** Same count, same
 /// coordinates, same order, same triple, on every frame -- ties included,
 /// which is where a changed traversal order would show. Why that is exact
-/// rather than approximate is the four-item argument in the section
-/// comment above; `Corner.Streaming_*` proves it by comparing the full
+/// rather than approximate is the four-step argument in
+/// docs/ARCHITECTURE.md section 12; `Corner.Streaming_*` proves it by comparing the full
 /// arrays at four word types, six block sizes, several frame sizes and
 /// capacities that truncate.
 /// @note **One pass, not two.** The global maximum is carried as a running
 /// maximum and the threshold applied after the last row; the candidate
 /// heap is a top-K over RAW 3x3 maxima, which the threshold then filters.
-/// See the section comment for why that is the same answer.
 /// @note **The whole extra carry is ONE `float`** (the strongest discarded
 /// candidate, which is what `candidatesTruncated` is computed from). No
 /// per-column accumulator, no second candidate array, no carried
@@ -720,9 +292,9 @@ inline CornerResult goodFeaturesToTrackStreaming(BinMatConstView<WordType> magX,
     const bool masked = !mask.empty();
     // The whole carry, beside the caller's two buffers: the number of retained
     // candidates and the strongest response this call THREW AWAY. The second is
-    // what `candidatesTruncated` is reconstructed from -- see item 3 of the
-    // section comment. -1 is below every possible threshold, since a response is
-    // never negative (PRECISION, at the top of this file).
+    // what `candidatesTruncated` is reconstructed from: a discarded maximum above the
+    // threshold means the survivors outnumbered the capacity, and only that does.
+    // -1 is below every possible threshold, since a response is never negative.
     size_t retained = 0;
     float maxDiscarded = -1.0f;
     // See the frame-map form: raster order survives until the heap evicts.
@@ -766,14 +338,15 @@ inline CornerResult goodFeaturesToTrackStreaming(BinMatConstView<WordType> magX,
     const float threshold =
         static_cast<float>(static_cast<double>(runningMax) * params.qualityLevel);
 
-    // The post-filter of item 1, compacting in place. What survives is exactly
-    // `topK(A) intersect S`, which item 2 shows is the frame-map form's ranked set.
+    // The post-filter, compacting in place. The survivors above a threshold are an
+    // up-set of the ranking's order, so the strongest `capacity` raw maxima filtered now
+    // are the set the frame-map form ranks (docs/ARCHITECTURE.md section 12).
     size_t ranked = 0;
     for (size_t i = 0; i < retained; ++i) {
         if (corners[i].response > threshold) corners[ranked++] = corners[i];
     }
     out.candidatesRanked = ranked;
-    out.candidatesTruncated = (maxDiscarded > threshold);  // item 3
+    out.candidatesTruncated = (maxDiscarded > threshold);
     if (ranked == 0) return out;
 
     // From here the stages are selectGoodFeatures' 4a and 4b, on the same array

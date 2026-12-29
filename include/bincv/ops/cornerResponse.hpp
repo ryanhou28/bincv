@@ -33,8 +33,8 @@ inline namespace BINCV_ABI_NAMESPACE {
 /// @param y Row of the frame to evaluate, in `[0, height)`.
 /// @param dstRow Caller-owned array of at least `magX.width` floats.
 ///
-/// @note **The building block a caller streams with**, and the one the rolling
-/// form below uses. A caller with a camera and no megabyte can size a
+/// @note **The building block a caller streams with**, and the one the streaming
+/// selection uses. A caller with a camera and no megabyte can size a
 /// `kResponseRingRows`-row buffer and drive this directly.
 /// @note **Row-major, and therefore RECOMPUTED rather than slid.** Nothing in
 /// ops/reduce.hpp slides SIDEWAYS, and the downward accumulator
@@ -42,13 +42,13 @@ inline namespace BINCV_ABI_NAMESPACE {
 /// `width`-long scratch array, which is exactly the carry the streaming form
 /// is held to count. One fused `countCovariance` per pixel needs none, and
 /// that recomputation measured FASTER than the sliding form at `blockSize` 3.
-/// It is slower at 15 and 31; the measured crossover is in the block-size
-/// table above. At `blockSize` 3 the bit-sliced form replaces both.
+/// It is slower at 15 and 31; docs/ARCHITECTURE.md section 12
+/// has the crossover. At `blockSize` 3 the bit-sliced form replaces both.
 /// @note **Bit-identical to `cornerMinEigenVal`'s row `y`, not merely close.**
 /// Both feed `impl::minEigenValue` the same exact integers -- the sums are
 /// popcounts and cannot differ between a slid and a recomputed traversal.
 /// `Corner.Streaming_RowMatchesFrameMap_*` compares every pixel.
-/// @note Windows CLIP at the frame edge (promise 2), as above.
+/// @note Windows CLIP at the frame edge (ops/corner.hpp, promise 2).
 /// @note Never throws; allocates nothing; no scratch at all.
 template <typename WordType>
 inline void cornerMinEigenValRow(BinMatConstView<WordType> magX, BinMatConstView<WordType> magY,
@@ -65,9 +65,7 @@ inline void cornerMinEigenValRow(BinMatConstView<WordType> magX, BinMatConstView
                  "corner: the row index must be inside the frame");
 
     // blockSize 3 is the reference pipeline's value and the case the bit-sliced
-    // box sums above cover. Other block sizes keep the per-pixel form: the fast
-    // path serves the shipped configuration and the general one stays for the
-    // rest.
+    // box sums (impl/cornerSliced.hpp) cover. Every other size takes the loop below.
     if (blockSize == 3) {
         impl::cornerMinEigenValRowSliced<WordType>(magX, magY, signX, signY,
                                                    static_cast<size_t>(y), dstRow);
@@ -90,7 +88,7 @@ inline void cornerMinEigenValRow(BinMatConstView<WordType> magX, BinMatConstView
 /// @brief The minimum-eigenvalue corner response at every pixel, from binarized
 /// ternary derivatives. **API TIER 2** -- `cv::cornerMinEigenVal`'s role
 /// with the reference pipeline's BINARIZED numerics, NOT bit-exact against
-/// it (see the tier note at the top of this file).
+/// it (docs/ARCHITECTURE.md section 12).
 /// @tparam WordType The views' word type.
 /// @param magX Magnitude plane of the x-derivative -- `dx.constMagnitude(0)`.
 /// @param magY Magnitude plane of the y-derivative -- `dy.constMagnitude(0)`.
@@ -104,11 +102,11 @@ inline void cornerMinEigenValRow(BinMatConstView<WordType> magX, BinMatConstView
 /// @note **This is the sliding form.** Two `SlidingWindowCount`s carry `sumXX` and
 /// `sumYY` down each column; only the cross term is recomputed per position,
 /// because nothing in ops/reduce.hpp slides a split. The full argument, and
-/// what it does and does not predict about the speedup, is under "THE
-/// SLIDING FORM" at the top of the file.
-/// @note **Windows CLIP at the frame edge** (the promise 2) where the
-/// reference's box filter replicates. See "THE BORDER" above for exactly
-/// which pixels that can move.
+/// what it does and does not predict about the speedup, is in
+/// docs/ARCHITECTURE.md section 12.
+/// @note **Windows CLIP at the frame edge** (ops/corner.hpp, promise 2) where the
+/// reference's box filter replicates. docs/ARCHITECTURE.md section 12
+/// says which pixels that can move.
 /// @note **TERNARY PLANES ONLY, and this overload cannot check it** -- a
 /// `BinMatConstView` carries no plane count, so an N-bit level's planes
 /// compile here and give the LSB plane's response. Prefer the container
