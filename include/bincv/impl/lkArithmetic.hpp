@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include "../core/error.hpp"
 #include "../core/simd.hpp"
@@ -168,8 +169,12 @@ BINCV_HOST_DEVICE inline long long floorToLL(float v) {
 /// @note The sparse matchers' one rule for coordinates a caller passes in. Converting any
 /// other `float` to an integer can be undefined, and no frame has such a pixel, so a point
 /// with one is lost: `status` (or `valid`) is 0.
+/// @note Compared as bits, the sign shifted out: a float comparison reaches a branch on a
+/// Cortex-M7 only through the FPU's flags, and cost sparse stereo's refinement 1%.
 BINCV_HOST_DEVICE inline bool coordinateUsable(float v) {
-    return v >= -16777216.0f && v <= 16777216.0f;
+    uint32_t bits;
+    std::memcpy(&bits, &v, sizeof bits);
+    return (bits << 1) <= (0x4B800000u << 1);  // 2^24
 }
 BINCV_HOST_DEVICE inline bool pointUsable(Point2f p) {
     return coordinateUsable(p.x) && coordinateUsable(p.y);
