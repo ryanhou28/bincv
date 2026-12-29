@@ -94,13 +94,13 @@ flash at 4 wait states — the settings Zephyr uses for this board. I+D caches o
 A misconfigured PLL still runs everything, and every number it produces is then plausible and
 wrong, so the configured frequency is not trusted: the `CLOCK` command counts core cycles
 across one second of the board's 32.768 kHz LSE crystal, through LPTIM1, and every launch
-logs it. At 480 MHz the core read **480.28–480.64 MHz** across the launches below: about
-0.1% fast, wandering by up to 750 ppm. That wander is the ST-LINK's 8 MHz reference
+logs it. At 480 MHz the core read **477.80–480.30 MHz** across the launches below,
+within 0.5% of nominal. That wander is the ST-LINK's 8 MHz reference
 rather than the method — on the internal 64 MHz oscillator the same check read 64.246–64.269
 MHz over fourteen checks, a 350 ppm spread that includes the RC oscillator's own drift
 ([log](../../docs/reports/logs/m7-reduce-cortex-m7-resetclock-launches.log)). **Figures here
 are cycle counts, which none of this touches**; milliseconds are converted at 480 MHz and
-carry that 0.1%.
+carry that 0.5%.
 
 The first figures on this board were taken on the 64 MHz reset clock, before this path was
 brought up and checked. `-DBINCV_M7_RESET_CLOCK=ON` still builds that configuration, and its
@@ -150,6 +150,17 @@ its sensitivity to the bus.)
 All at 480 MHz, from the logs named under each table. Every launch returned the same cycle
 count to within 0.02%: this core has no frequency scaling, no other process and no OS, so
 the run-to-run scatter the host logs exist to measure is not there to measure.
+
+**What moves a figure instead is where the linker puts the code.** Each table is one image, and
+the same source linked with its functions in another order times differently. Over six orders
+the standard deviation was about 0.1% for RANSAC and the sub-pixel refinement, 0.3% to 1% for
+dense disparity and the descriptor stage, up to 1.5% for the sensor streams, 0.6% to 1.8% for a
+tracker's `track`, 2% to 3% where doubles are software, and up to 8% for block matching
+([#155](https://github.com/ryanhou28/bincv/pull/155)). binVIO's whole frame moves by 0.7% over
+sixteen orders, 3.0% end to end (its M-263), and one row that one image put at +5.4% came out at
++1.3% over six ([#141](https://github.com/ryanhou28/bincv/issues/141)). So a difference of under
+3% between two images is not resolved by one of each; arms compared inside one image share its
+layout.
 
 ## 1. Population count
 
@@ -386,8 +397,11 @@ Buffer geometry, so exact; the stack is measured by painting.
 | corner pool (8,192) and the kept corners (200) | 67,936 | D2 SRAM |
 | tracks | 4,200 | D2 SRAM |
 | **everything the pipeline holds** | **511,848** | |
-| stack, measured | 8,468 | DTCM |
-| flash, the whole image | 113,912 | |
+| stack, measured | 7,300 | DTCM |
+| flash, the whole image | 142,008 | |
+
+The image compiles Lucas–Kanade's narrow forms in, so that one image can time all three
+(section 9); without them its text is 115,456 bytes against 141,900.
 
 The first three rows are the 436,704 bytes the published footprint counts. The pool's
 size is a cost in sweeps, never in the answer: 34 of the 82 detections outran it and
@@ -400,19 +414,21 @@ frames):
 
 | stage | cycles per frame | ms at 480 MHz | share |
 |---|---|---|---|
-| sensor stage | 2,523,370 | 5.26 | 16.1% |
-| pyramid | 480,104 | 1.00 | 3.1% |
-| derivatives | 452,273 | 0.94 | 2.9% |
-| detect | 1,085,982 | 2.26 | 6.9% |
-| track | 11,085,841 | 23.10 | 70.9% |
-| **the frame** | **15,627,572** | **32.56** | |
+| sensor stage | 2,540,735 | 5.29 | 16.3% |
+| pyramid | 481,995 | 1.00 | 3.1% |
+| derivatives | 448,657 | 0.93 | 2.9% |
+| detect | 1,032,665 | 2.15 | 6.6% |
+| track | 11,127,874 | 23.18 | 71.2% |
+| **the frame** | **15,631,927** | **32.57** | |
 
 For scale only — there is nothing on this part to compare it with yet: a full-resolution
 frame through the whole tracker in 33 ms.
 
-The sensor stage was 2,879,702 cycles (6.00 ms) before the median's aligned arm (section 4);
-track moved from 10,971,235 to 11,085,841 with no change to its code, which is the layout
-band this image's other stages sit in.
+The sensor stage was 2,879,702 cycles (6.00 ms) before the median's aligned arm (section 4).
+Against this image's previous log `detect` is 4.9% lower and `track` 0.4% higher. Over six
+layouts of each image, on the sequence's first 60 frames, `detect` is 8.9% lower (95% interval
+8.1 to 9.8), which is the response table (section 9); `track` is 2.6% higher (1.4 to 3.8) and
+the whole frame 1.5% (0.5 to 2.4), and which change costs that was not isolated.
 
 ### What moved it
 
@@ -513,7 +529,7 @@ which a Cortex-M branches on without moving flags out of the FPU. And the pool o
 candidates by one 64-bit compare. Over the sequence those took `detect` from 1,410,239
 cycles a frame to 1,195,793, while its pool shrank from 240 KB to 64 KB and 34 of the 82
 detections sweep more than once; the sweep's skip of empty groups (below, under the grid's
-top-up) then took it to the 1,083,175 above.
+top-up) then took it to 1,083,175, and the response table (section 9) to the 1,032,665 above.
 
 ### Derivatives where they are read
 
@@ -529,16 +545,19 @@ sweep reaches them. The stored form stays the default; a caller picks by what it
 | | stored derivatives | made where read | |
 |---|---|---|---|
 | everything the pipeline holds, bytes | 511,848 | 237,960 | −54% |
-| derivatives, cycles per frame | 452,329 | 0 | |
-| detect | 1,083,175 | 1,115,154 | |
-| track | 10,971,235 | 11,161,012 | |
-| **the frame** | **15,866,680** | **15,654,503** | |
+| derivatives, cycles per frame | 448,657 | 0 | |
+| detect | 1,032,665 | 1,059,037 | |
+| track | 11,127,874 | 11,105,766 | |
+| **the frame** | **15,631,927** | **15,204,417** | |
 | integer digests, points | equal, bit-identical | equal, bit-identical | |
 
-Making the derivatives where they are read costs tracking 1.7% and detection 3.0% — 222,000
-cycles a frame between them — against the 452,329 the derivative stage no longer takes, so
-the frame is 1.3% faster for holding less than half: 1,152 bytes of gradient rows replace
-275,040 of ladders, and the measured stack is smaller too, 7,724 bytes against 8,492. How
+Making the derivatives where they are read costs detection 2.6%, 26,000 cycles a frame, and
+tracking nothing this pair of images can show, against the 448,657 the derivative stage no
+longer takes, so the frame is 2.7% faster in this pair for holding less than half: 1,152 bytes of
+gradient rows replace 275,040 of ladders, and the measured stack is smaller too, 7,052 bytes
+against 7,300. Over six layouts of each tracker, on the first 60 frames, on-demand tracking costs
+1.6% more (95% interval −0.3 to +3.6) and the frame is 0.6% faster, so what these images
+establish is the memory at no cost in time, rather than a speed-up. How
 much the tracking pays moves with where each build puts its code: one arm, the narrowed
 conversions, measures 1.069× in the stored image and 1.055× on demand
 ([off](../../docs/reports/logs/m7-track-ondemand-nc0-cortex-m7.log),
@@ -559,19 +578,18 @@ it is a different tracker; the table is what a caller choosing between them weig
 |---|---|---|
 | everything the pipeline holds, bytes | 237,960 | **175,184** |
 | detections | 82 | 51 |
-| cycles a detection | 23.2 M, 1 to 3 sweeps | **13.3 M, one sweep** |
-| detect, cycles per frame | 1,115,154 | 398,372 |
+| cycles a detection | 22.1 M, 1 to 3 sweeps | **12.6 M, one sweep** |
+| detect, cycles per frame | 1,059,037 | 376,171 |
 | points tracked over the sequence | 159,510 | 199,970 |
-| track, cycles per frame | 11,161,012 | 13,643,413 |
-| **the frame** | **15,654,503** (32.6 ms) | **17,416,095** (36.3 ms) |
+| track, cycles per frame | 11,105,766 | 13,945,290 |
+| **the frame** | **15,204,417** (31.7 ms) | **17,337,589** (36.1 ms) |
 | tracks observed, median lifetime, survival | 10,286, 11 frames, 96.5% | 9,716, 14 frames, 96.6% |
 | integer digests, points | equal, bit-identical | equal, bit-identical |
 
 The grid drops the 64 KB pool for 2,760 bytes of slots, never sweeps twice, and its tracks
 live longer, so it detects less often. Its frame costs more because each detection fills the
 cap — 200 corners where the spacing walk often finds fewer — so a quarter more points are
-tracked; per point tracked the cost is about the same, 120 thousand cycles on demand and 117
-thousand on the grid.
+tracked; per point tracked the cost is the same, 119 thousand cycles in both.
 
 **A top-up skips the cells it has.** This tracker re-detects from nothing when too few tracks
 survive; a frontend that keeps its tracks instead detects in the cells they leave empty,
@@ -585,7 +603,7 @@ frames):
 
 | | `skipFullCells` off | on | |
 |---|---|---|---|
-| a top-up detection, cycles | 17,786,821 | 12,567,803 | 1.42× |
+| a top-up detection, cycles | 16,289,506 | 12,170,912 | 1.34× |
 | corners over the 299 frames | 41,631 | 41,631 | |
 | frames whose corners differ | | 0 | |
 
@@ -594,22 +612,28 @@ the strongest response in the open cells rather than in the frame — and on the
 returned the same corners every time; `GridCorners.SkipFullCellsIsTheMaskOfOpenCells` holds
 the setting to the mask it stands for. What it saves grows with the share of cells full.
 
+The ratio was 1.42× (17,786,821 against 12,567,803) in the image before: over six layouts of
+each, on the first 60 frames, detection with the setting off is 10.7% faster than it was and
+with it on 3.3%, so less is left to skip.
+
 **The sweep reads only the groups that can hold a corner** (`BINCV_CORNER_GROUP_SKIP`, on by
 default on M-profile, switchable with `SET gs`). The bit-sliced response already knows which
 eight-pixel groups have no gradient anywhere in their window, since it skips their gather, and
 it now hands that on as a bitmap: the running maximum and the suppression walk only the groups
 that may be non-zero, adjacent ones merged into one run. A zero response is never a candidate
 while the running threshold is non-negative, and while it is negative the sweep reads every
-pixel, so the work changes and the corners do not. The same 299 frames, in one image
+pixel, so the work changes and the corners do not. The same 299 frames, both settings in the
+image the switch was decided on, which is older than the table above's
 ([off](../../docs/reports/logs/m7-track-grid-topup-gs0-cortex-m7.log),
-[on](../../docs/reports/logs/m7-track-grid-topup-cortex-m7.log)):
+[on](https://github.com/ryanhou28/bincv/blob/b200207/docs/reports/logs/m7-track-grid-topup-cortex-m7.log)):
 
 | a top-up detection, cycles | every pixel | marked groups | |
 |---|---|---|---|
 | `skipFullCells` on | 14,126,067 | 12,567,803 | 1.12× |
 | `skipFullCells` off | 18,726,614 | 17,786,821 | 1.05× |
 
-It costs 4,944 bytes of flash in this image (4,584 in the stored tracker's), measured by
+Today's image still gains 1.10× to 1.12× from it with `skipFullCells` on, over four layouts
+and 60 frames. It costs 4,944 bytes of flash in the grid tracker's image (4,584 in the stored tracker's), measured by
 building without it, and 192 bytes of stack; `Corner.GroupSkipIsTheSweepThatReadsEveryPixel`
 holds it to the sweep that reads every pixel, over every form and three kinds of mask.
 
@@ -708,7 +732,7 @@ land: each block of the frame is read once before it is pushed. The image before
 aligned arm timed the median at 1,179,948 and the sixteen-row stream at 2,694,698; the same
 code times 1,255,591 and 2,911,195 here, so arms are compared inside one image. In the tracker
 the stage went from 4,246,284 to 2,879,702 cycles a frame with the edge arm and the in-place
-stream, and to 2,523,370 with the aligned median (section 3).
+stream, and to 2,523,370 with the aligned median; the tracker of section 3 now reads 2,540,735.
 
 ### Toward two milliseconds a frame: the rule, written before measuring
 
@@ -744,10 +768,11 @@ The rule:
 
 ### Toward two milliseconds a frame: the result
 
-**Partial: 2,879,702 to 2,523,370 cycles a frame in the tracker, 1.14×, 5.26 ms.** Exact on
+**Partial: 2,879,702 to 2,540,735 cycles a frame in the tracker, 1.13×, 5.29 ms** (2,523,370
+in the image it was decided on). Exact on
 every check: the comparisons above at 0 differences, the tracker bit-identical to the host
 on all 1,709 frames ([log](../../docs/reports/logs/m7-track-cortex-m7.log)), the host suites
-green. The stream's scratch stays 3,008 bytes; the tracker's measured stack is 8,468.
+green. The stream's scratch stays 3,008 bytes; the tracker's measured stack is 7,300.
 
 - **The median on aligned rows ships:** 1.43× on its part, 1.21× on the stream.
 - **The saturating edge test is dropped:** 0.92× against the GE-flag arm on the same rows,
@@ -1371,8 +1396,9 @@ publishes, which differ from the host's by the multiply-adds GCC fuses (section 
 
 Two readings to leave alone: the published five-point solver's whole-scene figures at 1,000
 points in `sp` passed 2^32 cycles and wrapped the 32-bit cycle counter, so they are not
-given; and its single solve timed faster in `sp` (2,782,883 cycles) than in `dp` (3,385,208),
-which nothing here explains.
+given; and so did its single solve, which the log puts at 2,782,883 cycles against 3,385,208 in
+`dp`. The 200 solves are timed as one count, which wraps past 21.5 million cycles a solve, and
+the 200-point scene's 26 iterations put a solve near 46 million.
 
 **6. The edge's partial last chunk: a cut-off at 98** (section 10 moved it to 124; section
 11, sweeping the code as it stands, puts it at 98). `TAILSWEEP`, 3 launches, every width's
@@ -1629,7 +1655,8 @@ The head's published logs: `dp` default
 `Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-lkar0-resp0-cortex-m7.log)),
 `none` `Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-none-lkar0-resp0-cortex-m7.log)),
 taken in a third sitting on the head: 14,832,712, 14,763,106 and 27,264,815 cycles, each
-within 0.002% of the second sitting's figure for the same code.
+within 0.002% of the second sitting's figure for the same code. Section 11 has what the logs
+read now.
 
 ## 11. Review of sections 9 and 10
 
@@ -1775,16 +1802,19 @@ cut-off at 98, swept in a second sitting
 the arm's own speed-up to within 0.11% at every width; every width's speed-up is within 0.12%
 of the first sweep's.
 
-**5. The published logs, re-taken on the code as it now stands.** `dp` default
+**5. The published logs, re-taken.** `dp` default
 ([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-noforms-cortex-m7.log)), forms-in
 `Double` ([log](../../docs/reports/logs/m7-track-ondemand-fpu-dp-lkar0-resp0-cortex-m7.log)),
 `none` `Double`
 ([log](../../docs/reports/logs/m7-track-ondemand-fpu-none-lkar0-resp0-cortex-m7.log)):
-14,832,047, 14,678,690 and 26,948,546 cycles, each within 0.002% of the first sitting's v0
-for the same image, and every point bit-identical to the host. Against section 10's figures
+in this section's sitting they read 14,832,047, 14,678,690 and 26,948,546 cycles, each within
+0.002% of the first sitting's v0 for the same image, and every point bit-identical to the host. Against section 10's figures
 for the same three images (14,832,712, 14,763,106 and 27,264,815), the `dp` default is
 unchanged and the forms-in and `none` `Double` are 0.6% and 1.2% faster; this section's
-changes and section 8's, which came in with it, were not timed apart.
+changes and section 8's, which came in with it, were not timed apart. The logs now hold a
+later re-take, on `b200207`: 15,023,750, 14,930,793 and 27,714,340, which is 1.3%, 1.7% and
+2.8% more, points still bit-identical. One image each does not resolve moves that small
+(layout alone moves the on-demand tracker's `track` by 1.8%, standard deviation).
 
 **Also changed, measured by the suites rather than the board.** `LKArithmetic`'s
 documentation says what each form promises: `Double` is the same on every target where
