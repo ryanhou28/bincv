@@ -19,6 +19,8 @@
 # instructions, and a core that loses the arms computes the same answers more slowly, so
 # only a look at the compiled code notices.
 #
+# It also holds the stack figure ops/essential.hpp publishes to the compiler's own.
+#
 # CORRECTNESS ONLY, AND COMPILE-ONLY. This gate does not execute anything: a
 # Cortex-M image cannot run on the host, and qemu-system emulation of a specific
 # part is a heavier dependency than a gate should carry; a cross-compiler
@@ -248,6 +250,54 @@ for suite in test_edge test_median_wide test_resize_area_half test_sensor_bin_ha
 done
 dsp_check test_edge "${A7}" none
 dsp_check test_edge "${M0}" none
+
+# --- the five-point solver's stack --------------------------------------------
+# essentialSolverStackBytes() is what a caller sizes a stack from, so it is held to the
+# whole chain the compiler reports, at each FPU and optimization level a build here uses.
+echo
+echo "  measuring the five-point solver's stack against essentialSolverStackBytes()..."
+stack_limit="$(sed -n 's/.*essentialSolverStackBytes() { return \([0-9]*\); }.*/\1/p' \
+    "${SRC_DIR}/include/bincv/ops/essential.hpp")"
+cat > "${TMP_DIR}/stack.cpp" <<'EOF'
+#include "bincv/ops/essential.hpp"
+using namespace bincv;
+extern "C" int solver(const Point2f* a, const Point2f* b, EssentialMatrix* e) {
+    return fivePointEssential(a, b, e);
+}
+extern "C" int solverRealRoots(const Point2f* a, const Point2f* b, EssentialMatrix* e) {
+    return fivePointEssentialRealRoots(a, b, e);
+}
+EOF
+stack_worst=0
+for fpu in "-mfpu=fpv5-d16 -mfloat-abi=hard" "-mfpu=fpv5-sp-d16 -mfloat-abi=hard" \
+           "-mfloat-abi=soft"; do
+    for opt in -O2 -O3 -Os; do
+        # shellcheck disable=SC2086
+        if ! chains="$("${CXX}" -mcpu=cortex-m7 -mthumb ${fpu} ${LANG_FLAGS} ${opt} -DNDEBUG \
+                ${INCLUDES} -fcallgraph-info=su -c "${TMP_DIR}/stack.cpp" \
+                -o "${TMP_DIR}/stack.o" 2>&1 \
+                && python3 "${SRC_DIR}/scripts/stack_chain.py" "${TMP_DIR}/stack.ci" \
+                    solver solverRealRoots 2>&1)"; then
+            echo "    FAILED: could not measure the stack (${fpu} ${opt}): ${chains}"
+            failed=$((failed + 1))
+            continue
+        fi
+        while IFS=$'\t' read -r bytes function chain; do
+            if [[ ${bytes} -gt ${stack_worst} ]]; then
+                stack_worst=${bytes}
+                stack_chain="${function}, ${fpu} ${opt}: ${chain}"
+            fi
+        done <<< "${chains}"
+    done
+done
+if [[ -z "${stack_limit}" || ${stack_worst} -eq 0 || ${stack_worst} -gt ${stack_limit} ]]; then
+    echo "    FAILED: the deepest chain is ${stack_worst} bytes and the header says" \
+         "'${stack_limit}'"
+    failed=$((failed + 1))
+else
+    echo "    ok -- ${stack_worst} bytes at the deepest, ${stack_limit} published"
+fi
+echo "    ${stack_chain:-}"
 
 # --- the library must link into a real image ---------------------------------
 # Compiling every suite proves the headers are portable. It does not prove the

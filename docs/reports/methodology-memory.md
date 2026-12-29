@@ -67,7 +67,10 @@ reversed the conclusion.
 
 **3. A published stack budget 27% low.** `essentialSolverStackBytes()` returned 4,536 B while
 the compiled frame on the x86-64 host (g++ 11.4, `-O2`) was 6,240 B. A caller sizing a thread
-from it would have been short.
+from it would have been short. The figure that replaced it, 5,376 B, was short in another
+way: it counted the solver's own frame and none of the functions it calls. It is now the
+whole chain, 6,696 B at the deepest on the Cortex-M7, published as 7,168 B, and
+`scripts/verify_cortex_m.sh` fails when the compiler reports more.
 
 **4. A replaced `operator new` cannot see OpenCV.** `cv::Mat` allocates through
 `cv::fastMalloc`, which calls `malloc` directly, so a replaced `operator new` never observes

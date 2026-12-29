@@ -63,22 +63,18 @@
 /// operation actually runs at.
 ///
 /// ---------------------------------------------------------------------------
-/// ONE SOURCE, TWO TARGETS
+/// THE SOLVER COMPILES FOR A GPU, AND binCV SHIPS NO GPU ESTIMATOR
 ///
-/// The solver chain below carries `BINCV_HOST_DEVICE`, so a GPU backend compiles
-/// THIS elimination rather than keeping a second one in agreement with it. The
-/// annotation is admissible because none of these functions is a traversal: they
-/// are straight-line double-precision arithmetic over fixed-size arrays and five
-/// points, with no loop over pixels, rows or words and no pointer into an image.
-/// `bincv::ransac` itself is NOT annotated and must not be -- it walks every
-/// correspondence, which is exactly where a host row loop and a device warp
-/// disagree.
+/// The solver chain below carries `BINCV_HOST_DEVICE`, so device code can call it. The
+/// CUDA backend has no essential-matrix operation; the one user is a benchmark,
+/// `backends/cuda/benchmark/cuda_ransac_benchmark.cpp`, which times this solver on the
+/// device and compares the consensus it reaches with the host's. The device has its own
+/// math library and its own licence to contract, so its answers are not the host's bit for
+/// bit. Off nvcc the macro expands to nothing.
 ///
-/// Off nvcc the macro expands to nothing, so a host build is byte-identical and
-/// this file still needs no CUDA. What the annotation buys is that a device arm
-/// cannot drift from the numerics recorded above; what it costs is that the two
-/// compilations have to be held to the same answer by a test, because the device
-/// has its own libm and its own licence to contract.
+/// The solver can carry the annotation because it is straight-line arithmetic over
+/// fixed-size arrays and five points. `bincv::ransac` does not: it walks every
+/// correspondence, which a host loop and a device kernel do differently.
 ///
 /// ---------------------------------------------------------------------------
 /// MEMORY
@@ -589,23 +585,21 @@ BINCV_HOST_DEVICE inline bool eNullVector6(const EPolyZ3 m[6][6], double z, doub
 
 } // namespace impl
 
-/// @brief Stack either five-point solver uses for one call, in bytes.
-/// @note **API TIER 3** -- OpenCV has nothing to report here because it allocates.
-/// This is the number that decides whether the solver fits on a small part.
-/// @note **MEASURED, NOT ADDED UP.** Summing the sizes of the solver's arrays
-/// under-reports the frame -- the compiler's frame carries temporaries and
-/// alignment the arrays do not -- and a budget that is low is worse than no
-/// budget at all. The figure below comes from the compiler:
-///
-/// g++ -std=c++17 -O2 -DNDEBUG -fstack-usage -c <a TU calling it>
-/// grep fivePointEssential *.su
-///
-/// Re-measure it when the solver changes. It is a ceiling with a little
-/// margin, not the exact frame, because the frame moves with the compiler
-/// and the optimisation level.
-inline constexpr size_t essentialSolverStackBytes() {
-    return 5376;  // measured 5136 B for each solver with g++ 11.4 at -O2 on x86-64, rounded up
-}
+/// @brief The most stack either five-point solver uses for one call, in bytes, with
+/// everything it calls. **API TIER 3** -- OpenCV has nothing to report here because it
+/// allocates.
+/// @note This is the number that decides whether the solver fits on a small part. It is a
+/// ceiling: the deepest chain the compiler reports, 6,696 bytes, with 7% on top for
+/// another compiler. That chain is `fivePointEssentialRealRoots` on a Cortex-M7 without an
+/// FPU, GCC 14.2 at -Os; the figure runs from 5,520 to 6,696 bytes over the two solvers,
+/// the double-precision, single-precision and absent FPU, and -O2, -O3 and -Os.
+/// scripts/verify_cortex_m.sh measures all of those (-fcallgraph-info=su, each function's
+/// frame summed down the call graph) and fails when one is above this. The frames of the
+/// C and compiler runtime below them (`memcpy`, software `double`) are not in it; they are
+/// tens of bytes.
+/// @note The caller holds the ten solutions: `findEssentialMat` keeps an
+/// `EssentialMatrix[10]`, 720 bytes, on its own frame above this.
+inline constexpr size_t essentialSolverStackBytes() { return 7168; }
 
 namespace impl {
 
@@ -628,8 +622,8 @@ BINCV_HOST_DEVICE inline int fivePointSolve(const Point2f* from, const Point2f* 
     // ever needs the MAXIMUM. Each phase is scoped so its locals die at the brace,
     // and only what the next phase reads crosses it.
     //
-    // Peak is the cubic-construction phase. `essentialSolverStackBytes()` reports
-    // what -fstack-usage measures, not what the arrays add up to.
+    // The frame's peak is the cubic-construction phase; `essentialSolverStackBytes()` is
+    // the frame and the helpers' under it, as the compiler reports them.
 
     double basis[4][9];  // crosses every phase: E is built from it at the end
 
@@ -852,6 +846,36 @@ BINCV_HOST_DEVICE inline int fivePointSolve(const Point2f* from, const Point2f* 
     return found;
 }
 
+/// @brief `fivePointSolve` over the five correspondences a sample names. **INTERNAL.**
+template <bool RealRoots>
+BINCV_HOST_DEVICE inline size_t fivePointSample(const Point2f* from, const Point2f* to,
+                                                const size_t* idx, EssentialMatrix* out) {
+    Point2f f[5], t[5];
+    for (int i = 0; i < 5; ++i) {
+        f[i] = from[idx[i]];
+        t[i] = to[idx[i]];
+    }
+    const int n = fivePointSolve<RealRoots>(f, t, out);
+    return n < 0 ? 0u : static_cast<size_t>(n);
+}
+
+/// @brief The Sampson distance's two terms: it is `|num| / sqrt(den)`. **INTERNAL.**
+BINCV_HOST_DEVICE inline void sampsonTerms(const EssentialMatrix& e, Point2f a, Point2f b,
+                                           double& num, double& den) {
+    const double x1 = static_cast<double>(a.x), y1 = static_cast<double>(a.y);
+    const double x2 = static_cast<double>(b.x), y2 = static_cast<double>(b.y);
+
+    const double ex1 = e.m[0] * x1 + e.m[1] * y1 + e.m[2];
+    const double ey1 = e.m[3] * x1 + e.m[4] * y1 + e.m[5];
+    const double ez1 = e.m[6] * x1 + e.m[7] * y1 + e.m[8];
+
+    const double ex2 = e.m[0] * x2 + e.m[3] * y2 + e.m[6];
+    const double ey2 = e.m[1] * x2 + e.m[4] * y2 + e.m[7];
+
+    num = x2 * ex1 + y2 * ey1 + ez1;
+    den = ex1 * ex1 + ey1 * ey1 + ex2 * ex2 + ey2 * ey2;
+}
+
 } // namespace impl
 
 /// @brief Up to ten essential matrices through five correspondences.
@@ -888,8 +912,7 @@ BINCV_HOST_DEVICE inline int fivePointEssential(const Point2f* from, const Point
 /// not the other. Every accuracy case in `tests/test_essential.cpp` runs for both
 /// solvers at the same bounds, and `Essential.RealRootSolverAgreesWhereWellConditioned`
 /// holds the two to each other wherever the problem is well conditioned.
-/// @note Never throws; allocates nothing. Its stack is `fivePointEssential`'s -- the peak
-/// is the cubic construction both share -- and `essentialSolverStackBytes()` covers it.
+/// @note Never throws; allocates nothing. `essentialSolverStackBytes()` covers its stack.
 BINCV_HOST_DEVICE inline int fivePointEssentialRealRoots(const Point2f* from,
                                                          const Point2f* to,
                                                          EssentialMatrix* out) {
@@ -921,13 +944,7 @@ struct EssentialModel {
     BINCV_HOST_DEVICE static size_t estimate(const Point2f* from, const Point2f* to,
                                              const size_t* idx,
                                              EssentialMatrix* out) {
-        Point2f f[5], t[5];
-        for (int i = 0; i < 5; ++i) {
-            f[i] = from[idx[i]];
-            t[i] = to[idx[i]];
-        }
-        const int n = fivePointEssential(f, t, out);
-        return n < 0 ? 0u : static_cast<size_t>(n);
+        return impl::fivePointSample<false>(from, to, idx, out);
     }
 
     /// @brief Sampson distance -- the first-order approximation of geometric
@@ -937,18 +954,8 @@ struct EssentialModel {
     /// on it accepts far more at the image edge than at its centre.
     BINCV_HOST_DEVICE static float residual(const EssentialMatrix& e, Point2f a,
                                             Point2f b) {
-        const double x1 = static_cast<double>(a.x), y1 = static_cast<double>(a.y);
-        const double x2 = static_cast<double>(b.x), y2 = static_cast<double>(b.y);
-
-        const double ex1 = e.m[0] * x1 + e.m[1] * y1 + e.m[2];
-        const double ey1 = e.m[3] * x1 + e.m[4] * y1 + e.m[5];
-        const double ez1 = e.m[6] * x1 + e.m[7] * y1 + e.m[8];
-
-        const double ex2 = e.m[0] * x2 + e.m[3] * y2 + e.m[6];
-        const double ey2 = e.m[1] * x2 + e.m[4] * y2 + e.m[7];
-
-        const double num = x2 * ex1 + y2 * ey1 + ez1;
-        const double den = ex1 * ex1 + ey1 * ey1 + ex2 * ex2 + ey2 * ey2;
+        double num, den;
+        impl::sampsonTerms(e, a, b, num, den);
         if (!(den > 1e-30)) return 1e30f;
         return static_cast<float>(std::fabs(num) / std::sqrt(den));
     }
@@ -964,18 +971,8 @@ struct EssentialModel {
     /// normal double never reaches the squares at all.
     BINCV_HOST_DEVICE static bool isInlier(const EssentialMatrix& e, Point2f a, Point2f b,
                                            float threshold) {
-        const double x1 = static_cast<double>(a.x), y1 = static_cast<double>(a.y);
-        const double x2 = static_cast<double>(b.x), y2 = static_cast<double>(b.y);
-
-        const double ex1 = e.m[0] * x1 + e.m[1] * y1 + e.m[2];
-        const double ey1 = e.m[3] * x1 + e.m[4] * y1 + e.m[5];
-        const double ez1 = e.m[6] * x1 + e.m[7] * y1 + e.m[8];
-
-        const double ex2 = e.m[0] * x2 + e.m[3] * y2 + e.m[6];
-        const double ey2 = e.m[1] * x2 + e.m[4] * y2 + e.m[7];
-
-        const double num = x2 * ex1 + y2 * ey1 + ez1;
-        const double den = ex1 * ex1 + ey1 * ey1 + ex2 * ex2 + ey2 * ey2;
+        double num, den;
+        impl::sampsonTerms(e, a, b, num, den);
         if (!(den > 1e-30)) return 1e30f < threshold;
         const double t = static_cast<double>(threshold);
         if (t >= 1e-100 && t <= 1e100) {
@@ -1089,13 +1086,7 @@ inline RansacResult findEssentialMat(const Point2f* from, const Point2f* to, siz
 struct EssentialModelRealRoots : EssentialModel {
     BINCV_HOST_DEVICE static size_t estimate(const Point2f* from, const Point2f* to,
                                              const size_t* idx, EssentialMatrix* out) {
-        Point2f f[5], t[5];
-        for (int i = 0; i < 5; ++i) {
-            f[i] = from[idx[i]];
-            t[i] = to[idx[i]];
-        }
-        const int n = fivePointEssentialRealRoots(f, t, out);
-        return n < 0 ? 0u : static_cast<size_t>(n);
+        return impl::fivePointSample<true>(from, to, idx, out);
     }
 };
 
