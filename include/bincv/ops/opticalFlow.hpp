@@ -249,7 +249,9 @@
 /// byte -- because item 1 above never copies a patch out.
 /// * **Never throws.** Inconsistent arguments are programming
 /// errors reported by BINCV_ASSERT in debug and undefined in release. A track
-/// that fails reports `status[i] == 0`; that is a value, not an error.
+/// that fails reports `status[i] == 0`; that is a value, not an error. So does a point,
+/// or a guess under `useInitialFlow`, with a coordinate that is a NaN, an infinity or
+/// past 2^24.
 /// * **Read-only inputs**, so aliasing between any two inputs is unrestricted.
 /// The OUT arrays are a different matter: `nextPts` must not overlap `prevPts`.
 /// The level loop writes every `nextPts` entry before it reads any `prevPts`
@@ -2688,6 +2690,18 @@ BINCV_HOST_DEVICE inline long long floorToLL(float v) {
     return floorToInteger(v);
 }
 
+/// @brief Whether a coordinate is one a window can be anchored at: within 2^24 pixels of
+/// zero, so false for a NaN or an infinity. **INTERNAL.**
+/// @note The sparse matchers' one rule for coordinates a caller passes in. Converting any
+/// other `float` to an integer can be undefined, and no frame has such a pixel, so a point
+/// with one is lost: `status` (or `valid`) is 0.
+BINCV_HOST_DEVICE inline bool coordinateUsable(float v) {
+    return v >= -16777216.0f && v <= 16777216.0f;
+}
+BINCV_HOST_DEVICE inline bool pointUsable(Point2f p) {
+    return coordinateUsable(p.x) && coordinateUsable(p.y);
+}
+
 } // namespace impl
 
 namespace impl {
@@ -3203,7 +3217,8 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
                           bool finest, float scale, long long levelWidth,
                           long long levelHeight, double kLevelMinEigScale,
                           float minEigLevel = 0.0f) {
-    if (li > entryLevelFor(c, p)) return;
+    // A status already 0 is a point `lkPrologue` refused, or one lost with a whole level.
+    if (c.status[p] == 0 || li > entryLevelFor(c, p)) return;
     BINCV_STAGE_MARK();
     BINCV_STAGE_POINT();
     const float prevX = c.prevPts[p].x * scale - c.halfWinX;
@@ -3745,7 +3760,7 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
     const auto refill = [&](size_t L) {
         while (cursor < pEnd) {
             const size_t p = cursor++;
-            if (li > entryLevelFor(c, p)) continue;
+            if (c.status[p] == 0 || li > entryLevelFor(c, p)) continue;
             const float prevX = c.prevPts[p].x * scale - c.halfWinX;
             const float prevY = c.prevPts[p].y * scale - c.halfWinY;
             const long long anchorX = floorToLL(prevX);
@@ -4115,7 +4130,9 @@ inline bool lkPrologue(size_t levelCount, const Point2f* prevPts, Point2f* nextP
     // written" is the documented contract, and a caller that reads `status` after
     // a zero-level call must not be reading its own uninitialized buffer.
     for (size_t i = 0; i < pointCount; ++i) {
-        status[i] = 1;
+        const bool usable = pointUsable(prevPts[i]) &&
+                            (!params.useInitialFlow || pointUsable(nextPts[i]));
+        status[i] = usable ? 1 : 0;
         if (err != nullptr) err[i] = 0.0f;
     }
 

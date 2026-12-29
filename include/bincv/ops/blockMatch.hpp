@@ -216,7 +216,8 @@ inline long long roundHalfAwayToLL(float v) { return std::llround(v); }
 /// @param nextPts Tracked positions in LEVEL-0 coordinates. Out: written for every
 /// point, with `prevPts` where a point is lost. Under `useInitialFlow` also In: the
 /// guess each search is centered on, and a lost point's entry keeps its guess.
-/// @param status Out: 1 if tracked, 0 if lost. Every entry is written.
+/// @param status Out: 1 if tracked, 0 if lost, which includes a point with a coordinate
+/// that is a NaN, an infinity or past 2^24. Every entry is written.
 /// @param err Out, optional (nullptr skips it): each point's best window cost at
 /// level 0, as the fraction of the window's pixels that differ -- the Hamming
 /// distance at the integer minimum over the number of pixels in the window, after
@@ -290,14 +291,15 @@ inline void calcOpticalFlowBlockMatch(const BlockMatchLevel<WordType>* levels, s
         long long windowPixels0 = 0;
         bool lost = false;
 
-        // The guess, as whole pixels of the coarsest level: the search's first
-        // center. Range-checked first, because converting a non-finite or huge
-        // float to an integer is undefined.
+        if (!impl::pointUsable(prevPts[p])) {
+            status[p] = 0;
+            continue;
+        }
+        // The guess, as whole pixels of the coarsest level: the search's first center.
         if (params.useInitialFlow) {
             const float gx = nextPts[p].x - prevPts[p].x;
             const float gy = nextPts[p].y - prevPts[p].y;
-            constexpr float kMaxGuess = 16777216.0f;  // 2^24
-            if (!(std::fabs(gx) <= kMaxGuess && std::fabs(gy) <= kMaxGuess)) {
+            if (!impl::pointUsable(Point2f{gx, gy})) {
                 status[p] = 0;
                 continue;
             }

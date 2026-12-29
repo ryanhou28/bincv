@@ -487,7 +487,8 @@ inline long long stereoStagedCost(const uint32_t* left, const uint32_t* strip, s
 /// `disparity` are read -- from `stereoDescriptorMatch`, or filled by a
 /// caller refining an initial disparity of their own. On the way out,
 /// `disparity` is refined and `valid` reports whether a window could be
-/// scored at all (a keypoint whose window misses the frame entirely
+/// scored at all (a keypoint whose window misses the frame entirely, or
+/// one whose position or disparity is a NaN, an infinity or past 2^24,
 /// reports 0, never a clamped answer).
 /// @note The scan is HORIZONTAL only: rectification promised the row, and this
 /// stage holds it to that. The result is clamped to the params' disparity
@@ -523,6 +524,11 @@ inline void stereoRefineDisparity(const BinMatConstView<WordType>& left,
 
     for (size_t i = 0; i < count; ++i) {
         if (!inout[i].valid) continue;
+        if (!impl::pointUsable(Point2f{leftXY[2 * i], leftXY[2 * i + 1]}) ||
+            !impl::coordinateUsable(inout[i].disparity)) {
+            inout[i].valid = 0;
+            continue;
+        }
         const long long anchorX = impl::floorToLL(leftXY[2 * i] - halfWinX);
         const long long anchorY = impl::floorToLL(leftXY[2 * i + 1] - halfWinY);
         const Rect window(static_cast<int>(anchorX), static_cast<int>(anchorY), winW, winH);

@@ -452,6 +452,24 @@ void contractEdges() {
     BINCV_CHECK_EQ(st[5], uint8_t{1});
     BINCV_CHECK(guess[5].x == 3.0f && guess[5].y == 3.0f && err[5] == 0.0f);
 
+    // A point that names no pixel is lost, with or without a guess. 2^32 is a coordinate
+    // whose window anchor, cut to 32 bits, would land inside the frame.
+    const std::vector<Point2f> nowhere = {
+        {nan, 20.0f}, {30.0f, -inf}, {4294967296.0f, 20.0f}, {30.0f, -4294967296.0f}};
+    for (const bool seeded : {false, true}) {
+        params.useInitialFlow = seeded;
+        std::vector<Point2f> out(nowhere.size(), Point2f{30.0f, 20.0f});
+        std::vector<uint8_t> s(nowhere.size(), 7);
+        std::vector<float> e(nowhere.size(), -1.0f);
+        calcOpticalFlowBlockMatch(L.levels.data(), 2, nowhere.data(), out.data(), s.data(),
+                                  e.data(), nowhere.size(), params);
+        for (size_t i = 0; i < nowhere.size(); ++i) {
+            BINCV_CHECK_EQ(s[i], uint8_t{0});
+            BINCV_CHECK_EQ(e[i], 0.0f);
+        }
+    }
+    params.useInitialFlow = true;
+
     // No levels: every point lost, every guess kept, every err written.
     std::vector<Point2f> keep = {{5.5f, 6.5f}};
     const Point2f one[1] = {{3.0f, 4.0f}};
