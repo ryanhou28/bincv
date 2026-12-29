@@ -937,7 +937,7 @@ opencv	test_fast	48	0
 opencv	test_subpix	1385	0
 opencv	test_view_narrow	10	0
 opencv	test_occupancy	13697	0
-opencv	test_simd	13	0
+opencv	test_simd	17	0
 opencv	test_ransac	143	0
 opencv	test_essential	719546	0
 opencv	test_essential_known_rotation	4278	0
@@ -991,7 +991,7 @@ core	test_fast	17	0
 core	test_subpix	1354	0
 core	test_view_narrow	10	0
 core	test_occupancy	13697	0
-core	test_simd	13	0
+core	test_simd	17	0
 core	test_ransac	137	0
 core	test_essential	719502	0
 core	test_essential_known_rotation	4278	0
@@ -1043,7 +1043,7 @@ noexcept	test_fast	17	0
 noexcept	test_subpix	1354	0
 noexcept	test_view_narrow	10	0
 noexcept	test_occupancy	13697	0
-noexcept	test_simd	13	0
+noexcept	test_simd	17	0
 noexcept	test_ransac	137	0
 noexcept	test_essential	719502	0
 noexcept	test_essential_known_rotation	4278	0
@@ -1095,7 +1095,7 @@ debug	test_fast	17	0
 debug	test_subpix	1354	0
 debug	test_view_narrow	10	0
 debug	test_occupancy	13697	0
-debug	test_simd	13	0
+debug	test_simd	17	0
 debug	test_ransac	137	0
 debug	test_essential	719502	0
 debug	test_essential_known_rotation	4278	0
@@ -1147,7 +1147,7 @@ fma	test_fast	17	0
 fma	test_subpix	1354	0
 fma	test_view_narrow	10	0
 fma	test_occupancy	13697	0
-fma	test_simd	13	0
+fma	test_simd	17	0
 fma	test_ransac	137	0
 fma	test_essential	719502	0
 fma	test_essential_known_rotation	4278	0
