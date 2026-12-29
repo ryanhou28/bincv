@@ -423,9 +423,9 @@ inline RansacResult ransac(const Model& model, const Point2f* from, const Point2
     typename Model::Type models[Model::kMaxModels];
 
     size_t bestInliers = 0;
-    int limit = enough ? params.maxIterations : 0;
+    int limit = params.maxIterations;
 
-    for (int iter = 0; iter < limit && iter < params.maxIterations; ++iter) {
+    for (int iter = 0; enough && iter < limit && iter < params.maxIterations; ++iter) {
         out.iterations = iter + 1;
 
         const uint64_t counter = params.seed + static_cast<uint64_t>(iter) * UINT64_C(0x9E3779B9);
