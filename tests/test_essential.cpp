@@ -739,9 +739,7 @@ BINCV_TEST(Essential, AllocatesNothing) {
 
     BINCV_CHECK_EQ(during, std::size_t{0});
     BINCV_CHECK_EQ(r.found, true);
-    // The stack figure is the one that decides whether this fits on a small part,
-    // so it is asserted rather than merely documented.
-    BINCV_CHECK(essentialSolverStackBytes() < 32768);
+    // The stack figure is held to the compiler's own by scripts/verify_cortex_m.sh.
     std::printf(" essential: operator new called %zu times; solver stack %zu B\n", during,
                 essentialSolverStackBytes());
 }

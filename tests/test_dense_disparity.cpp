@@ -311,6 +311,12 @@ void runSaturatedMismatch(int winW, int winH, bool recompute, const char* arm = 
     denseDisparityBinary<W>(lb.constView(), rb.constView(), p, sw.data(), sw.size(),
                             sr.data(), sr.size(), disp.data(), kW);
 
+    // The row scratch is not read, and none is needed.
+    std::vector<uint8_t> noRows(kW * kH, 9);
+    denseDisparityBinary<W>(lb.constView(), rb.constView(), p, sw.data(), sw.size(), nullptr,
+                            0, noRows.data(), kW);
+    BINCV_CHECK(noRows == disp);
+
     const size_t hw = static_cast<size_t>(winW / 2), hh = static_cast<size_t>(winH / 2);
     size_t inner = 0, innerOk = 0, rimBad = 0;
     for (size_t y = 0; y < kH; ++y)

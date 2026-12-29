@@ -1678,6 +1678,56 @@ BINCV_TEST(Flow, LossRules_uint32_t) {
         BINCV_CHECK_EQ(st[4], uint8_t{1});
     }
 
+    // A point that names no pixel -- a NaN, an infinity, or past 2^24 -- is lost before
+    // anything converts it, on every arm and arithmetic form, and so is a guess that
+    // names none. The point beside them is tracked as if it were alone.
+    {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+        Pipeline<uint32_t> fe(96, 72, 2);
+        renderWarped(fe.prev[0], Warp{});
+        renderWarped(fe.next[0], translation(1.0, 0.0));
+        fe.build();
+        const std::vector<Point2f> pts{{nan, 30.0f},          {40.0f, inf}, {-inf, nan},
+                                       {4294967296.0f, 30.0f}, {40.0f, 30.0f}};
+        const std::vector<Point2f> guesses{{nan, 30.0f}, {40.0f, -inf}, {1e30f, 30.0f},
+                                           {40.0f, nan}, {40.0f, 30.0f}};
+        const std::vector<Point2f> same(pts.size(), Point2f{40.0f, 30.0f});
+        const auto run = [&](const std::vector<Point2f>& from, std::vector<Point2f> to,
+                             const LKParams& p) {
+            std::vector<uint8_t> st(from.size(), uint8_t{7});
+            std::vector<float> er(from.size(), -1.0f);
+            bincv::calcOpticalFlowPyrLK<uint32_t>(fe.levels.data(), fe.levels.size(),
+                                                  from.data(), to.data(), st.data(), er.data(),
+                                                  from.size(), p);
+            for (size_t i = 0; i + 1 < from.size(); ++i) {
+                BINCV_CHECK_EQ(st[i], uint8_t{0});
+                BINCV_CHECK_EQ(er[i], 0.0f);
+            }
+            BINCV_CHECK_EQ(st[4], uint8_t{1});
+            return to[4];
+        };
+        for (const bincv::LKArithmetic arith :
+             {bincv::LKArithmetic::Double, bincv::LKArithmetic::Float,
+              bincv::LKArithmetic::Fixed}) {
+            for (const bool batch : {true, false}) {
+                bincv::impl::lkBatchEnabled() = batch;
+                LKParams p = params;
+                p.arithmetic = arith;
+                Point2f alone;
+                uint8_t st = 0;
+                bincv::calcOpticalFlowPyrLK<uint32_t>(fe.levels.data(), fe.levels.size(),
+                                                      &same[4], &alone, &st, nullptr, 1, p);
+                const Point2f beside = run(pts, same, p);
+                p.useInitialFlow = true;
+                const Point2f seeded = run(same, guesses, p);
+                BINCV_CHECK(beside.x == alone.x && beside.y == alone.y);
+                BINCV_CHECK(seeded.x == alone.x && seeded.y == alone.y);
+            }
+        }
+        bincv::impl::lkBatchEnabled() = true;
+    }
+
     // Rule 3, ON THE POSITION THAT IS RETURNED. The in-loop test runs at the top
     // of each iteration, so the LAST step can carry a point out of range after it
     // has already passed -- and `status` describes the position the caller gets.

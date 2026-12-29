@@ -142,6 +142,13 @@ int main() {
              bf.knnMatch(q, t, knn, 2);
              measure::g_sink += knn.size();
          }},
+        // The brute-force row's problem with a position prior; OpenCV has no counterpart.
+        {"match kNN=2 binCV, gated to 32 px", [&](int) {
+             bincv::matchDescriptorsGated<uint32_t>(desc.data(), kpXY.data(), kKp,
+                                                    desc2.data(), kpXY.data(), kKp, kWords,
+                                                    32.0f, 32.0f, matches.data(), 80);
+             measure::g_sink += matches[0].distance;
+         }},
     };
     const auto tt = measure::measureInterleaved(bs, 7, 60.0);
     std::printf("\n %-36s %14s %12s\n", "arm", "ns/frame", "vs OpenCV");

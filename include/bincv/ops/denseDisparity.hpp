@@ -842,6 +842,56 @@ inline WordType laneRangeMask(size_t i, long long lo, long long hi) {
                                  static_cast<WordType>(full << a));
 }
 
+/// @brief The parameter rules both entry points share. **INTERNAL.**
+inline void checkDenseDisparityParams(const DenseDisparityParams& p) {
+    BINCV_ASSERT(p.winWidth >= 3 && p.winHeight >= 3 && (p.winWidth & 1) == 1 &&
+                     (p.winHeight & 1) == 1,
+                 "denseDisparity: the window must be odd and at least 3 on a side");
+    BINCV_ASSERT(p.minDisparity >= 0 && p.maxDisparity >= p.minDisparity &&
+                     p.maxDisparity <= 254,
+                 "denseDisparity: need 0 <= min <= max <= 254 (255 marks invalid)");
+    static_cast<void>(p);
+}
+
+/// @brief Marks the rows no full window reaches, and finds the largest disparity any
+/// column supports with a full window. **INTERNAL.**
+/// @return false when no pixel has a full window at any disparity: the whole map is then
+/// written, and `dEnd` is not meaningful.
+inline bool denseDisparityRim(size_t width, size_t height, const DenseDisparityParams& p,
+                              uint8_t* disparity, size_t dispStride, int& dEnd) {
+    const size_t winH = static_cast<size_t>(p.winHeight);
+    const size_t hh = winH / 2;
+    const long long dMaxSupported =
+        static_cast<long long>(width) - static_cast<long long>(p.winWidth);
+    dEnd = p.maxDisparity <= dMaxSupported ? p.maxDisparity
+                                           : static_cast<int>(dMaxSupported);
+    const bool any = height >= winH && static_cast<size_t>(p.winWidth) <= width &&
+                     dEnd >= p.minDisparity;
+    for (size_t y = 0; y < height; ++y) {
+        if (any && y >= hh && y + hh < height) continue;
+        uint8_t* out = disparity + y * dispStride;
+        for (size_t x = 0; x < width; ++x) out[x] = kDenseDisparityInvalid;
+    }
+    return any;
+}
+
+/// @brief One disparity's accumulator, summed afresh over rows `[r0, r1)`: the sliding
+/// arm's seed and the recompute arm's every row. **INTERNAL.** `cost(r, i, planes)` writes
+/// word `i` of row `r`'s cost, `CostPlanes` planes deep. It is taken by value, and should
+/// capture by value, so the compiler knows that writing `acc` changes nothing it reads.
+template <size_t CostPlanes, typename WordType, typename Cost>
+inline void accSumRows(WordType* acc, size_t accPlanes, size_t rowWords, size_t r0, size_t r1,
+                       Cost cost) {
+    for (size_t w = 0; w < accPlanes * rowWords; ++w) acc[w] = 0;
+    for (size_t r = r0; r < r1; ++r) {
+        for (size_t i = 0; i < rowWords; ++i) {
+            WordType planes[CostPlanes];
+            cost(r, i, planes);
+            accAddWord<WordType>(acc, accPlanes, rowWords, i, planes, CostPlanes);
+        }
+    }
+}
+
 } // namespace impl
 
 /// @brief Dense disparity over a rectified pair: census cost, box aggregation,
@@ -870,16 +920,11 @@ inline void denseDisparity(const SrcT* left, const SrcT* right, size_t width,
                  "denseDisparity: null image or output");
     BINCV_ASSERT(strideL >= width && strideR >= width && dispStride >= width,
                  "denseDisparity: strides must cover a row");
-    BINCV_ASSERT(params.winWidth >= 3 && params.winHeight >= 3 &&
-                     (params.winWidth & 1) == 1 && (params.winHeight & 1) == 1,
-                 "denseDisparity: the window must be odd and at least 3 on a side");
+    impl::checkDenseDisparityParams(params);
     // The aggregated cost of a window is at most K per pixel, and it is held in a
     // uint16_t whose all-ones value is the "no candidate" sentinel.
     BINCV_ASSERT(K * static_cast<size_t>(params.winWidth) * static_cast<size_t>(params.winHeight) <= 65535,
                  "denseDisparity: K * winWidth * winHeight must fit a uint16_t");
-    BINCV_ASSERT(params.minDisparity >= 0 && params.maxDisparity >= params.minDisparity &&
-                     params.maxDisparity <= 254,
-                 "denseDisparity: need 0 <= min <= max <= 254 (255 marks invalid)");
     BINCV_ASSERT((scratchWords != nullptr &&
                   scratchWordCount >=
                       denseDisparityScratchWords<K, WordType>(width, params)),
@@ -899,17 +944,13 @@ inline void denseDisparity(const SrcT* left, const SrcT* right, size_t width,
     const int hw = params.winWidth / 2;
     const size_t hh = winH / 2;
     const size_t rowWords = impl::minRowWords<WordType>(width);
-    const size_t costPlanes = bitSlicedSumPlanes(K);
+    constexpr size_t costPlanes = bitSlicedSumPlanes(K);
     const size_t accPlanes = bitSlicedSumPlanes(K * winH);
     const WordType tailMask = impl::rowTailMask<WordType>(width);
 
     WordType* cenL = scratchWords;
     WordType* cenR = cenL + K * winH * rowWords;
     WordType* accBase = cenR + K * winH * rowWords;
-    const size_t range = params.recomputeVertical
-                             ? 1
-                             : static_cast<size_t>(params.maxDisparity -
-                                                   params.minDisparity) + 1;
     uint16_t* ext = scratchRows;
     uint16_t* bestC = ext + width;
     uint16_t* bestD = bestC + width;
@@ -928,10 +969,6 @@ inline void denseDisparity(const SrcT* left, const SrcT* right, size_t width,
                                             pattern.at[k].dx, pattern.at[k].dy, r,
                                             bandR(k, r));
         }
-    };
-    const auto invalidRow = [&](size_t y) {
-        uint8_t* out = disparity + y * dispStride;
-        for (size_t x = 0; x < width; ++x) out[x] = kDenseDisparityInvalid;
     };
     // The raw census cost of word `i` of band row `wr` at disparity `d`:
     // K XORs against the shifted right census, folded lane-wise. Deliberately
@@ -956,37 +993,20 @@ inline void denseDisparity(const SrcT* left, const SrcT* right, size_t width,
                                     accPlanes * rowWords);
     };
 
-    // The largest disparity any column can support with a full window.
-    const long long dMaxSupported =
-        static_cast<long long>(width) - static_cast<long long>(params.winWidth);
-    const int dEnd = params.maxDisparity <= dMaxSupported
-                         ? params.maxDisparity
-                         : static_cast<int>(dMaxSupported);
-    if (height < winH || static_cast<size_t>(params.winWidth) > width ||
-        dEnd < params.minDisparity) {
-        for (size_t y = 0; y < height; ++y) invalidRow(y);
-        return;
-    }
-
-    for (size_t y = 0; y < hh; ++y) invalidRow(y);
-    for (size_t y = height - hh; y < height; ++y) invalidRow(y);
+    int dEnd = 0;
+    if (!impl::denseDisparityRim(width, height, params, disparity, dispStride, dEnd)) return;
 
     for (size_t r = 0; r < winH; ++r) fillBandRow(r);
 
+    // Disparity `d`'s accumulator over the window rows `[r0, r0 + winH)`.
+    const auto sumWindow = [&](int d, size_t r0) {
+        impl::accSumRows<costPlanes>(
+            accFor(d), accPlanes, rowWords, r0, r0 + winH,
+            [&](size_t r, size_t i, WordType* cost) { rawCostWord(r, d, i, cost); });
+    };
     // The sliding arm's accumulators, seeded from the first window.
     if (!params.recomputeVertical) {
-        for (size_t w = 0; w < range * accPlanes * rowWords; ++w) accBase[w] = 0;
-        for (int d = params.minDisparity; d <= dEnd; ++d) {
-            WordType* acc = accFor(d);
-            for (size_t wr = 0; wr < winH; ++wr) {
-                for (size_t i = 0; i < rowWords; ++i) {
-                    WordType cost[8];
-                    rawCostWord(wr, d, i, cost);
-                    impl::accAddWord<WordType>(acc, accPlanes, rowWords, i, cost,
-                                               costPlanes);
-                }
-            }
-        }
+        for (int d = params.minDisparity; d <= dEnd; ++d) sumWindow(d, 0);
     }
 
     constexpr size_t wb = impl::bitsPerWord<WordType>();
@@ -1029,17 +1049,7 @@ inline void denseDisparity(const SrcT* left, const SrcT* right, size_t width,
 
         for (int d = params.minDisparity; d <= dEnd; ++d) {
             WordType* acc = accFor(d);
-            if (params.recomputeVertical) {
-                for (size_t w = 0; w < accPlanes * rowWords; ++w) acc[w] = 0;
-                for (size_t wr = y - hh; wr <= y + hh; ++wr) {
-                    for (size_t i = 0; i < rowWords; ++i) {
-                        WordType cost[8];
-                        rawCostWord(wr, d, i, cost);
-                        impl::accAddWord<WordType>(acc, accPlanes, rowWords, i, cost,
-                                                   costPlanes);
-                    }
-                }
-            }
+            if (params.recomputeVertical) sumWindow(d, y - hh);
 
             // Extraction. Eight pixels per 8x8 bit transpose when the ladder
             // fits eight planes (K * winHeight <= 255); the per-pixel loop is
@@ -1142,10 +1152,9 @@ inline size_t denseDisparityBinaryScratchWords(size_t width,
 ///
 /// @param scratchWords,scratchWordCount Caller-owned, sized by
 /// `denseDisparityBinaryScratchWords`; contents are unspecified on return.
-/// @param scratchRows,scratchRowCount Accepted for symmetry with `denseDisparity`'s
-/// signature and UNUSED: the bit-sliced winner-take-all needs no integer
-/// rows. The buffer must still be non-null and at least
-/// `denseDisparityScratchRows(width)` entries, which the assert requires.
+/// @param scratchRows,scratchRowCount Not read; pass `nullptr` and 0. They keep the
+/// parameter list the same as `denseDisparity`'s; the bit-sliced winner-take-all needs
+/// no integer rows.
 /// @note A window with no texture (all-equal bits against all-equal bits) has
 /// an ambiguous cost everywhere and resolves to the smallest disparity by
 /// the tie rule. There is no texture-validity gate; a caller that needs one
@@ -1162,22 +1171,15 @@ inline void denseDisparityBinary(BinMatConstView<WordType> left,
                  "denseDisparityBinary: the pair must share its extent");
     const size_t width = left.width, height = left.height;
     BINCV_ASSERT(dispStride >= width, "denseDisparityBinary: dispStride must cover a row");
-    BINCV_ASSERT(params.winWidth >= 3 && params.winHeight >= 3 &&
-                     (params.winWidth & 1) == 1 && (params.winHeight & 1) == 1,
-                 "denseDisparityBinary: the window must be odd and at least 3 on a side");
+    impl::checkDenseDisparityParams(params);
     BINCV_ASSERT(params.winWidth * params.winHeight <= 255,
                  "denseDisparityBinary: winWidth * winHeight must fit a byte");
-    BINCV_ASSERT(params.minDisparity >= 0 && params.maxDisparity >= params.minDisparity &&
-                     params.maxDisparity <= 254,
-                 "denseDisparityBinary: need 0 <= min <= max <= 254 (255 marks invalid)");
     BINCV_ASSERT((scratchWords != nullptr &&
                   scratchWordCount >=
                       denseDisparityBinaryScratchWords<WordType>(width, params)),
                  "denseDisparityBinary: word scratch too small");
-    BINCV_ASSERT((scratchRows != nullptr &&
-                  scratchRowCount >= denseDisparityScratchRows(width)),
-                 "denseDisparityBinary: row scratch too small");
     static_cast<void>(scratchWordCount);
+    static_cast<void>(scratchRows);
     static_cast<void>(scratchRowCount);
     if (width == 0 || height == 0) return;
 
@@ -1206,16 +1208,9 @@ inline void denseDisparityBinary(BinMatConstView<WordType> left,
     WordType* wtaBestC = wtaBlock + hPlanes * rowWords;
     WordType* wtaBestD = wtaBestC + hPlanes * rowWords;
     WordType* wtaMask = wtaBestD + 8 * rowWords;
-    static_cast<void>(scratchRows);   // accepted for symmetry with the census
-                                      // entry point; the bit-sliced stage needs
-                                      // no integer rows
 
-    const auto invalidRow = [&](size_t y) {
-        uint8_t* out = disparity + y * dispStride;
-        for (size_t x = 0; x < width; ++x) out[x] = kDenseDisparityInvalid;
-    };
     // The 1-bit raw cost of word `i` of image row `r` at disparity `d`.
-    const auto costWord = [&](size_t r, int d, size_t i) {
+    const auto costWord = [=](size_t r, int d, size_t i) {
         return static_cast<WordType>(
             left.row(r)[i] ^ impl::censusWordShiftedRight<WordType>(
                                  right.row(r), rowWords, tailMask, i, d));
@@ -1227,36 +1222,17 @@ inline void denseDisparityBinary(BinMatConstView<WordType> left,
                                     accPlanes * rowWords);
     };
 
-    const long long dMaxSupported =
-        static_cast<long long>(width) - static_cast<long long>(params.winWidth);
-    const int dEnd = params.maxDisparity <= dMaxSupported
-                         ? params.maxDisparity
-                         : static_cast<int>(dMaxSupported);
-    if (height < winH || static_cast<size_t>(params.winWidth) > width ||
-        dEnd < params.minDisparity) {
-        for (size_t y = 0; y < height; ++y) invalidRow(y);
-        return;
-    }
-    static_cast<void>(range);
+    int dEnd = 0;
+    if (!impl::denseDisparityRim(width, height, params, disparity, dispStride, dEnd)) return;
 
-    for (size_t y = 0; y < hh; ++y) invalidRow(y);
-    for (size_t y = height - hh; y < height; ++y) invalidRow(y);
-
+    // Disparity `d`'s accumulator over the window rows `[r0, r0 + winH)`.
+    const auto sumWindow = [&](int d, size_t r0) {
+        impl::accSumRows<1>(
+            accFor(d), accPlanes, rowWords, r0, r0 + winH,
+            [=](size_t r, size_t i, WordType* cost) { *cost = costWord(r, d, i); });
+    };
     if (!params.recomputeVertical) {
-        for (size_t w = 0;
-             w < (static_cast<size_t>(dEnd - params.minDisparity) + 1) * accPlanes *
-                     rowWords;
-             ++w)
-            accBase[w] = 0;
-        for (int d = params.minDisparity; d <= dEnd; ++d) {
-            WordType* acc = accFor(d);
-            for (size_t wr = 0; wr < winH; ++wr) {
-                for (size_t i = 0; i < rowWords; ++i) {
-                    const WordType c = costWord(wr, d, i);
-                    impl::accAddWord<WordType>(acc, accPlanes, rowWords, i, &c, 1);
-                }
-            }
-        }
+        for (int d = params.minDisparity; d <= dEnd; ++d) sumWindow(d, 0);
     }
 
     constexpr size_t wb = impl::bitsPerWord<WordType>();
@@ -1291,15 +1267,7 @@ inline void denseDisparityBinary(BinMatConstView<WordType> left,
 
         for (int d = params.minDisparity; d <= dEnd; ++d) {
             WordType* acc = accFor(d);
-            if (params.recomputeVertical) {
-                for (size_t w = 0; w < accPlanes * rowWords; ++w) acc[w] = 0;
-                for (size_t wr = y - hh; wr <= y + hh; ++wr) {
-                    for (size_t i = 0; i < rowWords; ++i) {
-                        const WordType c = costWord(wr, d, i);
-                        impl::accAddWord<WordType>(acc, accPlanes, rowWords, i, &c, 1);
-                    }
-                }
-            }
+            if (params.recomputeVertical) sumWindow(d, y - hh);
 
 #ifdef BINCV_DENSE_STAGE_TIMING
             const uint64_t tTree = impl::denseStageNow();

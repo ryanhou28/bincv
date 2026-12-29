@@ -14,8 +14,8 @@
 //       pipeline's operating point. M1 IS THE ADOPTION NUMBER. A hypotheses/ms
 //       microbenchmark is a diagnostic and is never multiplied by a stage share
 //       to produce one.
-//   M2  working set, SYMMETRIC. The host's solver frame is measured by g++
-//       -fstack-usage and reported by essentialSolverStackBytes(); the device's
+//   M2  working set, SYMMETRIC. The host's solver stack is measured by g++
+//       -fcallgraph-info=su and reported by essentialSolverStackBytes(); the device's
 //       is measured by nvcc -Xptxas -v. Counting one side's scratch and not the
 //       other's is the comparison this gate would otherwise turn on.
 //   M3  model quality -- the consensus the two sides reach.
@@ -561,7 +561,7 @@ int main() {
     std::printf("\n   HOST arm (the arm a binCV user runs today)\n");
     cudabench::printAllocSum("ransacScratchBytes(141)",
                              bincv::ransacScratchBytes(kPipelineCount));
-    cudabench::printAllocSum("essentialSolverStackBytes()  [g++ -fstack-usage]",
+    cudabench::printAllocSum("essentialSolverStackBytes()  [g++ -fcallgraph-info]",
                              bincv::essentialSolverStackBytes());
     cudabench::printAllocSum("the caller's points", points);
     cudabench::printAllocSum("HOST TOTAL", hostTotal);
@@ -581,7 +581,7 @@ int main() {
     cudabench::printAllocSum("DEVICE TOTAL", deviceGlobal + deviceFrames);
     std::printf("   The solver frame is the DEVICE's %zu B of local memory per thread,\n"
                 "   measured by its own compiler exactly as the host's %zu B of\n"
-                "   stack is measured by g++ -fstack-usage. Counting the host's and\n"
+                "   stack is measured by g++. Counting the host's and\n"
                 "   not the device's is the asymmetry this gate would otherwise turn\n"
                 "   on: on a GPU that frame is global-memory backed, it is PER\n"
                 "   THREAD, and a round of H hypotheses has H of them live at once.\n",

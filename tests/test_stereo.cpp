@@ -223,6 +223,30 @@ BINCV_TEST(Stereo, AWindowOffTheFrameReportsInvalidNotClamped) {
     BINCV_CHECK(m.valid == 0);
 }
 
+BINCV_TEST(Stereo, AKeypointThatNamesNoPixelReportsInvalid) {
+    // Two empty frames: every window that is scored at all is a valid match, so 0 here can
+    // only be the refusal. 2^32 is a coordinate whose window anchor, cut to 32 bits, would
+    // land inside the frame.
+    constexpr size_t kW = 64, kH = 64;
+    const BinMat<uint32_t> l(kW, kH), r(kW, kH);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const float big = 4294967296.0f;
+    const float kp[7][2] = {{nan, 30.0f},  {30.0f, inf},  {big, 30.0f}, {30.0f, -big},
+                            {30.0f, 30.0f}, {30.0f, 30.0f}, {30.0f, 30.0f}};
+    const float disparity[7] = {5.0f, 5.0f, 5.0f, 5.0f, nan, inf, 5.0f};
+    StereoMatch m[7];
+    for (size_t i = 0; i < 7; ++i) {
+        m[i].valid = 1;
+        m[i].disparity = disparity[i];
+    }
+    StereoMatchParams p;
+    p.maxDisparity = 16;
+    stereoRefineDisparity<uint32_t>(l.constView(), r.constView(), &kp[0][0], 7, m, p);
+    for (size_t i = 0; i < 6; ++i) BINCV_CHECK_EQ(int{m[i].valid}, 0);
+    BINCV_CHECK_EQ(int{m[6].valid}, 1);
+}
+
 BINCV_TEST(Stereo, PiecewiseDisparityLandsPerBand) {
     // A constant shift cannot catch a sign error or an off-by-one that happens to
     // cancel; a scene with TWO disparities can. The right image is built the way

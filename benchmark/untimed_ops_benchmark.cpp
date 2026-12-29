@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "bincv/io/pnm.hpp"
 #include "bincv/ops/pack.hpp"
 #include "bincv/ops/threshold.hpp"
 #include "bincv/quantMat.hpp"

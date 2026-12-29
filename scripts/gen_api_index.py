@@ -8,12 +8,15 @@ So the reference is a VIEW of the headers, and a hand-written one would drift fr
 the first time a signature moved.
 
 Run: python3 scripts/gen_api_index.py [--out PATH]
+     python3 scripts/gen_api_index.py --check    # write nothing; exit 1 when docs/API.md
+                                                 # is not what the headers generate
 
 Entries inside an `impl` or `detail` namespace are internal by convention and are
 skipped, like anything marked INTERNAL. The number of public entries whose brief
 states no API tier is printed to stderr, because the tier is part of the contract.
 """
 import argparse
+import difflib
 import re
 import pathlib
 import sys
@@ -112,6 +115,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", default=str(OUT),
                     help="where to write the reference (default: docs/API.md)")
+    ap.add_argument("--check", action="store_true",
+                    help="write nothing; fail when the file differs from what would be written")
     args = ap.parse_args()
     out_path = pathlib.Path(args.out)
     groups = []
@@ -160,8 +165,18 @@ def main():
             label = f"`{n}`" if kind == "function" else f"`{n}` *({kind})*"
             lines.append(f"| {label} | {tier or '—'} | {brief} |")
         lines.append("")
-    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    text = "\n".join(lines) + "\n"
     total = sum(len(e) for _, _, e in groups)
+    if args.check:
+        have = out_path.read_text(encoding="utf-8") if out_path.exists() else ""
+        if have != text:
+            diff = difflib.unified_diff(have.splitlines(), text.splitlines(), str(args.out),
+                                        "generated", lineterm="", n=0)
+            print("\n".join(diff))
+            sys.exit(f"{args.out} is out of date: run python3 scripts/gen_api_index.py")
+        print(f"{args.out}: up to date, {total} entries")
+        return
+    out_path.write_text(text, encoding="utf-8")
     print(f"{args.out}: {len(groups)} headers, {total} entries")
     untiered = [(name, n) for name, _, entries in groups for n, _, _, tier in entries if not tier]
     if untiered:

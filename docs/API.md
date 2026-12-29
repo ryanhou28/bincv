@@ -43,7 +43,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 - [`ops/opticalFlowOnDemand.hpp`](#opsopticalFlowOnDemandhpp) — 4 entries
 - [`ops/orbPattern.hpp`](#opsorbPatternhpp) — 1 entries
 - [`ops/orientation.hpp`](#opsorientationhpp) — 1 entries
-- [`ops/pack.hpp`](#opspackhpp) — 10 entries
+- [`ops/pack.hpp`](#opspackhpp) — 8 entries
 - [`ops/pyramid.hpp`](#opspyramidhpp) — 16 entries
 - [`ops/ransac.hpp`](#opsransachpp) — 12 entries
 - [`ops/reduce.hpp`](#opsreducehpp) — 12 entries
@@ -54,7 +54,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 - [`ops/stereo.hpp`](#opsstereohpp) — 5 entries
 - [`ops/subpix.hpp`](#opssubpixhpp) — 3 entries
 - [`ops/threshold.hpp`](#opsthresholdhpp) — 2 entries
-- [`io/pnm.hpp`](#iopnmhpp) — 7 entries
+- [`io/pnm.hpp`](#iopnmhpp) — 9 entries
 - [`io/sequence.hpp`](#iosequencehpp) — 9 entries
 - [`core/parallel.hpp`](#coreparallelhpp) — 5 entries
 - [`core/simd.hpp`](#coresimdhpp) — 3 entries
@@ -296,7 +296,7 @@ Anything marked INTERNAL in its docstring is omitted here.
 | | tier | |
 |---|---|---|
 | `EssentialMatrix` *(struct)* | 2 | A 3x3 essential matrix, row-major |
-| `essentialSolverStackBytes` | 3 | Stack either five-point solver uses for one call, in bytes |
+| `essentialSolverStackBytes` | 3 | The most stack either five-point solver uses for one call, in bytes, with everything it calls |
 | `fivePointEssential` | 2 | Up to ten essential matrices through five correspondences |
 | `fivePointEssentialRealRoots` | 2 | Up to ten essential matrices through five correspondences, by a solver built for a small core |
 | `EssentialModel` *(struct)* | 2 | The five-point model policy, for `bincv::ransac` |
@@ -468,8 +468,6 @@ Anything marked INTERNAL in its docstring is omitted here.
 | `packQuantWith` | 3 | `packQuant` with an arbitrary per-pixel map |
 | `packBitsIf` | 3 | `packBits` with an arbitrary per-pixel predicate |
 | `unpackTo8Bit` | 3 | The reverse: one bit per pixel out to one byte per pixel |
-| `writePbm` | 3 | Writes a binary image as a binary PBM (`P4`) to a caller-supplied buffer |
-| `writePgm` | 3 | Writes a binary image as a binary PGM (`P5`) to a caller-supplied buffer |
 
 ## `ops/pyramid.hpp`
 
@@ -615,6 +613,8 @@ Anything marked INTERNAL in its docstring is omitted here.
 | `readPbmHeader` | 3 | Parses a binary PBM (`P4`) header |
 | `readPgm` | 3 | Reads a binary PGM straight into bits, under a `PackRule` |
 | `readPbm` | 3 | Reads a binary PBM (`P4`) into a bit matrix |
+| `writePbm` | 3 | Writes a binary image as a binary PBM (`P4`) to a caller-supplied buffer |
+| `writePgm` | 3 | Writes a binary image as a binary PGM (`P5`) to a caller-supplied buffer |
 
 ## `io/sequence.hpp`
 
