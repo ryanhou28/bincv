@@ -353,22 +353,17 @@ inline void stereoDescriptorMatch(const float* leftXY, size_t leftCount,
     }
 }
 
-#if BINCV_STEREO_WINDOW_COUNT
 namespace impl {
 
-/// @brief The refinement's selection rule over the staged scores: the integer scan
-/// over `[lo, hi]` (the first minimum wins), the parabola through the best score's
-/// neighbours, and the clamp to the stated range. **INTERNAL.** `cost(d)` is the
-/// window's Hamming distance at disparity `d`.
-/// @note A COPY of the rule `stereoRefineDisparity` spells inline for the per-row
-/// path, kept apart because routing that path through this template changes what GCC
-/// inlines there -- the x86-64 build of it shrank from 800 instructions to 347, with
-/// `hammingAt` split out -- and the per-row path is what a core with a count
-/// instruction runs and has published figures for. `Stereo.StagedArmIsBitExact`
-/// holds the two copies to one another.
+/// @brief The refinement's selection rule: the integer scan over `[lo, hi]` (the first
+/// minimum wins), the parabola through the best score's neighbours, and the clamp to the
+/// stated range. **INTERNAL.** `cost(d)` is the window's Hamming distance at disparity `d`.
+/// @note Inlined by force, so the scan stays a loop in `stereoRefineDisparity` and only
+/// `cost` can be a call.
 template <typename Cost>
-inline double stereoScanAndFit(long long lo, long long hi, long long minD, long long maxD,
-                               bool subPixel, const Cost& cost) {
+BINCV_LK_ALWAYS_INLINE double stereoScanAndFit(long long lo, long long hi, long long minD,
+                                               long long maxD, bool subPixel,
+                                               const Cost& cost) {
     long long bestCost = -1, bestD = lo;
     for (long long d = lo; d <= hi; ++d) {
         const long long c = cost(d);
@@ -392,6 +387,7 @@ inline double stereoScanAndFit(long long lo, long long hi, long long minD, long 
     return refined;
 }
 
+#if BINCV_STEREO_WINDOW_COUNT
 /// @brief Whether `stereoRefineDisparity` stages its windows. **INTERNAL.** Exists where
 /// the arm is compiled (BINCV_STEREO_WINDOW_COUNT); on by default where a population
 /// count is software. The tests and the board flip it to hold the two arms to each
@@ -478,9 +474,9 @@ inline long long stereoStagedCost(const uint32_t* left, const uint32_t* strip, s
     lanes = (lanes & 0x00FF00FFu) + ((lanes >> 8) & 0x00FF00FFu);
     return static_cast<long long>((lanes & 0xFFFFu) + (lanes >> 16));
 }
+#endif
 
 } // namespace impl
-#endif
 
 /// @brief FINE stage: slide a window along the epipolar row around each valid
 /// match's disparity, score by Hamming distance on the packed frames, and
@@ -580,27 +576,10 @@ inline void stereoRefineDisparity(const BinMatConstView<WordType>& left,
             }
         }
 #endif
-        long long bestCost = -1, bestD = lo;
-        for (long long d = lo; d <= hi; ++d) {
-            const long long cost = impl::hammingAt<WordType>(lv, region, -d, 0);
-            if (bestCost < 0 || cost < bestCost) {
-                bestCost = cost;
-                bestD = d;
-            }
-        }
-
-        double sub = 0.0;
-        if (params.subPixel) {
-            // Neighbours may sit outside [lo, hi]; the fit wants the true local
-            // shape, and one extra score per side is cheaper than a biased vertex.
-            const long long cm = impl::hammingAt<WordType>(lv, region, -(bestD - 1), 0);
-            const long long cp = impl::hammingAt<WordType>(lv, region, -(bestD + 1), 0);
-            sub = impl::parabolicOffset(cm, bestCost, cp);
-        }
-        double refined = static_cast<double>(bestD) + sub;
-        if (refined < static_cast<double>(minD)) refined = static_cast<double>(minD);
-        if (refined > static_cast<double>(maxD)) refined = static_cast<double>(maxD);
-        inout[i].disparity = static_cast<float>(refined);
+        inout[i].disparity = static_cast<float>(impl::stereoScanAndFit(
+            lo, hi, minD, maxD, params.subPixel, [&](long long d) {
+                return impl::hammingAt<WordType>(lv, region, -d, 0);
+            }));
     }
 }
 
