@@ -24,59 +24,183 @@ namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
 namespace impl {
 
-/// @brief One point, one level — the whole tracking body for a single keypoint.
-/// **INTERNAL.**
-///
-/// **Named once so that the batched path has something to fall back TO**: a window
-/// the batch cannot stage — wider than a word, or taller than
-/// `kLkBatchMaxRows` — must still be tracked, and tracked identically. Naming the
-/// body once is what keeps "identically" a property of the code rather than of two
-/// copies staying in step.
+/// @brief Place point `p`'s window on the level. **INTERNAL.**
+/// @param prevX,prevY Out: the window's origin in the previous frame, at full precision.
+/// @param window Out: that origin on the integer grid, unclipped.
+/// @param region Out: the part of `window` inside the level.
+/// @return false where the point is lost: loss rule 1, or an empty region.
+template <typename LevelT, typename WordType>
+BINCV_LK_ALWAYS_INLINE bool placeWindow(const LevelT& lv, const LKContext& c, size_t p,
+                                        float scale, long long levelWidth,
+                                        long long levelHeight, float& prevX, float& prevY,
+                                        Rect& window, RegionWords<WordType>& region) {
+    prevX = c.prevPts[p].x * scale - c.halfWinX;
+    prevY = c.prevPts[p].y * scale - c.halfWinY;
+    const long long anchorX = floorToLL(prevX);
+    const long long anchorY = floorToLL(prevY);
+    if (originOutOfRange(anchorX, anchorY, c, levelWidth, levelHeight)) return false;
+    window = Rect(static_cast<int>(anchorX), static_cast<int>(anchorY), c.winW, c.winH);
+    region = clipRegion<WordType>(lv.width(), lv.height(), window);
+    return !region.isEmpty;
+}
+
+/// @brief The `Double` form's state for one point at one level. **INTERNAL.**
+/// `trackOnePoint` holds one and each lane of the AVX2 batch another; the functions on it
+/// below are the only spelling of the form's arithmetic, which is what makes the batch
+/// bit-exact against the scalar path instead of close to it.
+struct LkDoubleState {
+    float prevX = 0.0f, prevY = 0.0f;   ///< the window's origin in the previous frame
+    float nextX = 0.0f, nextY = 0.0f;   ///< the estimate of it in the next
+    double a11 = 0.0, a12 = 0.0, a22 = 0.0, det = 0.0;   ///< the 2x2 matrix
+    double prevDeltaX = 0.0, prevDeltaY = 0.0;           ///< the last step
+};
+
+/// @brief A displacement split for the residual: whole pixels, and the four bilinear
+/// weights of the fraction. **INTERNAL.**
+struct LkDoubleTaps {
+    long long tapX = 0, tapY = 0;
+    double w00 = 0.0, w01 = 0.0, w10 = 0.0, w11 = 0.0;
+};
+
+/// @brief The displacement from the previous window at `prevX`, `prevY` to `nextX`,
+/// `nextY`, split. **INTERNAL.** Every pixel of the window shares it, which is why the
+/// weights can leave the per-pixel loop.
+/// @note **Measured from `prevX`, not from the window's integer anchor.** The two differ
+/// by `frac(prevX)`, which is zero at level 0 for integer keypoints and not at a coarser
+/// level. Flooring the anchor moves which pixels the aperture covers (deviation (i)); the
+/// residual is still `I(z)` against `J(z + d)` for the full-precision `d`. Measured from
+/// the anchor, a stationary point on a real frame ended up to 1.4 px off through four
+/// levels: each level converged to `d - frac` and handed twice that error down.
+BINCV_LK_ALWAYS_INLINE LkDoubleTaps splitDisplacement(float prevX, float prevY, float nextX,
+                                                      float nextY) {
+    const double offX = static_cast<double>(nextX) - static_cast<double>(prevX);
+    const double offY = static_cast<double>(nextY) - static_cast<double>(prevY);
+    LkDoubleTaps t;
+    t.tapX = floorToInteger(offX);
+    t.tapY = floorToInteger(offY);
+    const double fx = offX - exactToDouble(t.tapX);
+    const double fy = offY - exactToDouble(t.tapY);
+    t.w00 = (1.0 - fx) * (1.0 - fy);
+    t.w01 = fx * (1.0 - fy);
+    t.w10 = (1.0 - fx) * fy;
+    t.w11 = fx * fy;
+    return t;
+}
+
+/// @brief Loss rule 2, and the state the iteration starts from. **INTERNAL.**
+/// @return false for a singular or ill-conditioned window. `det` is a difference of
+/// products of exact counts, so it is 0 or at least 1 and needs no epsilon
+/// (deviation (iv)).
+BINCV_LK_ALWAYS_INLINE bool beginDouble(const GradientCovariance& a, double levelMinEigScale,
+                                        const LKContext& c, size_t p, float prevX, float prevY,
+                                        LkDoubleState& s) {
+    s.a11 = static_cast<double>(a.sumXX);
+    s.a22 = static_cast<double>(a.sumYY);
+    s.a12 = static_cast<double>(a.sumXY);
+    s.det = s.a11 * s.a22 - s.a12 * s.a12;
+    const double minEig = static_cast<double>(minEigenValue(a.sumXX, a.sumYY, a.sumXY));
+    const double referenceMinEig =
+        levelMinEigScale * minEig / static_cast<double>(c.winW * c.winH);
+    if (s.det <= 0.0 || referenceMinEig < c.minEigThreshold) return false;
+    s.prevX = prevX;
+    s.prevY = prevY;
+    s.nextX = c.nextPts[p].x - c.halfWinX;
+    s.nextY = c.nextPts[p].y - c.halfWinY;
+    s.prevDeltaX = 0.0;
+    s.prevDeltaY = 0.0;
+    return true;
+}
+
+/// @brief One iteration's solve: the right-hand side from the ten sums, the step, and
+/// the two stopping tests. **INTERNAL.** Writes the new estimate to `nextPts[p]`.
+/// @param it The iteration's index; the oscillation test needs a step before this one.
+/// @return true when the point has converged.
+BINCV_LK_ALWAYS_INLINE bool stepDouble(LkDoubleState& s, const LkDoubleTaps& t,
+                                       const TapSums& sumsX, const TapSums& sumsY, int it,
+                                       const LKContext& c, size_t p) {
+    const double b1 = sumsX.combine(t.w00, t.w01, t.w10, t.w11);
+    const double b2 = sumsY.combine(t.w00, t.w01, t.w10, t.w11);
+    // The factor of 2 turns the raw [-1, 0, 1] tap into a central difference.
+    const double deltaX = kCentralDifferenceScale * (s.a12 * b2 - s.a22 * b1) / s.det;
+    const double deltaY = kCentralDifferenceScale * (s.a12 * b1 - s.a11 * b2) / s.det;
+
+    s.nextX += static_cast<float>(deltaX);
+    s.nextY += static_cast<float>(deltaY);
+    c.nextPts[p].x = s.nextX + c.halfWinX;
+    c.nextPts[p].y = s.nextY + c.halfWinY;
+
+    // TERMINATION 1 -- converged.
+    if (deltaX * deltaX + deltaY * deltaY <= c.eps2) return true;
+
+    // TERMINATION 2 -- oscillation: this step almost exactly undoes the last one. Back
+    // off by half a step and stop. The reference's rule, thresholds included.
+    if (it > 0 && std::fabs(deltaX + s.prevDeltaX) < 0.01 &&
+        std::fabs(deltaY + s.prevDeltaY) < 0.01) {
+        c.nextPts[p].x -= static_cast<float>(deltaX * 0.5);
+        c.nextPts[p].y -= static_cast<float>(deltaY * 0.5);
+        return true;
+    }
+    s.prevDeltaX = deltaX;
+    s.prevDeltaY = deltaY;
+    return false;
+}
+
+/// @brief The pass over the position that is RETURNED, at level 0, for a point no loss
+/// rule has taken: the range test again, and the residual where it is asked for.
+/// **INTERNAL.** The reference makes the same separate pass.
+/// @note The weights are recomputed from `nextPts[p]`. The last iteration's would give
+/// the residual at the previous iterate: 134% high at `maxIterations = 1`, and off by
+/// half a step wherever the oscillation rule fired.
+template <typename LevelT, typename WordType>
+BINCV_LK_ALWAYS_INLINE void finishPoint(const LevelT& lv, const LKContext& c, size_t p,
+                                        const RegionWords<WordType>& region, float prevX,
+                                        float prevY, long long levelWidth,
+                                        long long levelHeight) {
+    const float finalX = c.nextPts[p].x - c.halfWinX;
+    const float finalY = c.nextPts[p].y - c.halfWinY;
+    // LOSS RULE 3 on the returned estimate: the last step can carry the point out of
+    // range after the test inside the loop has passed. Unconditional here; the
+    // reference makes it only when `err` was requested (deviation (vii)).
+    if (originOutOfRange(floorToLL(finalX), floorToLL(finalY), c, levelWidth, levelHeight)) {
+        c.status[p] = 0;
+        return;
+    }
+    if (c.err == nullptr && !(c.maxResidual > 0.0)) return;
+    const LkDoubleTaps t = splitDisplacement(prevX, prevY, finalX, finalY);
+    const double residual =
+        windowMeanAbsDiff(lv, region, t.tapX, t.tapY, t.w00, t.w01, t.w10, t.w11);
+    if (c.err != nullptr) c.err[p] = static_cast<float>(residual);
+    if (c.maxResidual > 0.0 && residual > c.maxResidual) c.status[p] = 0;
+}
+
+/// @brief One point, one level: the whole tracking body for a single keypoint.
+/// **INTERNAL.** The AVX2 batch calls it for a window it cannot stage, wider than a word
+/// or taller than `kLkBatchMaxRows`.
+/// @param minEigLevel The eigenvalue threshold in this level's raw units, for the narrow
+/// forms; the `Double` form converts the eigenvalue by `levelMinEigScale` instead.
 template <typename LevelT, typename WordType = typename LevelT::Word,
           LKArithmetic Arith = LKArithmetic::Double>
 inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_t p,
                           bool finest, float scale, long long levelWidth,
-                          long long levelHeight, double kLevelMinEigScale,
+                          long long levelHeight, double levelMinEigScale,
                           float minEigLevel = 0.0f) {
     // A status already 0 is a point `lkPrologue` refused, or one lost with a whole level.
     if (c.status[p] == 0 || li > entryLevelFor(c, p)) return;
     BINCV_STAGE_MARK();
     BINCV_STAGE_POINT();
-    const float prevX = c.prevPts[p].x * scale - c.halfWinX;
-    const float prevY = c.prevPts[p].y * scale - c.halfWinY;
-    const long long anchorX = floorToLL(prevX);
-    const long long anchorY = floorToLL(prevY);
-
-    // LOSS RULE 1 -- the window's origin is out of range. The reference's
-    // own bounds, which allow a window almost entirely outside; what is
-    // outside is then clipped away rather than padded (deviation (ii)).
-    if (anchorX < -static_cast<long long>(c.winW) || anchorX >= levelWidth ||
-        anchorY < -static_cast<long long>(c.winH) || anchorY >= levelHeight) {
+    float prevX, prevY;
+    Rect window;
+    RegionWords<WordType> region;
+    if (!placeWindow(lv, c, p, scale, levelWidth, levelHeight, prevX, prevY, window, region)) {
         if (finest) c.status[p] = 0;
         return;
     }
-
-    const Rect window(static_cast<int>(anchorX), static_cast<int>(anchorY), c.winW, c.winH);
-    const RegionWords<WordType> region =
-        clipRegion<WordType>(lv.width(), lv.height(), window);
-    if (region.isEmpty) {
-        if (finest) c.status[p] = 0;
-        return;
-    }
-
-    // STAGE: extract the window's ITERATION-INVARIANT words ONCE. Measured:
-    // a mean of 4.29 iterations per point per level, every one of which was
-    // re-reading the same eight previous-frame words per row. `region` is fixed
-    // for the whole iteration, so one staging serves all of them.
-    //
-    // The buffer is a STACK local -- 2 048 B at the shipped N = 2 -- because a
-    // kernel may not allocate and this operation has no caller scratch.
-    // `stageWindow` declines rather than overrunning it.
     BINCV_STAGE_LAP(setup);
-    // THE BUDGET IS CHECKED WHERE THE BUFFERS ARE DECLARED, so it fires
-    // only for the `(N, WordType)` a caller actually instantiates -- a Cortex-M build
-    // tracking the shipped 1-bit ladder never trips it, and one at N = 8 gets a build
-    // error naming the number instead of a stack overflow in the field.
+
+    // STAGE the window's words that no iteration changes, once: point-levels average
+    // 4.29 iterations, and `region` is fixed for all of them. The buffers are stack
+    // locals, because a kernel may not allocate. The budget is checked where they are
+    // declared, so it fires only for the (depth, word type) a caller instantiates.
     static_assert(stagingStackBytesImpl<LevelT::Bits, WordType>() <=
                       BINCV_STAGING_BUDGET_BYTES,
                   "binCV: the tracker's staging buffers exceed BINCV_STAGING_BUDGET_BYTES "
@@ -95,133 +219,35 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
     const bool staged = stagedHere || kAlwaysStaged;
     BINCV_STAGE_LAP(staging);
 
-    // BIT-PARALLEL: the 2x2 matrix, from the STAGED window when there is one,
-    // because `levelCovariance` reads exactly the planes `stageWindow` has just
-    // finished reading and nothing else.
     const GradientCovariance a =
         staged ? stagedCovariance<LevelT::Bits, WordType>(stagedWindow, region.y1 - region.y0)
                : levelCovariance(lv, window);
-    // The last counted sums and the integer displacement they were counted at, for
-    // the reuse inside the loop. Sums only: nothing after the loop reads them. The
-    // reuse belongs to the window-count arm -- it is where the counting is expensive
-    // enough to matter, and it is the only arm it has been measured on -- so it
-    // runs when that arm is selected and leaves every other path as it was.
     LkWindowSums<LevelT, WordType> sums{lv, region, staged ? &stagedWindow : nullptr,
                                         staged ? &tapCache : nullptr,
                                         lkWindowCountSelected()};
-    bool inRange = true;
     if constexpr (Arith == LKArithmetic::Double) {
-        const double a11 = static_cast<double>(a.sumXX);
-        const double a22 = static_cast<double>(a.sumYY);
-        const double a12 = static_cast<double>(a.sumXY);
-        const double det = a11 * a22 - a12 * a12;
-
-        // LOSS RULE 2 -- a degenerate window. `det` is a difference of
-        // products of exact popcounts, so it is 0 or at least 1 and the test
-        // needs no epsilon (deviation (iv)).
-        const double minEig = static_cast<double>(minEigenValue(a.sumXX, a.sumYY,
-                                                                      a.sumXY));
-        const double referenceMinEig = kLevelMinEigScale * minEig /
-                                       static_cast<double>(c.winW * c.winH);
-        if (det <= 0.0 || referenceMinEig < static_cast<double>(c.minEigThreshold)) {
+        LkDoubleState s;
+        if (!beginDouble(a, levelMinEigScale, c, p, prevX, prevY, s)) {
             if (finest) c.status[p] = 0;
             return;
         }
-
         BINCV_STAGE_LAP(covariance);
-        float nextX = c.nextPts[p].x - c.halfWinX;
-        float nextY = c.nextPts[p].y - c.halfWinY;
-        double prevDeltaX = 0.0;
-        double prevDeltaY = 0.0;
-
-        // The tap offset and the four weights live INSIDE the loop, and
-        // deliberately do not survive it. Declared out here, they would let the
-        // error term below reuse them, which makes `err` the residual at the
-        // previous ITERATE rather than at the position actually returned --
-        // 134% high at c.maxIterations = 1, and wrong by a whole half-step
-        // whenever the oscillation rule fired. The reference pipeline's LK
-        // invoker recomputes them in a separate pass after the loop; so does
-        // this, below.
         for (int it = 0; it < c.maxIterations; ++it) {
             countIteration(li, p);
-            const long long originX = floorToLL(nextX);
-            const long long originY = floorToLL(nextY);
-
-            // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
-            if (originX < -static_cast<long long>(c.winW) || originX >= levelWidth ||
-                originY < -static_cast<long long>(c.winH) || originY >= levelHeight) {
+            // LOSS RULE 3 -- the estimate walked out of range.
+            if (originOutOfRange(floorToLL(s.nextX), floorToLL(s.nextY), c, levelWidth,
+                                 levelHeight)) {
                 if (finest) c.status[p] = 0;
-                inRange = false;
                 break;
             }
-
-            // FLOAT, once per iteration: split the displacement of the whole
-            // window into an integer tap offset and a fraction. Every pixel of
-            // the window shares both, which is exactly why the four weights
-            // can leave the per-pixel loop.
-            // THE DISPLACEMENT IS MEASURED FROM `prevX`, NOT FROM THE
-            // INTEGER ANCHOR. `nextX - anchorX` looks equivalent and is not:
-            // it differs by `frac(prevX)`, which is zero at level 0 for
-            // integer keypoints and is NOT zero at any coarser level, where
-            // `prevPt / 2^level` is fractional. Anchoring the window on the
-            // grid moves which pixels the aperture covers (deviation (i));
-            // it must not move what the residual is a residual OF, which is
-            // `I(z)` against `J(z + d)` for `d` the full-precision flow.
-            // Measured on the repo's real frame with prev == next: the wrong
-            // spelling put a stationary point up to 1.4 px off through four
-            // levels, because each level converged to `d - frac` and handed
-            // twice that error to the next one down.
-            const double offX = static_cast<double>(nextX) - static_cast<double>(prevX);
-            const double offY = static_cast<double>(nextY) - static_cast<double>(prevY);
-            const long long tapX = floorToInteger(offX);
-            const long long tapY = floorToInteger(offY);
-            const double fx = offX - exactToDouble(tapX);
-            const double fy = offY - exactToDouble(tapY);
-            const double w00 = (1.0 - fx) * (1.0 - fy);
-            const double w01 = fx * (1.0 - fy);
-            const double w10 = (1.0 - fx) * fy;
-            const double w11 = fx * fy;
-
-            // BIT-PARALLEL: ten exact integers, twenty popcounts per word --
-            // reading the previous frame's eight words from `staged` when this
-            // window could be staged. Bit-exact either way; the staged
-            // path differs only in where the words come from.
+            const LkDoubleTaps t = splitDisplacement(s.prevX, s.prevY, s.nextX, s.nextY);
             TapSums sumsX;
             TapSums sumsY;
-            sums.get(tapX, tapY, sumsX, sumsY);
-
-            const double b1 = sumsX.combine(w00, w01, w10, w11);
-            const double b2 = sumsY.combine(w00, w01, w10, w11);
-
-            // FLOAT, once per iteration: the 2x2 solve. The factor of 2 turns
-            // the raw [-1, 0, 1] tap into a central difference; see UNITS.
-            const double deltaX = kCentralDifferenceScale * (a12 * b2 - a22 * b1) / det;
-            const double deltaY = kCentralDifferenceScale * (a12 * b1 - a11 * b2) / det;
-
-            nextX += static_cast<float>(deltaX);
-            nextY += static_cast<float>(deltaY);
-            c.nextPts[p].x = nextX + c.halfWinX;
-            c.nextPts[p].y = nextY + c.halfWinY;
-
-            // TERMINATION 1 -- converged.
-            if (deltaX * deltaX + deltaY * deltaY <= c.eps2) break;
-
-            // TERMINATION 2 -- oscillation: this step almost exactly undoes
-            // the last one. Back off by half a step and stop. The reference's
-            // rule, thresholds included.
-            if (it > 0 && std::fabs(deltaX + prevDeltaX) < 0.01 &&
-                std::fabs(deltaY + prevDeltaY) < 0.01) {
-                c.nextPts[p].x -= static_cast<float>(deltaX * 0.5);
-                c.nextPts[p].y -= static_cast<float>(deltaY * 0.5);
-                nextX = c.nextPts[p].x - c.halfWinX;
-                nextY = c.nextPts[p].y - c.halfWinY;
-                break;
-            }
-            prevDeltaX = deltaX;
-            prevDeltaY = deltaY;
+            sums.get(t.tapX, t.tapY, sumsX, sumsY);
+            if (stepDouble(s, t, sumsX, sumsY, it, c, p)) break;
         }
     } else {
-        (void)kLevelMinEigScale;
+        (void)levelMinEigScale;
         // LOSS RULE 2 -- a degenerate or ill-conditioned window.
         const long long det = a.sumXX * a.sumYY - a.sumXY * a.sumXY;
         if (!narrowGateAccepts(a, det, minEigLevel)) {
@@ -230,47 +256,12 @@ inline void trackOnePoint(const LevelT& lv, size_t li, const LKContext& c, size_
         }
         BINCV_STAGE_LAP(covariance);
         trackIterationsNarrow<Arith>(a, det, c, li, p, finest, prevX, prevY, levelWidth,
-                                     levelHeight, sums, inRange);
+                                     levelHeight, sums);
     }
 
     BINCV_STAGE_LAP(residual);
-    // THE FINAL PASS, AND IT IS THE REFERENCE'S OWN SEPARATE PASS. Two
-    // things happen here and both are ABOUT THE POSITION THAT IS
-    // RETURNED, not about the last iterate: the range test is re-applied
-    // to it, and -- only if it survives -- the error term is measured
-    // there, from taps and weights recomputed from `c.nextPts[p]`.
-    if (finest && c.status[p] != 0 && inRange) {
-        const float finalX = c.nextPts[p].x - c.halfWinX;
-        const float finalY = c.nextPts[p].y - c.halfWinY;
-        const long long finalOriginX = floorToLL(finalX);
-        const long long finalOriginY = floorToLL(finalY);
-        if (finalOriginX < -static_cast<long long>(c.winW) || finalOriginX >= levelWidth ||
-            finalOriginY < -static_cast<long long>(c.winH) || finalOriginY >= levelHeight) {
-            // LOSS RULE 3, applied to the RETURNED estimate. The last
-            // iteration's step can carry the point out of range after the
-            // in-loop test has already passed, and `status` describes the
-            // position the caller gets. The reference makes this same test
-            // in this same place -- but only when `err` was requested,
-            // which makes its `status` depend on whether the caller wanted
-            // an error value. That quirk is not reproduced (deviation
-            // (vii)); the test is unconditional here.
-            c.status[p] = 0;
-        } else if (c.err != nullptr || c.maxResidual > 0.0) {
-            const double offX = static_cast<double>(finalX) - static_cast<double>(prevX);
-            const double offY = static_cast<double>(finalY) - static_cast<double>(prevY);
-            const long long tapX = floorToInteger(offX);
-            const long long tapY = floorToInteger(offY);
-            const double fx = offX - exactToDouble(tapX);
-            const double fy = offY - exactToDouble(tapY);
-            const double residual = windowMeanAbsDiff(lv, region, tapX, tapY,
-                (1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy);
-            if (c.err != nullptr) c.err[p] = static_cast<float>(residual);
-            // The residual is already here; the reject is one comparison and
-            // needs no storage, which is why it is applied at the point of computation
-            // rather than in a pass over `err` the caller may not have asked for.
-            if (c.maxResidual > 0.0 && residual > c.maxResidual) c.status[p] = 0;
-        }
-    }
+    if (finest && c.status[p] != 0)
+        finishPoint(lv, c, p, region, prevX, prevY, levelWidth, levelHeight);
 }
 
 } // namespace impl

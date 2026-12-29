@@ -103,7 +103,7 @@ BINCV_HOST_DEVICE inline double exactToDouble(long long v) {
 /// 32-bit range converts to the same integer either way; anything else, a NaN included,
 /// takes the 64-bit conversion it always took.
 template <typename Real>
-BINCV_HOST_DEVICE inline long long floorToInteger(Real v) {
+BINCV_HOST_DEVICE BINCV_LK_ALWAYS_INLINE long long floorToInteger(Real v) {
     const Real f = std::floor(v);
 #if BINCV_LK_NARROW_CONVERT
     if (lkNarrowConvertEnabled() && f >= static_cast<Real>(-2147483648.0) &&
@@ -131,7 +131,8 @@ struct TapSums {
     /// the device tracker's bit-exactness against the host rests on that order
     /// being the same expression rather than the same intent. (Both sides are
     /// compiled without FMA contraction; see the CUDA backend's header.)
-    BINCV_HOST_DEVICE double combine(double w00, double w01, double w10, double w11) const {
+    BINCV_HOST_DEVICE BINCV_LK_ALWAYS_INLINE double combine(double w00, double w01, double w10,
+                                                            double w11) const {
         return w00 * exactToDouble(t00) + w01 * exactToDouble(t01) +
                w10 * exactToDouble(t10) + w11 * exactToDouble(t11) - exactToDouble(self);
     }

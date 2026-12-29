@@ -11,6 +11,7 @@
 #include "../core/error.hpp"
 #include "../core/types.hpp"
 #include "../ops/opticalFlowTypes.hpp"
+#include "lkConfig.hpp"
 
 namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
@@ -126,13 +127,9 @@ inline void checkLevelPlanes(const LKLevelN<N, WordType>& lv) {
 
 /// @brief Loss rule 3's test, and rule 1's: a window origin outside the range the
 /// reference allows, which admits a window almost entirely outside the level.
-/// Only the narrow forms call it. The `Double` form spells the same test out, in
-/// `trackOnePoint` and in the batch: a call there, inlined or not, changes how GCC inlines
-/// the rest of `trackOnePoint`, and on the Cortex-M7 the `Double` form's tracking
-/// measured 0.9% to 5.4% slower with it, in each of the four tracking images timed.
-/// **INTERNAL.**
-inline bool originOutOfRange(long long x, long long y, const LKContext& c,
-                             long long levelWidth, long long levelHeight) {
+/// **INTERNAL.** Inlined by request, as every function of impl/lkPoint.hpp's step is.
+BINCV_LK_ALWAYS_INLINE bool originOutOfRange(long long x, long long y, const LKContext& c,
+                                             long long levelWidth, long long levelHeight) {
     return x < -static_cast<long long>(c.winW) || x >= levelWidth ||
            y < -static_cast<long long>(c.winH) || y >= levelHeight;
 }

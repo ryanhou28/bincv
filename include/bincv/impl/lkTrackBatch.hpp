@@ -27,40 +27,26 @@ namespace bincv {
 inline namespace BINCV_ABI_NAMESPACE {
 namespace impl {
 
-/// @brief Force the scalar path, for the tests. **INTERNAL, and not a tuning knob.**
-///
-/// It is how the batched path is held to BIT-EXACTNESS: the batch and `trackOnePoint`
-/// are two spellings of the same arithmetic, and the only way to hold them equal is to
-/// run both on the same input and compare. `slicedSignedSum`'s `UseNeon` exists for
-/// exactly this reason and says exactly this.
-///
-/// A shipped build never touches it. It is a plain `bool` and therefore **not
-/// thread-safe to flip while tracking** — tests flip it between calls.
+/// @brief Force the scalar path, for the tests. **INTERNAL, and not a tuning knob.** The
+/// tests run both paths on the same input and compare. A plain `bool`, so not thread-safe
+/// to flip while tracking.
 BINCV_ARM_SWITCH(lkBatchEnabled, true)
 
 #if defined(BINCV_HAVE_AVX2)
 
-/// @brief One lane's tracking state. **INTERNAL**.
-/// @note Everything here is per-KEYPOINT and scalar, and it stays scalar on purpose.
-/// Only the ten window sums are vectorized; the 2x2 solve, the tap split, the
-/// convergence test and the oscillation rule are computed in `double` exactly as
-/// `trackOnePoint` computes them. **That is what makes the batch bit-exact rather
-/// than merely close** -- there is no second spelling of the floating-point
-/// arithmetic to drift from the first.
+/// @brief One lane: the keypoint it holds and where that point's iteration stands.
+/// **INTERNAL.** Per keypoint and scalar on purpose. Only the ten window sums are
+/// vectorized; the rest is impl/lkPoint.hpp's functions on `LkDoubleState`.
 template <typename WordType>
 struct LkLane {
     RegionWords<WordType> region{};
+    LkDoubleState state;
+    LkDoubleTaps taps;      ///< `tapX`, `tapY` are also what the staged taps were read at
     size_t p = 0;
     size_t rows = 0;
-    float prevX = 0.0f, prevY = 0.0f, nextX = 0.0f, nextY = 0.0f;
-    double a11 = 0.0, a12 = 0.0, a22 = 0.0, det = 0.0;
-    double prevDeltaX = 0.0, prevDeltaY = 0.0;
-    double w00 = 0.0, w01 = 0.0, w10 = 0.0, w11 = 0.0;
-    long long tapX = 0, tapY = 0;
     int it = 0;
     bool active = false;
-    bool inRange = true;
-    bool tapValid = false;
+    bool tapsStaged = false;
 };
 
 /// @brief Eight windows' worth of staged operands, in the ONE layout that makes the
@@ -246,7 +232,7 @@ inline GradientCovariance stagedCovarianceLane(const LkBatchArrays<N, WordType>&
 template <size_t N, typename WordType>
 inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const LKContext& c,
                               bool finest, float scale, long long levelWidth,
-                              long long levelHeight, double kLevelMinEigScale,
+                              long long levelHeight, double levelMinEigScale,
                               size_t pFirst, size_t pEnd) {
     LkBatchArrays<N, WordType> b;
     // Zeroed once, not per refill. Padded rows keep whatever a previous occupant of
@@ -261,57 +247,17 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
                                                       : kLkBatchMaxRows;
     size_t cursor = pFirst;
 
-    // The tail of `trackOnePoint`: the RETURNED estimate's range test, and the error
-    // term measured there. Same place, same conditions, same deviations.
-    const auto finishLane = [&](size_t L) {
-        LkLane<WordType>& s = lane[L];
-        if (finest && c.status[s.p] != 0 && s.inRange) {
-            const float finalX = c.nextPts[s.p].x - c.halfWinX;
-            const float finalY = c.nextPts[s.p].y - c.halfWinY;
-            const long long fx0 = floorToLL(finalX);
-            const long long fy0 = floorToLL(finalY);
-            if (fx0 < -static_cast<long long>(c.winW) || fx0 >= levelWidth ||
-                fy0 < -static_cast<long long>(c.winH) || fy0 >= levelHeight) {
-                c.status[s.p] = 0;
-            } else if (c.err != nullptr || c.maxResidual > 0.0) {
-                const double offX = static_cast<double>(finalX) - static_cast<double>(s.prevX);
-                const double offY = static_cast<double>(finalY) - static_cast<double>(s.prevY);
-                const long long tx = static_cast<long long>(std::floor(offX));
-                const long long ty = static_cast<long long>(std::floor(offY));
-                const double fx = offX - static_cast<double>(tx);
-                const double fy = offY - static_cast<double>(ty);
-                const double residual = windowMeanAbsDiff(lv, s.region, tx, ty,
-                    (1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy);
-                if (c.err != nullptr) c.err[s.p] = static_cast<float>(residual);
-                // The residual reject, and it MUST be here too: the batch is the
-                // shipped x86 path, so a reject applied only in `trackOnePoint` would
-                // be silently absent from every AVX2 build.
-                if (c.maxResidual > 0.0 && residual > c.maxResidual) c.status[s.p] = 0;
-            }
-        }
-        s.active = false;
-    };
-
-    // Everything `trackOnePoint` does BEFORE its iteration loop, for the next point
-    // that qualifies. Returns false when the range is exhausted.
+    // The next point that is still in play after its window is staged and its matrix
+    // tested, into lane L. Leaves the lane idle when the range is exhausted.
     const auto refill = [&](size_t L) {
         while (cursor < pEnd) {
             const size_t p = cursor++;
             if (c.status[p] == 0 || li > entryLevelFor(c, p)) continue;
-            const float prevX = c.prevPts[p].x * scale - c.halfWinX;
-            const float prevY = c.prevPts[p].y * scale - c.halfWinY;
-            const long long anchorX = floorToLL(prevX);
-            const long long anchorY = floorToLL(prevY);
-            if (anchorX < -static_cast<long long>(c.winW) || anchorX >= levelWidth ||
-                anchorY < -static_cast<long long>(c.winH) || anchorY >= levelHeight) {
-                if (finest) c.status[p] = 0;
-                continue;
-            }
-            const Rect window(static_cast<int>(anchorX), static_cast<int>(anchorY), c.winW,
-                              c.winH);
-            const RegionWords<WordType> region =
-                clipRegion<WordType>(lv.width(), lv.height(), window);
-            if (region.isEmpty) {
+            float prevX, prevY;
+            Rect window;
+            RegionWords<WordType> region;
+            if (!placeWindow(lv, c, p, scale, levelWidth, levelHeight, prevX, prevY, window,
+                             region)) {
                 if (finest) c.status[p] = 0;
                 continue;
             }
@@ -319,51 +265,40 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
             const size_t rows = region.y1 - region.y0;
             if (width == 0 || width > bitsPerWord<WordType>() || rows > kLkBatchMaxRows) {
                 trackOnePoint<LKLevelN<N, WordType>, WordType>(
-                    lv, li, c, p, finest, scale, levelWidth, levelHeight, kLevelMinEigScale);
+                    lv, li, c, p, finest, scale, levelWidth, levelHeight, levelMinEigScale);
                 continue;
             }
             // Stage FIRST, then take the covariance off the staged lane: a rejected
             // point pays one staging it did not use, against a whole second traversal
             // of the level's planes for every point that IS accepted.
             stageLane<N, WordType>(lv, region, b, L, winRows);
-            const GradientCovariance a =
-                stagedCovarianceLane<N, WordType>(b, L, rows);
-            const double a11 = static_cast<double>(a.sumXX);
-            const double a22 = static_cast<double>(a.sumYY);
-            const double a12 = static_cast<double>(a.sumXY);
-            const double det = a11 * a22 - a12 * a12;
-            const double minEig =
-                static_cast<double>(minEigenValue(a.sumXX, a.sumYY, a.sumXY));
-            const double referenceMinEig =
-                kLevelMinEigScale * minEig / static_cast<double>(c.winW * c.winH);
-            if (det <= 0.0 || referenceMinEig < static_cast<double>(c.minEigThreshold)) {
+            const GradientCovariance a = stagedCovarianceLane<N, WordType>(b, L, rows);
+            LkLane<WordType>& s = lane[L];
+            if (!beginDouble(a, levelMinEigScale, c, p, prevX, prevY, s.state)) {
                 if (finest) c.status[p] = 0;
                 continue;
             }
-            LkLane<WordType>& s = lane[L];
             s.region = region;
             s.p = p;
             s.rows = rows;
-            s.prevX = prevX;
-            s.prevY = prevY;
-            s.nextX = c.nextPts[p].x - c.halfWinX;
-            s.nextY = c.nextPts[p].y - c.halfWinY;
-            s.a11 = a11;
-            s.a12 = a12;
-            s.a22 = a22;
-            s.det = det;
-            s.prevDeltaX = 0.0;
-            s.prevDeltaY = 0.0;
             s.it = 0;
             s.active = true;
-            s.inRange = true;
-            s.tapValid = false;
+            s.tapsStaged = false;
             return;
         }
     };
 
     int32_t outX[5 * kLkBatchLanes];
     int32_t outY[5 * kLkBatchLanes];
+    const auto laneSums = [](const int32_t* out, size_t L) {
+        TapSums sums;
+        sums.t00 = out[0 * kLkBatchLanes + L];
+        sums.t01 = out[1 * kLkBatchLanes + L];
+        sums.t10 = out[2 * kLkBatchLanes + L];
+        sums.t11 = out[3 * kLkBatchLanes + L];
+        sums.self = out[4 * kLkBatchLanes + L];
+        return sums;
+    };
 
     for (;;) {
         bool any = false;
@@ -373,46 +308,29 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
         }
         if (!any) break;
 
-        // PER-LANE, SCALAR: the range test and the tap split, both of which are
-        // per-keypoint float arithmetic and neither of which is worth vectorizing.
+        // Per lane: the range test and the displacement, and its taps where it moved.
         size_t rowsMax = 0;
         bool lost = false;
         for (size_t L = 0; L < kLkBatchLanes; ++L) {
             LkLane<WordType>& s = lane[L];
             if (!s.active) continue;
-            const long long originX = floorToLL(s.nextX);
-            const long long originY = floorToLL(s.nextY);
-            // LOSS RULE 3 -- the estimate walked out of range mid-iteration.
-            if (originX < -static_cast<long long>(c.winW) || originX >= levelWidth ||
-                originY < -static_cast<long long>(c.winH) || originY >= levelHeight) {
+            // LOSS RULE 3 -- the estimate walked out of range.
+            if (originOutOfRange(floorToLL(s.state.nextX), floorToLL(s.state.nextY), c,
+                                 levelWidth, levelHeight)) {
                 if (finest) c.status[s.p] = 0;
-                s.inRange = false;
-                finishLane(L);
+                s.active = false;
                 lost = true;
                 continue;
             }
-            // THE DISPLACEMENT IS MEASURED FROM `prevX`, NOT FROM THE INTEGER ANCHOR --
-            // see `trackOnePoint`, where getting this wrong put a stationary point 1.4
-            // px off through four levels.
-            const double offX = static_cast<double>(s.nextX) - static_cast<double>(s.prevX);
-            const double offY = static_cast<double>(s.nextY) - static_cast<double>(s.prevY);
-            const long long tapX = static_cast<long long>(std::floor(offX));
-            const long long tapY = static_cast<long long>(std::floor(offY));
-            const double fx = offX - static_cast<double>(tapX);
-            const double fy = offY - static_cast<double>(tapY);
-            s.w00 = (1.0 - fx) * (1.0 - fy);
-            s.w01 = fx * (1.0 - fy);
-            s.w10 = (1.0 - fx) * fy;
-            s.w11 = fx * fy;
-            // The tap cache, per lane: the iteration SHRINKS the displacement, so
-            // once the estimate settles inside a pixel the integer part stops moving
-            // and the same four words would be re-extracted every remaining iteration.
-            if (!s.tapValid || s.tapX != tapX || s.tapY != tapY) {
-                extractLaneTaps<N, WordType>(lv, s.region, tapX, tapY, b, L);
-                s.tapX = tapX;
-                s.tapY = tapY;
-                s.tapValid = true;
+            const LkDoubleTaps t = splitDisplacement(s.state.prevX, s.state.prevY,
+                                                     s.state.nextX, s.state.nextY);
+            // The iteration shrinks the displacement, so once the estimate settles inside
+            // a pixel the same four words serve every remaining iteration.
+            if (!s.tapsStaged || s.taps.tapX != t.tapX || s.taps.tapY != t.tapY) {
+                extractLaneTaps<N, WordType>(lv, s.region, t.tapX, t.tapY, b, L);
+                s.tapsStaged = true;
             }
+            s.taps = t;
             if (s.rows > rowsMax) rowsMax = s.rows;
         }
         // A lane lost here would idle through the kernel call. Refill first -- the
@@ -424,55 +342,18 @@ inline void trackRangeBatched(const LKLevelN<N, WordType>& lv, size_t li, const 
                            &b.signX[0][0], &b.magY[0][0][0], &b.signY[0][0], rowsMax,
                            &b.splitP[0][0][0], &b.splitN[0][0][0], outX, outY);
 
-        // PER-LANE, SCALAR AGAIN: the 2x2 solve and both termination rules, in
-        // `double`, exactly as `trackOnePoint` computes them.
+        // Per lane: the solve and the stopping tests, the iteration cap last.
         for (size_t L = 0; L < kLkBatchLanes; ++L) {
             LkLane<WordType>& s = lane[L];
             if (!s.active) continue;
-            TapSums sumsX, sumsY;
-            sumsX.t00 = outX[0 * kLkBatchLanes + L];
-            sumsX.t01 = outX[1 * kLkBatchLanes + L];
-            sumsX.t10 = outX[2 * kLkBatchLanes + L];
-            sumsX.t11 = outX[3 * kLkBatchLanes + L];
-            sumsX.self = outX[4 * kLkBatchLanes + L];
-            sumsY.t00 = outY[0 * kLkBatchLanes + L];
-            sumsY.t01 = outY[1 * kLkBatchLanes + L];
-            sumsY.t10 = outY[2 * kLkBatchLanes + L];
-            sumsY.t11 = outY[3 * kLkBatchLanes + L];
-            sumsY.self = outY[4 * kLkBatchLanes + L];
-
-            const double b1 = sumsX.combine(s.w00, s.w01, s.w10, s.w11);
-            const double b2 = sumsY.combine(s.w00, s.w01, s.w10, s.w11);
-            const double deltaX =
-                kCentralDifferenceScale * (s.a12 * b2 - s.a22 * b1) / s.det;
-            const double deltaY =
-                kCentralDifferenceScale * (s.a12 * b1 - s.a11 * b2) / s.det;
-            s.nextX += static_cast<float>(deltaX);
-            s.nextY += static_cast<float>(deltaY);
-            c.nextPts[s.p].x = s.nextX + c.halfWinX;
-            c.nextPts[s.p].y = s.nextY + c.halfWinY;
-            const int it = s.it;
+            const bool converged = stepDouble(s.state, s.taps, laneSums(outX, L),
+                                              laneSums(outY, L), s.it, c, s.p);
             ++s.it;
-
-            // TERMINATION 1 -- converged.
-            if (deltaX * deltaX + deltaY * deltaY <= c.eps2) {
-                finishLane(L);
-                continue;
-            }
-            // TERMINATION 2 -- oscillation: this step almost exactly undoes the last.
-            if (it > 0 && std::fabs(deltaX + s.prevDeltaX) < 0.01 &&
-                std::fabs(deltaY + s.prevDeltaY) < 0.01) {
-                c.nextPts[s.p].x -= static_cast<float>(deltaX * 0.5);
-                c.nextPts[s.p].y -= static_cast<float>(deltaY * 0.5);
-                s.nextX = c.nextPts[s.p].x - c.halfWinX;
-                s.nextY = c.nextPts[s.p].y - c.halfWinY;
-                finishLane(L);
-                continue;
-            }
-            s.prevDeltaX = deltaX;
-            s.prevDeltaY = deltaY;
-            // TERMINATION 3 -- the iteration cap.
-            if (s.it >= c.maxIterations) finishLane(L);
+            if (!converged && s.it < c.maxIterations) continue;
+            if (finest && c.status[s.p] != 0)
+                finishPoint(lv, c, s.p, s.region, s.state.prevX, s.state.prevY, levelWidth,
+                            levelHeight);
+            s.active = false;
         }
     }
 }

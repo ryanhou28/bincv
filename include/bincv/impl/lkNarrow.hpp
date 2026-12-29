@@ -56,13 +56,15 @@ inline long long toQ16(float v) {
 /// @brief Whether the `Float` or `Fixed` form's integers fit at an `N`-bit level with
 /// this window (`LKArithmetic`'s bound). **INTERNAL.** A window's sums are at most
 /// `M = w h (2^N - 1)^2` in magnitude, the right-hand side `|b| <= 2^15 M` in `Fixed`'s
-/// units of 2^-14, so its numerator `8 (a12 b2 - a22 b1)` is below `2^19 M^2`: 64 bits
-/// while `M < 2^22`. `Float` converts each sum through 32 bits: `M < 2^31`.
+/// units of 2^-14, so its numerator `8 (a12 b2 - a22 b1)` is at most `2^19 M^2`. The
+/// 256 leaves room for `roundDiv`'s half of `det` and for a fourth weight that rounding
+/// has made -1: `Fixed` fits 64 bits while `M < 2^22 - 256`. `Float` converts each sum
+/// through 32 bits: `M < 2^31`.
 inline bool narrowFormFits(LKArithmetic arith, size_t bits, int winW, int winH) {
     const unsigned long long g = (1ULL << bits) - 1;
     const unsigned long long m = static_cast<unsigned long long>(winW) *
                                  static_cast<unsigned long long>(winH) * g * g;
-    return m < (arith == LKArithmetic::Fixed ? (1ULL << 22) : (1ULL << 31));
+    return m < (arith == LKArithmetic::Fixed ? (1ULL << 22) - 256 : (1ULL << 31));
 }
 
 /// @brief The eigenvalue gate for the `Float` and `Fixed` forms. **INTERNAL.**
@@ -94,12 +96,11 @@ BINCV_FP_CONTRACT_OFF_BEGIN
 /// order -- spelled in `float` or in integers. `trackOnePoint` does what comes before
 /// (staging, the covariance, the gate) and after (the final pass) for every form.
 /// @param det The covariance's determinant, exact.
-/// `inRange` is cleared where loss rule 3 stopped the loop.
 template <LKArithmetic Arith, typename Sums>
 inline void trackIterationsNarrow(const GradientCovariance& a, long long det,
                                   const LKContext& c, size_t li, size_t p, bool finest,
                                   float prevX, float prevY, long long levelWidth,
-                                  long long levelHeight, Sums& sums, bool& inRange) {
+                                  long long levelHeight, Sums& sums) {
     static_assert(Arith != LKArithmetic::Double, "the Double form is trackOnePoint's own");
 
     if constexpr (Arith == LKArithmetic::Float) {
@@ -119,7 +120,6 @@ inline void trackIterationsNarrow(const GradientCovariance& a, long long det,
             if (originOutOfRange(floorToLL(nextX), floorToLL(nextY), c, levelWidth,
                                  levelHeight)) {
                 if (finest) c.status[p] = 0;
-                inRange = false;
                 break;
             }
             // Measured from `prevX`, as the Double form is (see there). Loss rules 1
@@ -187,7 +187,6 @@ inline void trackIterationsNarrow(const GradientCovariance& a, long long det,
             if (originOutOfRange(floorShift(baseX + dX, kQ), floorShift(baseY + dY, kQ), c,
                                  levelWidth, levelHeight)) {
                 if (finest) c.status[p] = 0;
-                inRange = false;
                 break;
             }
             const long long tapX = floorShift(dX, kQ);

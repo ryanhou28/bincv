@@ -46,6 +46,9 @@
 // levels, on-demand levels with and without the narrow forms, and no FPU (200 frames of
 // EuRoC V1_02, every point the same either way). The narrow forms share one out-of-line
 // copy (`LkWindowSums::getShared`) rather than taking two more.
+// The Double form's step (impl/lkPoint.hpp) is inlined by request too, down to the
+// conversions it makes: `trackOnePoint` and the AVX2 batch share it, and left to the
+// compiler it cost the scalar path up to 1.4% more instructions on the Cortex-M7.
 #if defined(__GNUC__) || defined(__clang__)
 #define BINCV_LK_ALWAYS_INLINE __attribute__((always_inline)) inline
 #else
