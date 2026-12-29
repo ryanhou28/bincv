@@ -633,8 +633,8 @@ image the switch was decided on, which is older than the table above's
 | `skipFullCells` off | 18,726,614 | 17,786,821 | 1.05× |
 
 Today's image still gains 1.10× to 1.12× from it with `skipFullCells` on, over four layouts
-and 60 frames. It costs 4,944 bytes of flash in the grid tracker's image (4,584 in the stored tracker's), measured by
-building without it, and 192 bytes of stack; `Corner.GroupSkipIsTheSweepThatReadsEveryPixel`
+and 60 frames. It costs 4,944 bytes of flash in the grid tracker's image (4,584 in the stored
+tracker's), measured by building without it, and 192 bytes of stack; `Corner.GroupSkipIsTheSweepThatReadsEveryPixel`
 holds it to the sweep that reads every pixel, over every form and three kinds of mask.
 
 ### What this does not claim
@@ -1808,8 +1808,8 @@ of the first sweep's.
 `none` `Double`
 ([log](../../docs/reports/logs/m7-track-ondemand-fpu-none-lkar0-resp0-cortex-m7.log)):
 in this section's sitting they read 14,832,047, 14,678,690 and 26,948,546 cycles, each within
-0.002% of the first sitting's v0 for the same image, and every point bit-identical to the host. Against section 10's figures
-for the same three images (14,832,712, 14,763,106 and 27,264,815), the `dp` default is
+0.002% of the first sitting's v0 for the same image, and every point bit-identical to the host.
+Against section 10's figures for the same three images (14,832,712, 14,763,106 and 27,264,815), the `dp` default is
 unchanged and the forms-in and `none` `Double` are 0.6% and 1.2% faster; this section's
 changes and section 8's, which came in with it, were not timed apart. The logs now hold a
 later re-take, on `b200207`: 15,023,750, 14,930,793 and 27,714,340, which is 1.3%, 1.7% and
