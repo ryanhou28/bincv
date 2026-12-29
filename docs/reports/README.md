@@ -25,14 +25,16 @@ sweep of separate process launches with the aggregate appended, and each recordi
 header, a content hash of every first-party file it measured — so the staleness gate can
 check it on any clone without the commit it also names ([logs/README.md](logs/README.md)).
 Logs listed in [logs/expected-stale.txt](logs/expected-stale.txt) were taken before a
-change to the code beneath them; that file records which files moved and why each figure
-still stands, and a figure is re-taken rather than argued when it does not.
+change to the code beneath them; that file records which files moved and what is known of the
+effect, and each report says which of its figures still stand.
 
 ## At a glance
 
 **One row per operation, and the two host machines are columns.** x86-64 and aarch64 are
 different measurements against different OpenCV builds on different hardware; they are never
-averaged, and neither stands in for the other. The assembled feature tracking pipeline
+averaged, and neither stands in for the other. On aarch64 the optical flow, BRIEF, matching,
+FAST and dense-disparity rows, and the assembled pipeline, were measured on earlier code and
+will not be re-taken. The assembled feature tracking pipeline
 is not in these tables — it is not an operation — and is
 [further down](#assembled-pipelines).
 

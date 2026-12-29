@@ -20,8 +20,9 @@
 // by default, the arm is switchable through RansacParams::refine, and this
 // benchmark times the default.
 //
-// AND THE HEADLINE RATIO IS NOT ABOUT THE RANSAC. Measured with the arms below, the
-// two search loops are within about 1.07x of each other at 1 000 correspondences.
+// AND THE HEADLINE RATIO IS NOT ABOUT THE RANSAC. Measured with the arms below, binCV's
+// search loop is the slower one: 23.25 us against 12.29 at 1 000 correspondences (one
+// launch, spreads of 47% and 26%, docs/reports/logs/ransac-x86_64.log).
 // Effectively the whole difference is the REFIT: OpenCV runs up to `refineIters`
 // Levenberg-Marquardt steps, and binCV solves the same least-squares problem in
 // closed form because an affine transform is linear in its six parameters. The

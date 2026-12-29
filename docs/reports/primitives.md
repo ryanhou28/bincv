@@ -286,9 +286,9 @@ The sweep behind each column, and the single launch each replaced:
 [morphology](logs/morphology-x86_64-launches.log), [single](logs/morphology-x86_64.log), [aarch64](logs/morphology-aarch64-launches.log), [single](logs/morphology-aarch64.log) ·
 [pyrDown](logs/pyrfilter-x86_64-launches.log), [single](logs/pyrfilter-x86_64.log), [aarch64](logs/pyrfilter-aarch64-launches.log), [single](logs/pyrfilter-aarch64.log)
 
-Logs marked stale in [expected-stale.txt](logs/expected-stale.txt) were taken before a
-bit-identical change to the code beneath them; the file records which files moved and why
-the figure stands.
+Every sweep here was taken before a bit-identical change to the code beneath it: its benchmark
+compiles to the same instructions today, so the figures stand.
+[expected-stale.txt](logs/expected-stale.txt) records which files moved.
 
 ## Changes to published figures
 

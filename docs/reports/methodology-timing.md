@@ -248,6 +248,5 @@ in both sweeps, and not one had a single minority round in either; the Lucas–K
 among them had no round cross in 315 paired rounds across 21 processes. That is the
 distinction to make when quoting a direction row.
 
-Logs marked stale in [expected-stale.txt](logs/expected-stale.txt) were taken before a
-bit-identical change to the code beneath them; the file records which files moved and why
-the figure stands.
+Many of the sweeps quoted here were taken on code that has changed since. Each report's list of
+logs says which figures still stand.

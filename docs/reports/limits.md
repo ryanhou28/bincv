@@ -7,7 +7,8 @@ not "how fast can it be" but "when does the idea stop working", and it has four 
 Every table reads the same way: **both sides' measured times in the unit the column names,
 with the ratio beside them.** A row where binCV's number is the larger one — and the ratio
 under 1.00× — is a row binCV lost, which is most of this page. **x86-64 and aarch64 are
-separate columns** and are never averaged.
+separate columns** and are never averaged. On aarch64 the FAST and Lucas–Kanade rows were
+measured on earlier code and will not be re-taken.
 
 **Every x86-64 figure here is the median of thirty pinned launches**, with the bootstrap 95%
 interval those thirty put around each ratio; aarch64 is the median of ten, with the same
@@ -240,19 +241,27 @@ read back with `scripts/aggregate_launches.py`.
 
 ## Logs
 
-The sweep behind each column, and the single launch each replaced (thirty launches on
+The sweep behind each column, and the single launches kept from before it (thirty launches on
 x86-64, ten on the device):
 [pyrDown](logs/pyrfilter-x86_64-launches.log), [single](logs/pyrfilter-x86_64.log), [aarch64](logs/pyrfilter-aarch64-launches.log), [single](logs/pyrfilter-aarch64.log) ·
 [crossover](logs/bitwidth_crossover-x86_64-launches.log), [single](logs/bitwidth_crossover-x86_64.log), [aarch64](logs/bitwidth_crossover-aarch64-launches.log), [single](logs/bitwidth_crossover-aarch64.log) ·
 [morphology](logs/morphology-x86_64-launches.log), [single](logs/morphology-x86_64.log), [aarch64](logs/morphology-aarch64-launches.log), [single](logs/morphology-aarch64.log) ·
 [goodFeaturesToTrack](logs/goodfeatures-x86_64-launches.log), [first thirty](logs/goodfeatures-x86_64.log), [aarch64](logs/goodfeatures-aarch64-launches.log), [single](logs/goodfeatures-aarch64.log) ·
-[features](logs/features-x86_64-launches.log), [single](logs/features-x86_64.log), [aarch64](logs/feature-aarch64-launches.log), [single](logs/features-aarch64.log) ·
+[features](logs/features-x86_64-launches.log), [single](logs/features-x86_64.log), [aarch64](logs/feature-aarch64-launches.log) ·
 [LK memory bound](logs/lk_memorybound-x86_64-launches.log), [single](logs/lk_memorybound-x86_64.log), [aarch64](logs/lk_memorybound-aarch64-launches.log), [single](logs/lk_memorybound-aarch64.log) ·
 LK batch arm [off](logs/lk_batch_off-x86_64-launches.log), [on](logs/lk_batch_on-x86_64-launches.log), [the two-run reading](logs/lk_batch_arm-x86_64.log)
 
-Logs marked stale in [expected-stale.txt](logs/expected-stale.txt) were taken before a
-bit-identical change to the code beneath them; the file records which files moved and why
-the figure stands.
+The `pyrDown` and morphology sweeps, and the crossover and `goodFeaturesToTrack` ones on
+aarch64, were taken before a bit-identical change to the code beneath them: each benchmark
+compiles to the same instructions today, so those figures stand. The code under the others has
+changed since:
+
+- FAST, x86-64: 2.1% slower in three launches after the last change to it.
+- Lucas–Kanade, x86-64: the last two changes each moved its instruction count by at most 0.5%;
+  the ones before them were not measured there.
+- The crossover and `goodFeaturesToTrack`, x86-64: not measured since.
+
+[expected-stale.txt](logs/expected-stale.txt) has the detail.
 
 ## Changes to published figures
 

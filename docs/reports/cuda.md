@@ -338,9 +338,12 @@ at `7c8055f`), `cuda_role_lk-x86_64-cuda-launches.log` (`06246c2`) and
 `scripts/run_cuda_launches.sh` and read by `scripts/check_figure_staleness.py`. Every speed and
 memory table above is read from them. The assembled-pipeline, `cornerSubPixAsync`,
 `keypointsFromCorners` and RANSAC figures have no committed log and are not gated; each names
-its binary. Logs marked stale in [expected-stale.txt](logs/expected-stale.txt) were taken before
-a bit-identical change to the code beneath them; the file records which files moved and why the
-figure stands.
+its binary.
+
+Two kernels under these sweeps have changed since, and neither has been timed again: the binary
+dense entry's, where the first disparity now claims every pixel (the 11.2× row), and the
+Lucas–Kanade tracker's, by a few instructions. Every other kernel they time compiles to the
+same PTX, so those figures stand. [expected-stale.txt](logs/expected-stale.txt) has the detail.
 
 ## Changes to published figures
 

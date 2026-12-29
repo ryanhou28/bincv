@@ -160,6 +160,9 @@ the baseline, with 0 of 307,200 pixels differing:
 | `uint64_t` buffer, narrowed view | 18,380 | 0.961× [0.960, 0.961] | 257,489 | 1.00× [0.999, 1.00] |
 | `uint64_t` buffer, scalar fallback | 678,902 | 0.0260× [0.0260, 0.0260] | 2,163,581 | 0.119× [0.119, 0.119] |
 
+The aarch64 times in this table, and the word-width sweep's 1.91× above, were measured on
+earlier code and will not be re-taken.
+
 The narrowed view runs at 0.961× of the native buffer on x86-64 — a real cost rather than a
 measurement artefact, and the tightest interval in these reports: thirty launches of the row
 scatter 1.2% and resolve a difference of 1.001× — and at 1.00× on the device. The same
@@ -226,13 +229,18 @@ x86-64, ten on the device:
 [word width](logs/wordwidth-x86_64.log), [aarch64](logs/wordwidth-aarch64-launches.log), [single](logs/wordwidth-aarch64.log) ·
 [peak RSS against threads](logs/feature-tracking-rss-x86_64.log) ·
 [spacing](logs/spacing-x86_64-launches.log), [single](logs/spacing-x86_64.log) ·
-[64-bit narrowing](logs/wordtype_narrow-x86_64-launches.log), [single](logs/wordtype_narrow-x86_64.log), [aarch64](logs/wordtype_narrow-aarch64-launches.log), [single](logs/wordtype_narrow-aarch64.log)
+[64-bit narrowing](logs/wordtype_narrow-x86_64-launches.log), [single](logs/wordtype_narrow-x86_64.log), [aarch64](logs/wordtype_narrow-aarch64-launches.log)
 
 [pyramid](logs/pyramid-x86_64.log) and [word width](logs/wordwidth-x86_64.log) are single
 launches on x86-64; both publish computed byte counts, exact and identical on both
-architectures, and nothing on this page reads an x86-64 time out of either. Logs marked stale
-in [expected-stale.txt](logs/expected-stale.txt) were taken before a bit-identical change to
-the code beneath them; the file records which files moved and why the figure stands.
+architectures, and nothing on this page reads an x86-64 time out of either.
+
+The morphology, derivative, denoise, reduce and pyramid sweeps, and `goodFeaturesToTrack` on
+aarch64, were taken before a bit-identical change to the code beneath them: each benchmark
+compiles to the same instructions today, so those figures stand. The code under the others has
+changed since — feature tracking, `goodFeaturesToTrack` on x86-64, spacing, 64-bit narrowing,
+and word width on aarch64 — and their times have not been measured again.
+[expected-stale.txt](logs/expected-stale.txt) has the detail.
 
 ## Changes to published figures
 
