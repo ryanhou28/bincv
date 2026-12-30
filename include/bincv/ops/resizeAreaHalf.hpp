@@ -53,7 +53,7 @@
 ///   thread. SWAR is off: it timed level with the scalar body, which the compiler
 ///   vectorizes. 32-bit x86 takes the same defaults, unmeasured. MSVC states no byte
 ///   order and compiles no AVX2 arm here, so it runs the scalar body.
-/// - Cortex-M7: the DSP arm, 1.14x SWAR. SWAR is 1.47x the scalar body there, so it is
+/// - Cortex-M7: the DSP arm, 1.14x SWAR. SWAR is 1.52x the scalar body there, so it is
 ///   the default on a core with neither a vector unit nor the DSP extension.
 /// - **aarch64: unmeasured.** The NEON arm is on by default, and SWAR behind it, by the
 ///   same reasoning as the measured targets; nothing has timed either there.
@@ -70,6 +70,7 @@
 #include "../core/error.hpp"
 #include "../core/simd.hpp"
 #include "../impl/dsp.hpp"
+#include "../impl/lkConfig.hpp"  // BINCV_LK_OUT_OF_LINE
 
 // The SWAR arm assumes a little-endian word; see the file note.
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -156,13 +157,16 @@ inline uint32_t areaHalfLanesDsp(uint32_t a, uint32_t b) {
 /// (537,692 against 517,073 cycles a 752x480 frame): the loop then runs out of
 /// registers.
 inline void areaHalfRowDsp(const uint8_t* r0, const uint8_t* r1, size_t outW, uint8_t* out) {
-    size_t x = 0;
-    for (; x + 4 <= outW; x += 4) {
-        const uint32_t a0 = dsp::loadWord(r0 + 2 * x), a1 = dsp::loadWord(r0 + 2 * x + 4);
-        const uint32_t b0 = dsp::loadWord(r1 + 2 * x), b1 = dsp::loadWord(r1 + 2 * x + 4);
+    // Counted in steps: counted in outputs, GCC 14 rebuilds the zero and rounding words in
+    // the loop, 12% on a Cortex-M7.
+    const size_t steps = outW / 4;
+    for (size_t i = 0; i < steps; ++i) {
+        const uint32_t a0 = dsp::loadWord(r0 + 8 * i), a1 = dsp::loadWord(r0 + 8 * i + 4);
+        const uint32_t b0 = dsp::loadWord(r1 + 8 * i), b1 = dsp::loadWord(r1 + 8 * i + 4);
         const uint32_t o = areaHalfPack(areaHalfLanesDsp(a0, b0), areaHalfLanesDsp(a1, b1));
-        std::memcpy(out + x, &o, 4);
+        std::memcpy(out + 4 * i, &o, 4);
     }
+    const size_t x = 4 * steps;
     areaHalfRowScalar(r0 + 2 * x, r1 + 2 * x, outW - x, out + x);
 }
 #elif defined(BINCV_HAVE_AVX2)
@@ -247,6 +251,13 @@ inline void areaHalfRow(const SrcT* r0, const SrcT* r1, size_t outW, SrcT* out) 
 }
 
 }  // namespace impl
+
+#if defined(BINCV_ARM_M_OR_R_PROFILE)
+// Kept a call: inlined into a large caller, its row loop spills a pointer, 4% on a Cortex-M7.
+template <typename SrcT>
+BINCV_LK_OUT_OF_LINE void resizeAreaHalf(const SrcT* src, size_t width, size_t height,
+                                         size_t srcStride, SrcT* dst, size_t dstStride);
+#endif
 
 /// @brief Half size in each axis by the rounded mean of each 2x2 block.
 /// **API TIER 1** -- equal to `cv::resize(src, dst, Size(width / 2, height / 2), 0, 0,

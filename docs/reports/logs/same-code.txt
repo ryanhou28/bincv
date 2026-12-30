@@ -73,6 +73,20 @@ compiler: g++-11 (Ubuntu 11.5.0-1ubuntu1~24.04.3) 11.5.0
 flags:    -DBINCV_WITH_OPENCV -O3 -DNDEBUG -std=gnu++17 -mpopcnt; only then: -DBINCV_HAVE_AVX512
 files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39
 
+log:      m7-areahalf-merged-cortex-m7-launches.log
+measured: 442d6f48354d, sources e305a9f78814
+compared: 2026-12-29, 59 functions, 10737 instructions; link layout not checked
+compiler: arm-none-eabi-gcc (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
+flags:    -DBINCV_M7_BAUD=4000000u -DBINCV_STAGING_BUDGET_BYTES=16384 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -O3 -DNDEBUG
+files:    include/bincv/ops/resizeAreaHalf.hpp=acab83f7430e
+
+log:      m7-bin3-merged-cortex-m7-launches.log
+measured: 442d6f48354d, sources 021fad5a2684
+compared: 2026-12-29, 93 functions, 22117 instructions; link layout not checked
+compiler: arm-none-eabi-gcc (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
+flags:    -DBINCV_M7_BAUD=4000000u -DBINCV_M7_BIN3=1 -DBINCV_SENSOR_ASM=1 -DBINCV_STAGING_BUDGET_BYTES=16384 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -O3 -DNDEBUG
+files:    include/bincv/ops/resizeAreaHalf.hpp=acab83f7430e
+
 log:      m7-cycles-cortex-m7-launches.log
 measured: 19c48033cdb8, sources 03e3d188d624
 compared: 2026-12-29, 66 functions, 2540 instructions; link layout not checked
@@ -111,7 +125,7 @@ compared: 2026-12-29, 89 functions, 10206 instructions; link layout not checked
 compiler: arm-none-eabi-gcc (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
 flags:    -DBINCV_M7_BAUD=4000000u -DBINCV_SENSOR_ASM=1 -DBINCV_STAGING_BUDGET_BYTES=16384 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -ffunction-sections -fdata-sections -O3 -DNDEBUG
 except:   m7::serve: the command loop, which waits for a command and prints the status line; no figure times it
-files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/impl/dsp.hpp=661304746ca3 include/bincv/ops/edge.hpp=3000f665b2d3 include/bincv/ops/medianWide.hpp=1b3cba3dc396 include/bincv/ops/resizeAreaHalf.hpp=14ffa404ee89 include/bincv/ops/sensorBinHalf.hpp=dd79a4c119e3 targets/stm32h753/bincv_m7_sensorband.cpp=e94c5d4af133
+files:    include/bincv/core/simd.hpp=f9210630d7fa include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/impl/dsp.hpp=661304746ca3 include/bincv/impl/lkConfig.hpp=55dca634ef2a include/bincv/impl/lkForms.hpp=512dc71a0482 include/bincv/ops/edge.hpp=3000f665b2d3 include/bincv/ops/medianWide.hpp=1b3cba3dc396 include/bincv/ops/resizeAreaHalf.hpp=acab83f7430e include/bincv/ops/sensorBinHalf.hpp=dd79a4c119e3 targets/stm32h753/bincv_m7_sensorband.cpp=e94c5d4af133
 
 log:      morphology-aarch64-launches.log
 measured: 80ff0a895f82, sources 1da07200956a

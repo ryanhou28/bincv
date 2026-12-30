@@ -397,11 +397,11 @@ Buffer geometry, so exact; the stack is measured by painting.
 | corner pool (8,192) and the kept corners (200) | 67,936 | D2 SRAM |
 | tracks | 4,200 | D2 SRAM |
 | **everything the pipeline holds** | **511,848** | |
-| stack, measured | 7,300 | DTCM |
-| flash, the whole image | 142,008 | |
+| stack, measured | 7,316 | DTCM |
+| flash, the whole image | 142,088 | |
 
 The image compiles Lucas–Kanade's narrow forms in, so that one image can time all three
-(section 9); without them its text is 115,456 bytes against 141,900.
+(section 9); without them its text is 115,216 bytes against 141,980.
 
 The first three rows are the 436,704 bytes the published footprint counts. The pool's
 size is a cost in sweeps, never in the answer: 34 of the 82 detections outran it and
@@ -414,21 +414,24 @@ frames):
 
 | stage | cycles per frame | ms at 480 MHz | share |
 |---|---|---|---|
-| sensor stage | 2,540,735 | 5.29 | 16.3% |
-| pyramid | 481,995 | 1.00 | 3.1% |
-| derivatives | 448,657 | 0.93 | 2.9% |
-| detect | 1,032,665 | 2.15 | 6.6% |
-| track | 11,127,874 | 23.18 | 71.2% |
-| **the frame** | **15,631,927** | **32.57** | |
+| sensor stage | 2,544,121 | 5.30 | 16.3% |
+| pyramid | 482,025 | 1.00 | 3.1% |
+| derivatives | 448,624 | 0.93 | 2.9% |
+| detect | 1,032,816 | 2.15 | 6.6% |
+| track | 11,128,695 | 23.18 | 71.2% |
+| **the frame** | **15,636,282** | **32.58** | |
 
 For scale only — there is nothing on this part to compare it with yet: a full-resolution
 frame through the whole tracker in 33 ms.
 
 The sensor stage was 2,879,702 cycles (6.00 ms) before the median's aligned arm (section 4).
-Against this image's previous log `detect` is 4.9% lower and `track` 0.4% higher. Over six
-layouts of each image, on the sequence's first 60 frames, `detect` is 8.9% lower (95% interval
-8.1 to 9.8), which is the response table (section 9); `track` is 2.6% higher (1.4 to 3.8) and
-the whole frame 1.5% (0.5 to 2.4), and which change costs that was not isolated.
+Over six layouts on the sequence's first 60 frames, `detect` is 8.9% faster than before the
+response table (section 9; 95% interval 8.1 to 9.8) and `track` 2.6% slower (1.4 to 3.8).
+Most of `track`'s cost came with [#138](https://github.com/ryanhou28/bincv/pull/138), which
+added the table and the narrow Lucas–Kanade forms: timed step by step over the same layouts,
+it accounts for 2.0% (0.9 to 3.1), and which of its changes costs that was not isolated. From
+[#144](https://github.com/ryanhou28/bincv/pull/144) on, `track` has moved by −0.5% (−2.3 to
++1.3).
 
 ### What moved it
 
@@ -529,7 +532,7 @@ which a Cortex-M branches on without moving flags out of the FPU. And the pool o
 candidates by one 64-bit compare. Over the sequence those took `detect` from 1,410,239
 cycles a frame to 1,195,793, while its pool shrank from 240 KB to 64 KB and 34 of the 82
 detections sweep more than once; the sweep's skip of empty groups (below, under the grid's
-top-up) then took it to 1,083,175, and the response table (section 9) to the 1,032,665 above.
+top-up) then took it to 1,083,175, and the response table (section 9) to the 1,032,816 above.
 
 ### Derivatives where they are read
 
@@ -545,19 +548,19 @@ sweep reaches them. The stored form stays the default; a caller picks by what it
 | | stored derivatives | made where read | |
 |---|---|---|---|
 | everything the pipeline holds, bytes | 511,848 | 237,960 | −54% |
-| derivatives, cycles per frame | 448,657 | 0 | |
-| detect | 1,032,665 | 1,059,037 | |
-| track | 11,127,874 | 11,105,766 | |
-| **the frame** | **15,631,927** | **15,204,417** | |
+| derivatives, cycles per frame | 448,624 | 0 | |
+| detect | 1,032,816 | 1,062,134 | |
+| track | 11,128,695 | 11,242,377 | |
+| **the frame** | **15,636,282** | **15,326,495** | |
 | integer digests, points | equal, bit-identical | equal, bit-identical | |
 
-Making the derivatives where they are read costs detection 2.6%, 26,000 cycles a frame, and
-tracking nothing this pair of images can show, against the 448,657 the derivative stage no
-longer takes, so the frame is 2.7% faster in this pair for holding less than half: 1,152 bytes of
-gradient rows replace 275,040 of ladders, and the measured stack is smaller too, 7,052 bytes
-against 7,300. Over six layouts of each tracker, on the first 60 frames, on-demand tracking costs
-1.6% more (95% interval −0.3 to +3.6) and the frame is 0.6% faster, so what these images
-establish is the memory at no cost in time, rather than a speed-up. How
+In this pair of images, making the derivatives where they are read takes detection 2.8% more
+cycles and tracking 1.0% more, against the 448,624 the derivative stage no longer takes, and
+the frame 2.0% fewer. It holds less than half: 1,152 bytes of gradient rows replace 275,040 of
+ladders, and the measured stack is 7,084 bytes against 7,316. Over six layouts of each
+tracker, on the first 60 frames, on-demand tracking costs 2.0% more (95% interval 0.7 to 3.3)
+and the frame moves −0.3% (−1.3 to +0.7), so what these images establish is the memory at no
+cost in frame time, rather than a speed-up. How
 much the tracking pays moves with where each build puts its code: one arm, the narrowed
 conversions, measures 1.069× in the stored image and 1.055× on demand
 ([off](../../docs/reports/logs/m7-track-ondemand-nc0-cortex-m7.log),
@@ -579,17 +582,17 @@ it is a different tracker; the table is what a caller choosing between them weig
 | everything the pipeline holds, bytes | 237,960 | **175,184** |
 | detections | 82 | 51 |
 | cycles a detection | 22.1 M, 1 to 3 sweeps | **12.6 M, one sweep** |
-| detect, cycles per frame | 1,059,037 | 376,171 |
+| detect, cycles per frame | 1,062,134 | 376,180 |
 | points tracked over the sequence | 159,510 | 199,970 |
-| track, cycles per frame | 11,105,766 | 13,945,290 |
-| **the frame** | **15,204,417** (31.7 ms) | **17,337,589** (36.1 ms) |
+| track, cycles per frame | 11,242,377 | 14,011,640 |
+| **the frame** | **15,326,495** (31.9 ms) | **17,420,389** (36.3 ms) |
 | tracks observed, median lifetime, survival | 10,286, 11 frames, 96.5% | 9,716, 14 frames, 96.6% |
 | integer digests, points | equal, bit-identical | equal, bit-identical |
 
 The grid drops the 64 KB pool for 2,760 bytes of slots, never sweeps twice, and its tracks
 live longer, so it detects less often. Its frame costs more because each detection fills the
 cap — 200 corners where the spacing walk often finds fewer — so a quarter more points are
-tracked; per point tracked the cost is the same, 119 thousand cycles in both.
+tracked; per point tracked the cost is the same, 120 thousand cycles in both.
 
 **A top-up skips the cells it has.** This tracker re-detects from nothing when too few tracks
 survive; a frontend that keeps its tracks instead detects in the cells they leave empty,
@@ -603,7 +606,7 @@ frames):
 
 | | `skipFullCells` off | on | |
 |---|---|---|---|
-| a top-up detection, cycles | 16,289,506 | 12,170,912 | 1.34× |
+| a top-up detection, cycles | 16,285,209 | 12,172,662 | 1.34× |
 | corners over the 299 frames | 41,631 | 41,631 | |
 | frames whose corners differ | | 0 | |
 
@@ -732,7 +735,7 @@ land: each block of the frame is read once before it is pushed. The image before
 aligned arm timed the median at 1,179,948 and the sixteen-row stream at 2,694,698; the same
 code times 1,255,591 and 2,911,195 here, so arms are compared inside one image. In the tracker
 the stage went from 4,246,284 to 2,879,702 cycles a frame with the edge arm and the in-place
-stream, and to 2,523,370 with the aligned median; the tracker of section 3 now reads 2,540,735.
+stream, and to 2,523,370 with the aligned median; the tracker of section 3 now reads 2,544,121.
 
 ### Toward two milliseconds a frame: the rule, written before measuring
 
@@ -768,11 +771,11 @@ The rule:
 
 ### Toward two milliseconds a frame: the result
 
-**Partial: 2,879,702 to 2,540,735 cycles a frame in the tracker, 1.13×, 5.29 ms** (2,523,370
+**Partial: 2,879,702 to 2,544,121 cycles a frame in the tracker, 1.13×, 5.30 ms** (2,523,370
 in the image it was decided on). Exact on
 every check: the comparisons above at 0 differences, the tracker bit-identical to the host
 on all 1,709 frames ([log](../../docs/reports/logs/m7-track-cortex-m7.log)), the host suites
-green. The stream's scratch stays 3,008 bytes; the tracker's measured stack is 7,300.
+green. The stream's scratch stays 3,008 bytes; the tracker's measured stack is 7,316.
 
 - **The median on aligned rows ships:** 1.43× on its part, 1.21× on the stream.
 - **The saturating edge test is dropped:** 0.92× against the GE-flag arm on the same rows,
@@ -812,19 +815,21 @@ Cycles, median of 5:
 
 | | published | with the M-profile arms | |
 |---|---|---|---|
-| BRIEF, one frame | 1,710,785 | | |
-| descriptor stage | 4,745,991 | 1,648,700 | 2.88× |
-| refinement stage | 9,218,361 | 1,448,167 | 6.37× |
+| BRIEF, one frame | 1,711,570 | | |
+| descriptor stage | 4,710,989 | 1,647,599 | 2.86× |
+| refinement stage | 8,793,503 | 1,328,164 | 6.62× |
 
-Matching a frame pair — both stages, one call — takes 3,100,500 cycles, 6.5 ms, where the
-published stages take 14.0 million between them.
+Matching a frame pair — both stages, one call — takes 2,980,394 cycles, 6.2 ms, where the
+published stages take 13.5 million between them.
 
-**The refinement is slower than it was.** Its staged arm took 1,345,231 cycles, and both
-stages 2,989,748, before [#145](https://github.com/ryanhou28/bincv/pull/145) gave the two
-arms one shared scan and parabola. Over six layouts of each image the staged arm is 9.5%
-slower (95% interval 8.8 to 10.1), the per-row one 3.7% (1.7 to 5.8) and both stages together
-4.2% (3.9 to 4.5), so the cost is the code's; the descriptor stage and BRIEF did not move.
-The staged arm's lead over the per-row one is 6.2× over those layouts, where it was 6.5×.
+**A keypoint's usability is decided before the refinement starts**, in a loop of its own that
+flags every pair holding a NaN, an infinity or a coordinate past 2^24. Inside the refinement
+loop the test makes GCC 14 stop inlining the window score into the scan, up to 1.1× the cycles.
+The two arms share one scan and one parabola
+([#145](https://github.com/ryanhou28/bincv/pull/145)), and over six layouts that costs neither:
+against the code with a copy in each arm, the staged arm moves +0.20% (95% interval −0.19 to
++0.59), the per-row one −0.25% (−0.47 to −0.03) and both stages together +0.16% (−0.02 to
++0.34).
 
 **Refinement reads its windows once** (`BINCV_STEREO_WINDOW_COUNT`, where a population count
 is software; `impl::stereoWindowCountEnabled`). The published stage scores eleven
@@ -834,7 +839,7 @@ right strip holding the window at every disparity it can score, one word a row e
 is then a shift, an XOR and a count whose byte lanes are added down the window and collapsed
 once. The window and the strip must lie inside their frames and the strip fit 32 bits —
 `winW + 2 × refineRadius + 2` — and a keypoint that does not takes the published path. At
-radius 12 no strip fits, and the two time the same, 21,884,279 cycles against 21,888,122:
+radius 12 no strip fits, and the two time the same, 20,717,029 cycles against 20,720,923:
 the check that the arm runs where it is said to. 1,137 bytes of flash.
 
 **The descriptor stage tests rows on bit patterns** (`BINCV_STEREO_INTEGER_ROW_GATE`,
@@ -896,14 +901,14 @@ Cycles for the whole estimation, median of 3:
 
 | | 200 at 30% | 500 at 30% | 1,000 at 50% |
 |---|---|---|---|
-| published, scoring by the residual | 78,474,914 | 139,762,958 | 374,378,082 |
-| published, the squared test | 78,141,416 | 138,910,638 | 366,614,230 |
-| published, the float scorer — this core's default | 76,963,028 | 135,935,846 | 336,578,265 |
-| **real-root solver**, the float scorer | **14,436,641** | **19,688,461** | **147,587,851** |
-| ms at 480 MHz, the defaults: published → real-root | 160.3 → **30.1** | 283.2 → **41.0** | 701.2 → **307.5** |
+| published, scoring by the residual | 78,473,605 | 139,760,093 | 374,373,743 |
+| published, the squared test | 78,136,526 | 138,904,382 | 366,564,431 |
+| published, the float scorer — this core's default | 76,940,764 | 135,880,622 | 336,021,006 |
+| **real-root solver**, the float scorer | **14,416,699** | **19,638,561** | **147,052,022** |
+| ms at 480 MHz, the defaults: published → real-root | 160.3 → **30.0** | 283.1 → **40.9** | 700.0 → **306.4** |
 
 And their parts, from the same log: a five-point solve, over 200 samples of the last scene
-drawn five at a time, costs 3,385,202 cycles published and **419,604** real-root — **8.07×**;
+drawn five at a time, costs 3,385,124 cycles published and **419,743** real-root — **8.06×**;
 scoring costs 238 cycles a correspondence by the residual, 191 by the squared test and 143 by
 the float scorer.
 
@@ -951,7 +956,7 @@ construction the two share — and its code 20,896 bytes against 21,316, with no
 instructions as before on x86-64 and aarch64.
 
 **With the solve cheap, scoring is what is left** at large point counts: at 1,000
-correspondences about 81 of the real-root estimation's 148 million cycles are scoring — 134
+correspondences about 81 of the real-root estimation's 147 million cycles are scoring — 134
 iterations, about 4.2 hypotheses each (848 solutions in the 200 samples above), 1,000
 correspondences, 143 cycles a test — and 56 million the solves. At 200 the solves are three
 quarters of it.
@@ -998,11 +1003,11 @@ their planted rotation exactly, at the same threshold and cap:
 | iterations, inliers | 7, 140 | 7, 352 | 16, 508 |
 | inlier mask | the five-point's, and the host's | the same | the same |
 | the model, largest difference from the host's | 1.7e-16 | 1.1e-16 | 2.2e-16 |
-| cycles, refitting the translation over the consensus set (the default) | **247,098** | **592,767** | **2,629,170** |
-| cycles, without the refit | 217,599 | 531,221 | 2,540,688 |
-| ms at 480 MHz, real-root five-point → known rotation | 30.1 → **0.51** | 41.0 → **1.23** | 307.5 → **5.48** |
+| cycles, refitting the translation over the consensus set (the default) | **238,115** | **571,138** | **2,532,432** |
+| cycles, without the refit | 209,488 | 511,843 | 2,457,575 |
+| ms at 480 MHz, real-root five-point → known rotation | 30.0 → **0.50** | 40.9 → **1.19** | 306.4 → **5.28** |
 
-A two-point solve is 332 cycles, against the real-root five-point's 419,604, and the stopping
+A two-point solve is 331 cycles, against the real-root five-point's 419,743, and the stopping
 rule asks for a quarter to an eighth of the hypotheses, so what is left is scoring — the same
 float scorer, inherited. The models differ from the host's in their last bits for the
 reason the five-point's do, and built with `-ffp-contract=off` they are the host's to the
@@ -1031,7 +1036,7 @@ All 200 refined points are the host's to the bit
 
 ### Speed
 
-Cycles for the 200 corners, median of 5: **94,239,952**, 471,200 a corner (196 ms at 480 MHz).
+Cycles for the 200 corners, median of 5: **94,240,086**, 471,200 a corner (196 ms at 480 MHz).
 
 **This is `cv::cornerSubPix`'s walk, and the walk is the cost.** The window is sampled at the
 sub-pixel position, as OpenCV samples it, and on this scene the walk runs 30.8 window sums a
@@ -1382,23 +1387,41 @@ each scene's whole RANSAC ([dp](../../docs/reports/logs/m7-essential-dp-fpu-cort
 
 | scene | five-point, real-root, `dp` | `sp` | known rotation, `dp` | `sp` |
 |---|---|---|---|---|
-| 200 points, 30% outliers | 14,436,869 (30.1 ms) | 89,049,191 (185.5 ms) | 247,099 (0.51 ms) | 679,123 (1.41 ms) |
-| 500 points, 30% outliers | 19,687,969 (41.0 ms) | 94,894,574 (197.7 ms) | 592,767 (1.23 ms) | 1,429,258 (2.98 ms) |
-| 1,000 points, 50% outliers | 147,589,837 (307.5 ms) | 530,842,034 (1,105.9 ms) | 2,629,133 (5.48 ms) | 3,785,167 (7.89 ms) |
+| 200 points, 30% outliers | 14,417,441 (30.0 ms) | 88,396,820 (184.2 ms) | 238,106 (0.50 ms) | 647,356 (1.35 ms) |
+| 500 points, 30% outliers | 19,639,699 (40.9 ms) | 94,501,560 (196.9 ms) | 571,178 (1.19 ms) | 1,360,005 (2.83 ms) |
+| 1,000 points, 50% outliers | 147,048,238 (306.4 ms) | 531,003,470 (1,106.3 ms) | 2,532,097 (5.28 ms) | 3,550,748 (7.40 ms) |
 
-One solve: five-point real-root 419,628 cycles in `dp`, 3,298,754 in `sp` (7.9x); the
-two-point known-rotation solve 332 and 4,545. Without a double FPU the five-point RANSAC
-costs 3.6 to 6.2 times more and the known-rotation one 1.4 to 2.7 times more, so the gap
-between them widens from 33–58x to 66–140x. The `sp` image's models, masks and iteration
+One solve: five-point real-root 419,744 cycles in `dp`, 3,267,272 in `sp` (7.8x); the
+published five-point 3,385,115 and 46,138,063 (13.6x); the two-point known-rotation
+solve 332 and 4,517. Without a double FPU the five-point RANSAC
+costs 3.6 to 6.1 times more and the known-rotation one 1.4 to 2.7 times more, so the gap
+between them widens from 34–61x to 69–150x. The `sp` image's models, masks and iteration
 counts are the host's to the bit in every scene (software `double` contracts nothing). The
 `dp` image's masks and iteration counts are the host's and its models are the ones section 6
 publishes, which differ from the host's by the multiply-adds GCC fuses (section 6).
 
-Two readings to leave alone: the published five-point solver's whole-scene figures at 1,000
-points in `sp` passed 2^32 cycles and wrapped the 32-bit cycle counter, so they are not
-given; and so did its single solve, which the log puts at 2,782,883 cycles against 3,385,208 in
-`dp`. The 200 solves are timed as one count, which wraps past 21.5 million cycles a solve, and
-the 200-point scene's 26 iterations put a solve near 46 million.
+Two counts in the `sp` log to leave alone: the published solver at 1,000 points, scoring by the
+residual and by the squared test, passes 2^32 cycles in one call and wraps the 32-bit cycle
+counter.
+
+**`sp` moves with code layout more than `dp` does.** The RANSAC loop these images share was
+changed in [#157](https://github.com/ryanhou28/bincv/pull/157), whose rule allowed any other row
+1% over main as a mean over six layouts. The `sp` five-point rows missed it:
+
+| `sp` row | six layouts, against main | unchanged functions at one address |
+|---|---|---|
+| real-root solver, 200 points | +1.15% [−1.19, +3.48] | +0.20% [+0.18, +0.21] |
+| 500 points | +1.34% [−0.83, +3.52] | +0.47% [+0.46, +0.48] |
+| 1,000 points | +1.68% [−0.37, +3.73] | +0.87% [+0.84, +0.89] |
+| published solver, float scorer, 200 / 500 / 1,000 points | +1.70 / +1.66 / +1.67% (about ±4.9) | 0.00 / 0.00 / −0.01% |
+| one two-point solve | +4.61% [−1.70, +10.92] | −1.20% [−5.25, +2.85] |
+
+Means and 95% intervals. The right column links the same six orders again with every function
+the two images share at the same address in both. Both five-point solvers and libgcc's double
+routines are byte for byte the same in the two images, so the published solver's excess is where
+they landed. The real-root rows do cost 0.2% to 0.9% more: they call `ransac<EssentialModel>`,
+which changed. A given build can still land on a slower layout by several percent, and neither
+column settles the two-point solve.
 
 **6. The edge's partial last chunk: a cut-off at 98** (section 10 moved it to 124; section
 11, sweeping the code as it stands, puts it at 98). `TAILSWEEP`, 3 launches, every width's
@@ -1812,8 +1835,8 @@ in this section's sitting they read 14,832,047, 14,678,690 and 26,948,546 cycles
 Against section 10's figures for the same three images (14,832,712, 14,763,106 and 27,264,815), the `dp` default is
 unchanged and the forms-in and `none` `Double` are 0.6% and 1.2% faster; this section's
 changes and section 8's, which came in with it, were not timed apart. The logs now hold a
-later re-take, on `b200207`: 15,023,750, 14,930,793 and 27,714,340, which is 1.3%, 1.7% and
-2.8% more, points still bit-identical. One image each does not resolve moves that small
+later re-take, on `442d6f4`: 15,039,259, 15,152,408 and 27,550,368, which is 1.4%, 3.2% and
+2.2% more, points still bit-identical. One image each does not settle moves of that size
 (layout alone moves the on-demand tracker's `track` by 1.8%, standard deviation).
 
 **Also changed, measured by the suites rather than the board.** `LKArithmetic`'s
@@ -1877,36 +1900,34 @@ sitting failed rule 3, to find out why.
 
 | arm | radius | window | exact | cycles a point | µs a point at 480 MHz |
 |---|---|---|---|---|---|
-| seeded | 2 | 15 | 170 | 69,771 | 145.4 |
-| seeded | 4 | 15 | 170 | 197,869 | 412.2 |
-| seeded | 6 | 15 | 170 | 399,111 | 831.5 |
-| seeded | 8 | 15 | 170 | 670,352 | 1,396.6 |
-| seeded | 2 | 31 | 170 | 174,137 | 362.8 |
-| seeded | 4 | 31 | 170 | 496,801 | 1,035.0 |
-| seeded | 6 | 31 | 170 | 1,003,791 | 2,091.2 |
-| seeded | 8 | 31 | 170 | 1,685,248 | 3,510.9 |
-| at-prev | 4 | 31 | 0 | 491,802 | 1,024.6 |
-| unseeded | 4 | 31 | 0 | 491,637 | 1,024.2 |
+| seeded | 2 | 15 | 170 | 50,888 | 106.0 |
+| seeded | 4 | 15 | 170 | 136,682 | 284.8 |
+| seeded | 6 | 15 | 170 | 271,426 | 565.5 |
+| seeded | 8 | 15 | 170 | 453,002 | 943.8 |
+| seeded | 2 | 31 | 170 | 131,171 | 273.3 |
+| seeded | 4 | 31 | 170 | 358,022 | 745.9 |
+| seeded | 6 | 31 | 170 | 714,412 | 1,488.4 |
+| seeded | 8 | 31 | 170 | 1,193,773 | 2,487.0 |
+| at-prev | 4 | 31 | 0 | 354,619 | 738.8 |
+| unseeded | 4 | 31 | 0 | 354,476 | 738.5 |
 
 1. **Exact: passes.** Every seeded arm `exact=170`, the `at-prev` and unseeded arms none,
    and the digest is `ed578271` on the board and from `m7_reference blockmatch` on the host.
-   Stack: 736 bytes.
-2. **Cost, descriptive.** At 2,280 to 2,330 cycles a window score at window 15 and 5,730 to
-   5,800 at window 31, the larger radii cheaper a score. At radius 4 and window 15 that is
-   0.41 ms a point: ten points a frame are 4.1 ms.
+   Stack: 936 bytes.
+2. **Cost, descriptive.** At 1,540 to 1,700 cycles a window score at window 15 and 4,060 to
+   4,370 at window 31, the larger radii cheaper a score. At radius 4 and window 15 that is
+   0.28 ms a point: ten points a frame are 2.8 ms.
 
-   **Every arm is slower than it was**, by 33% to 50% in this pair of images (radius 4,
-   window 15: 134,858 cycles a point before). Over six layouts of each image the arms are
-   24% to 40% slower, every 95% interval clear of zero, so the cost is the code's. It came
-   with [#145](https://github.com/ryanhou28/bincv/pull/145), whose test for unusable points
-   ahead of the search makes GCC keep the window score (`hammingAt`) out of line there: built
-   without that one test, it is inlined again. Layout alone moves these arms by a standard
-   deviation of 5% to 8% across the six in the older image, and 1.5% to 1.8% in this one.
+   Code layout moves these arms by a standard deviation of 1.7% to 2.4% across six layouts.
+   They need the window score (`hammingAt`) inlined into the search. An early exit for
+   unusable points ahead of the search made GCC keep it out of line, 24% to 40% slower, so a
+   lost point runs the search over no levels instead
+   ([#157](https://github.com/ryanhou28/bincv/pull/157)).
 3. **The guess costs nothing: fails, narrowly, for a reason other than the guess.** The
-   seeded arm at radius 4, window 31 costs 496,801 cycles a point against the unseeded arm's
-   491,637: +1.05%, just outside the 1% band. The
-   `at-prev` arm costs 491,802: +0.03% over the unseeded arm, which is the seeding's own
-   work (one subtraction, one rounding and the loss rule's test a point). The other 1.02% is
+   seeded arm at radius 4, window 31 costs 358,022 cycles a point against the unseeded arm's
+   354,476: +1.00%, a hair outside the 1% band. The
+   `at-prev` arm costs 354,619: +0.04% over the unseeded arm, which is the seeding's own
+   work (one subtraction, one rounding and the loss rule's test a point). The other 0.96% is
    where the windows fall: the seeded search's offsets are 3 to 11 px right of the previous
    position and the unseeded one's −4 to 4, so their windows meet the word grid at different
    bit offsets, which the Terms above say a window score's cost depends on. The rule is
@@ -2203,9 +2224,9 @@ merged) is the x86-64 desktop, 5 launches pinned to one core.
 **On the code as merged** (section 15's forms removed, section 16's `pushPairs` in;
 [log](../../docs/reports/logs/m7-bin3-merged-cortex-m7-launches.log), three launches), both
 forms' three stages again give 0 words differ, and the stages moved past the band: with the
-C arms, staged, AXI, 2,810,070 / 1,346,394 / 693,336 cycles, all three 4,849,800 (−2.5% on
-the 4,976,378 below), the dearest band 167,972. The binning row with the DSP arm takes
-788,876 (+3.0%) and the box 575,685 (−5.6%), though neither row's code changed; the
+C arms, staged, AXI, 2,809,516 / 1,346,091 / 693,461 cycles, all three 4,849,068 (−2.6% on
+the 4,976,378 below), the dearest band 167,863. The binning row with the DSP arm takes
+788,884 (+3.0%) and the box 564,050 (−7.5%); the
 command's stack is 1,596 bytes. The board figures below are the first log's, taken with the
 bit-7 forms' switches in the edge row; section 16 has the merged figures for line pairs.
 
@@ -2424,30 +2445,34 @@ differ, and rule 2 still passes: `BAND`'s stream with the default arms takes 2,5
 
 | form, order, scratch | left full | left binned | right | all three | dearest band |
 |---|---:|---:|---:|---:|---:|
-| default arms, interleaved, AXI | 2,808,651 | 1,398,924 | 696,724 | 4,904,299 | 169,815 |
-| default arms, line pairs, DTCM | 2,511,351 | 1,305,038 | 676,690 | 4,493,079 | 156,223 |
-| median assembly, line pairs, DTCM | 2,371,308 | 1,300,163 | 656,275 | **4,327,746** | 150,626 |
+| default arms, interleaved, AXI | 2,808,896 | 1,399,187 | 696,481 | 4,904,564 | 169,689 |
+| default arms, line pairs, DTCM | 2,511,110 | 1,305,814 | 676,613 | 4,493,537 | 155,974 |
+| median assembly, line pairs, DTCM | 2,371,448 | 1,300,266 | 656,255 | **4,327,969** | 150,683 |
 
-The median assembly with line pairs and DTCM scratch takes **4,327,746 cycles a frame (9.02
+The median assembly with line pairs and DTCM scratch takes **4,327,969 cycles a frame (9.02
 ms)**, 8.5% under the 4,728,653 above: the best form the library keeps. Its left full-size
-stage now costs what `BAND`'s stream does (2,371,308 against 2,374,706 with DTCM scratch).
+stage now costs what `BAND`'s stream does (2,371,448 against 2,374,706 with DTCM scratch).
 
 Rule 2 judged `push`'s cost on `BAND` alone. Elsewhere it shows. Every other M7 image built
 from the merged code with `push`'s body as before `pushPairs` is byte-identical to the one built
 before this pull request, so these moves are `pushPairs`'s. `SENSOR`'s sixteen-row stream takes
 2,384,268 cycles against section 4's 2,360,486 (+1.0%;
 [log](../../docs/reports/logs/m7-sensor-merged-cortex-m7-launches.log)). `AREAHALF`'s rows
-that push to a `MedianEdgeStream` move from −1.4% to +2.4% on section 8's
+that push to a `MedianEdgeStream` move from −0.9% to +2.1% on section 8's
 ([log](../../docs/reports/logs/m7-areahalf-merged-cortex-m7-launches.log); the 376x240
-stream over a boxed frame +1.6%, the staged form +1.8%, the 184-wide stream +2.4%), while the
-fused stream, which has its own push, stays within 0.3% with its default box. On the x86-64
+stream over a boxed frame +1.3%, the staged form +1.7%, the 184-wide stream +2.1%), while the
+fused stream, which has its own push, moves −0.7% with its default box. On the x86-64
 host a scratch A/B of the two bodies put `MedianEdgeStream` alone at +2.5% (section 14).
 
-The 2×2 box alone is slower in the same log than in section 8: 551,944 cycles a frame with the
-DSP arm against 528,146, and 627,595 with SWAR against 604,031. Over six layouts of each image
-the moves are +4.4% and +3.9%, each to within 0.1%, so they are the code's:
-[#144](https://github.com/ryanhou28/bincv/pull/144) removed the chained form, and GCC now
-inlines the box into its caller. DSP is still 1.14× SWAR, and SWAR 1.47× the scalar body.
+The 2×2 box alone times as it did in section 8: 527,235 cycles a frame with the DSP arm against
+528,146, and 603,841 with SWAR against 604,031. On this core `resizeAreaHalf` is compiled out of
+line. Inlined into its caller, it was 4.4% and 3.9% slower over six layouts. DSP is 1.15× SWAR,
+and SWAR 1.52× the scalar body.
+
+The binning row's portable arm depends on where its loop starts. It takes
+2,023,833 cycles in this image. The image before had the same instructions with the loop
+starting at another offset, and took 2,109,912 (+4.3% over six layouts, which do not move a
+loop within its function).
 
 The last row disagrees with section 15. There the bit-7 edge assembly was 8% slower than the
 default edge rows (`BAND`'s edge rows alone); here, under the median assembly, it makes the
@@ -2456,7 +2481,7 @@ half-size stages 1.9% and 4.5% slower, so the three stages come out 0.2% faster 
 against 4,728,653). The three stages' 0.2% is inside the 1% band, and section 15's rule
 judges an edge form on `BAND`, where it lost, so the form was removed with the other two. The
 merged code bears that out: with the forms gone, the default edge row under the median
-assembly takes the full-size stage to 2,371,308 cycles, 8.2% under the edge assembly's
+assembly takes the full-size stage to 2,371,448 cycles, 8.2% under the edge assembly's
 2,582,481 here. The forms' presence cost `BIN3`'s full-size stage about 12% (2,650,688
-against 2,371,308) while `BAND`'s stream did not move (2,544,089 against 2,545,711), and the
+against 2,371,448) while `BAND`'s stream did not move (2,544,089 against 2,545,711), and the
 edge assembly's path skipped part of that cost. These runs do not say which instructions.
