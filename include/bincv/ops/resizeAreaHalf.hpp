@@ -252,6 +252,13 @@ inline void areaHalfRow(const SrcT* r0, const SrcT* r1, size_t outW, SrcT* out) 
 
 }  // namespace impl
 
+#if defined(BINCV_ARM_M_OR_R_PROFILE)
+// Kept a call: inlined into a large caller, its row loop spills a pointer, 4% on a Cortex-M7.
+template <typename SrcT>
+BINCV_LK_OUT_OF_LINE void resizeAreaHalf(const SrcT* src, size_t width, size_t height,
+                                         size_t srcStride, SrcT* dst, size_t dstStride);
+#endif
+
 /// @brief Half size in each axis by the rounded mean of each 2x2 block.
 /// **API TIER 1** -- equal to `cv::resize(src, dst, Size(width / 2, height / 2), 0, 0,
 /// INTER_AREA)` for `CV_8UC1` and `CV_16UC1`.
@@ -261,10 +268,6 @@ inline void areaHalfRow(const SrcT* r0, const SrcT* r1, size_t outW, SrcT* out) 
 /// `(a + b + c + d + 2) >> 2`. `src` and `dst` must not overlap.
 /// @note Never allocates and never throws.
 template <typename SrcT>
-#if defined(BINCV_ARM_M_OR_R_PROFILE)
-// Kept a call: inlined into a large caller, its row loop spills a pointer, 4% on a Cortex-M7.
-BINCV_LK_OUT_OF_LINE
-#endif
 inline void resizeAreaHalf(const SrcT* src, size_t width, size_t height, size_t srcStride,
                            SrcT* dst, size_t dstStride) {
     static_assert(std::is_unsigned<SrcT>::value && sizeof(SrcT) <= 2,
