@@ -1836,7 +1836,7 @@ Against section 10's figures for the same three images (14,832,712, 14,763,106 a
 unchanged and the forms-in and `none` `Double` are 0.6% and 1.2% faster; this section's
 changes and section 8's, which came in with it, were not timed apart. The logs now hold a
 later re-take, on `442d6f4`: 15,039,259, 15,152,408 and 27,550,368, which is 1.4%, 3.2% and
-2.2% more, points still bit-identical. One image each does not resolve moves that small
+2.2% more, points still bit-identical. One image each does not settle moves of that size
 (layout alone moves the on-demand tracker's `track` by 1.8%, standard deviation).
 
 **Also changed, measured by the suites rather than the board.** `LKArithmetic`'s
