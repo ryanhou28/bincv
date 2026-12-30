@@ -4,108 +4,108 @@
 # arch:     cortex-m7
 # host:     NUCLEO-H753ZI (STM32H753ZI)
 # compiler: arm-none-eabi-g++ (Arm GNU Toolchain 14.2.Rel1 (Build arm-14.52)) 14.2.1 20241119
-# commit:   b200207
-# sources:  include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/impl/dsp.hpp=661304746ca3 include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/ops/areaHalfMedianEdgeStream.hpp=5e9c0b235a00 include/bincv/ops/edge.hpp=3000f665b2d3 include/bincv/ops/medianEdgeStream.hpp=356b603f230d include/bincv/ops/medianWide.hpp=1b3cba3dc396 include/bincv/ops/resizeAreaHalf.hpp=14ffa404ee89 include/bincv/ops/sensorBinHalf.hpp=dd79a4c119e3 targets/stm32h753/bincv_m7_sensorband.cpp=e94c5d4af133 targets/stm32h753/board.c=ab5621aa2813 targets/stm32h753/board.h=3967e62ac995 targets/stm32h753/m7_harness.cpp=a308cda46d25 targets/stm32h753/m7_harness.hpp=4ae6cf7e2678 targets/stm32h753/startup.c=db5771d4d7f2 targets/stm32h753/string.c=85ca2e9bf016 targets/stm32h753/syscalls.c=cc70640148f0
-# image:    targets/stm32h753/bincv_m7_sensorbin3.bin sha256 fe44924a0e36
+# commit:   442d6f4
+# sources:  include/bincv/binMat.hpp=90b29c8f718a include/bincv/core/error.hpp=43506907e810 include/bincv/core/simd.hpp=f9210630d7fa include/bincv/core/storage.hpp=74525f70a0a6 include/bincv/core/types.hpp=97966010c55c include/bincv/core/view.hpp=de7b81a310b6 include/bincv/impl/binMat_impl.hpp=300c15944e39 include/bincv/impl/dsp.hpp=661304746ca3 include/bincv/impl/kernel_util.hpp=66921f7f7ffe include/bincv/impl/lkConfig.hpp=55dca634ef2a include/bincv/impl/lkForms.hpp=512dc71a0482 include/bincv/ops/areaHalfMedianEdgeStream.hpp=5e9c0b235a00 include/bincv/ops/edge.hpp=3000f665b2d3 include/bincv/ops/medianEdgeStream.hpp=356b603f230d include/bincv/ops/medianWide.hpp=1b3cba3dc396 include/bincv/ops/resizeAreaHalf.hpp=5c840d9936c3 include/bincv/ops/sensorBinHalf.hpp=dd79a4c119e3 targets/stm32h753/bincv_m7_sensorband.cpp=e94c5d4af133 targets/stm32h753/board.c=ab5621aa2813 targets/stm32h753/board.h=3967e62ac995 targets/stm32h753/m7_harness.cpp=a308cda46d25 targets/stm32h753/m7_harness.hpp=4ae6cf7e2678 targets/stm32h753/startup.c=db5771d4d7f2 targets/stm32h753/string.c=85ca2e9bf016 targets/stm32h753/syscalls.c=cc70640148f0
+# image:    targets/stm32h753/bincv_m7_sensorbin3.bin sha256 a8dd5a114aa1
 # board:    HELLO bincv-m7 image=sensorbin3 proto=1 clock_hz=480000000 baud=4000000 stack_bytes=16384 caches=ID
-# clock:    CLOCK configured_hz=480000000 measured_hz=479060841
-# date:     2026-12-29T08:56:04-08:00
+# clock:    CLOCK configured_hz=480000000 measured_hz=479181185
+# date:     2026-12-29T17:11:51-08:00
 # Each launch is a system reset: caches, stack and statics start cold.
 # NO launch is discarded.
 
 ### run 1
-CLOCK configured_hz=480000000 measured_hz=478963977
+CLOCK configured_hz=480000000 measured_hz=479254837
 OK
 -- each form's bits, the three stages, whole frame, against the portable arms --
   DSP arms (the default): 0 words differ
   DSP arms, median assembly: 0 words differ
 -- cycles a frame: left at 752x480, left binned to 376x240, right at 376x240; the dearest band, all three; 30 cold bands, median of 5 --
  DSP arms (the default):
-  staged, AXI scratch  2810102  1345615  693566  band 167972 cyc
-  interleaved, AXI scratch  2808826  1398593  696563  band 169946 cyc
-  staged, DTCM scratch  2761432  1307222  676763  band 164575 cyc
-  interleaved, DTCM scratch  2754543  1373843  678951  band 166691 cyc
-  line pairs, AXI scratch  2548813  1345932  693440  band 159111 cyc
-  line pairs, DTCM scratch  2511968  1306439  676221  band 156223 cyc
+  staged, AXI scratch  2809516  1345661  693461  band 167765 cyc
+  interleaved, AXI scratch  2809158  1399187  696481  band 169684 cyc
+  staged, DTCM scratch  2761077  1306605  676815  band 164475 cyc
+  interleaved, DTCM scratch  2754374  1373667  679013  band 166621 cyc
+  line pairs, AXI scratch  2549632  1346535  693225  band 159207 cyc
+  line pairs, DTCM scratch  2510895  1305814  676613  band 155974 cyc
  DSP arms, median assembly:
-  staged, AXI scratch  2683544  1338092  673282  band 162832 cyc
-  interleaved, AXI scratch  2706269  1379518  670081  band 164967 cyc
-  staged, DTCM scratch  2637032  1300931  656507  band 159493 cyc
-  interleaved, DTCM scratch  2653602  1356129  652827  band 161851 cyc
-  line pairs, AXI scratch  2408435  1338674  673188  band 153797 cyc
-  line pairs, DTCM scratch  2371308  1300163  656275  band 150619 cyc
+  staged, AXI scratch  2683383  1336963  673153  band 162997 cyc
+  interleaved, AXI scratch  2706073  1379927  669714  band 164847 cyc
+  staged, DTCM scratch  2636760  1300794  656559  band 159524 cyc
+  interleaved, DTCM scratch  2653031  1356045  652654  band 161791 cyc
+  line pairs, AXI scratch  2409374  1339043  673086  band 153453 cyc
+  line pairs, DTCM scratch  2371399  1300257  656131  band 150537 cyc
 -- the binning row alone, 240 rows of 376 from cold line pairs, cycles a frame, median of 5 --
  portable arms:
-  the sensor's rule (MT9V034)  2109940 cyc, 8791 a row
-  the box (resizeAreaHalf)  621475 cyc, 2589 a row
+  the sensor's rule (MT9V034)  2023850 cyc, 8432 a row
+  the box (resizeAreaHalf)  620770 cyc, 2586 a row
  DSP arms (the default):
-  the sensor's rule (MT9V034)  788825 cyc, 3286 a row
-  the box (resizeAreaHalf)  575661 cyc, 2398 a row
+  the sensor's rule (MT9V034)  788723 cyc, 3286 a row
+  the box (resizeAreaHalf)  564460 cyc, 2351 a row
 OK
 STACK used_bytes=1596 of 16384
 OK
 ### run 2
-CLOCK configured_hz=480000000 measured_hz=478766761
+CLOCK configured_hz=480000000 measured_hz=479248409
 OK
 -- each form's bits, the three stages, whole frame, against the portable arms --
   DSP arms (the default): 0 words differ
   DSP arms, median assembly: 0 words differ
 -- cycles a frame: left at 752x480, left binned to 376x240, right at 376x240; the dearest band, all three; 30 cold bands, median of 5 --
  DSP arms (the default):
-  staged, AXI scratch  2809800  1346699  693336  band 168004 cyc
-  interleaved, AXI scratch  2807466  1399283  696838  band 169815 cyc
-  staged, DTCM scratch  2761177  1306494  676585  band 164391 cyc
-  interleaved, DTCM scratch  2754494  1373907  679147  band 166578 cyc
-  line pairs, AXI scratch  2548365  1347001  693194  band 159027 cyc
-  line pairs, DTCM scratch  2511065  1305007  676690  band 156094 cyc
+  staged, AXI scratch  2809355  1346652  693166  band 167863 cyc
+  interleaved, AXI scratch  2808896  1399201  696337  band 169844 cyc
+  staged, DTCM scratch  2761699  1307272  676756  band 164510 cyc
+  interleaved, DTCM scratch  2754470  1373935  679165  band 166578 cyc
+  line pairs, AXI scratch  2548848  1346835  693334  band 159083 cyc
+  line pairs, DTCM scratch  2511175  1306008  676633  band 155965 cyc
  DSP arms, median assembly:
-  staged, AXI scratch  2684004  1337791  673357  band 162570 cyc
-  interleaved, AXI scratch  2705680  1379747  669719  band 164772 cyc
-  staged, DTCM scratch  2636383  1300187  656308  band 159265 cyc
-  interleaved, DTCM scratch  2653548  1356058  652603  band 161745 cyc
-  line pairs, AXI scratch  2408483  1339040  673103  band 153625 cyc
-  line pairs, DTCM scratch  2371458  1300323  656234  band 150626 cyc
+  staged, AXI scratch  2684108  1337624  673309  band 162873 cyc
+  interleaved, AXI scratch  2705621  1380220  670004  band 164993 cyc
+  staged, DTCM scratch  2636783  1301174  656575  band 159407 cyc
+  interleaved, DTCM scratch  2652992  1355958  652856  band 161771 cyc
+  line pairs, AXI scratch  2408474  1338583  673364  band 153561 cyc
+  line pairs, DTCM scratch  2371680  1300589  656387  band 150683 cyc
 -- the binning row alone, 240 rows of 376 from cold line pairs, cycles a frame, median of 5 --
  portable arms:
-  the sensor's rule (MT9V034)  2109886 cyc, 8791 a row
-  the box (resizeAreaHalf)  622074 cyc, 2591 a row
+  the sensor's rule (MT9V034)  2023753 cyc, 8432 a row
+  the box (resizeAreaHalf)  620900 cyc, 2587 a row
  DSP arms (the default):
-  the sensor's rule (MT9V034)  788876 cyc, 3286 a row
-  the box (resizeAreaHalf)  575685 cyc, 2398 a row
+  the sensor's rule (MT9V034)  788904 cyc, 3287 a row
+  the box (resizeAreaHalf)  563865 cyc, 2349 a row
 OK
 STACK used_bytes=1596 of 16384
 OK
 ### run 3
-CLOCK configured_hz=480000000 measured_hz=478738837
+CLOCK configured_hz=480000000 measured_hz=479335665
 OK
 -- each form's bits, the three stages, whole frame, against the portable arms --
   DSP arms (the default): 0 words differ
   DSP arms, median assembly: 0 words differ
 -- cycles a frame: left at 752x480, left binned to 376x240, right at 376x240; the dearest band, all three; 30 cold bands, median of 5 --
  DSP arms (the default):
-  staged, AXI scratch  2810070  1346394  693026  band 167840 cyc
-  interleaved, AXI scratch  2808651  1398924  696724  band 169700 cyc
-  staged, DTCM scratch  2761571  1306967  676662  band 164407 cyc
-  interleaved, DTCM scratch  2754392  1374263  678969  band 166635 cyc
-  line pairs, AXI scratch  2549272  1345738  693345  band 158773 cyc
-  line pairs, DTCM scratch  2511351  1305038  676818  band 156479 cyc
+  staged, AXI scratch  2809905  1346091  693530  band 168163 cyc
+  interleaved, AXI scratch  2808671  1399042  696565  band 169689 cyc
+  staged, DTCM scratch  2760932  1306101  676830  band 164519 cyc
+  interleaved, DTCM scratch  2754296  1373732  679072  band 166585 cyc
+  line pairs, AXI scratch  2548507  1346542  693354  band 158935 cyc
+  line pairs, DTCM scratch  2511110  1304803  676458  band 156119 cyc
  DSP arms, median assembly:
-  staged, AXI scratch  2684222  1337138  672998  band 162687 cyc
-  interleaved, AXI scratch  2706494  1379778  670004  band 164869 cyc
-  staged, DTCM scratch  2636988  1299704  656388  band 159440 cyc
-  interleaved, DTCM scratch  2652908  1356096  652851  band 161874 cyc
-  line pairs, AXI scratch  2409283  1338678  673072  band 153553 cyc
-  line pairs, DTCM scratch  2371248  1300130  656332  band 150627 cyc
+  staged, AXI scratch  2684325  1337519  673326  band 162848 cyc
+  interleaved, AXI scratch  2706173  1380460  669655  band 165000 cyc
+  staged, DTCM scratch  2636904  1300507  656493  band 159531 cyc
+  interleaved, DTCM scratch  2653292  1355922  652674  band 161855 cyc
+  line pairs, AXI scratch  2408365  1338930  673072  band 153480 cyc
+  line pairs, DTCM scratch  2371448  1300266  656255  band 150690 cyc
 -- the binning row alone, 240 rows of 376 from cold line pairs, cycles a frame, median of 5 --
  portable arms:
-  the sensor's rule (MT9V034)  2109912 cyc, 8791 a row
-  the box (resizeAreaHalf)  621934 cyc, 2591 a row
+  the sensor's rule (MT9V034)  2023833 cyc, 8432 a row
+  the box (resizeAreaHalf)  620534 cyc, 2585 a row
  DSP arms (the default):
-  the sensor's rule (MT9V034)  788891 cyc, 3287 a row
-  the box (resizeAreaHalf)  575690 cyc, 2398 a row
+  the sensor's rule (MT9V034)  788884 cyc, 3287 a row
+  the box (resizeAreaHalf)  564050 cyc, 2350 a row
 OK
 STACK used_bytes=1596 of 16384
 OK
 
-# date:     2026-12-29T08:56:09-08:00
+# date:     2026-12-29T17:11:57-08:00
 # done
